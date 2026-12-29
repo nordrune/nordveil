@@ -3,6 +3,8 @@ SHELL        := /usr/bin/env bash
 PROJECT      := Nordveil.xcodeproj
 SCHEME       := Nordveil
 SIM_DEVICE   ?= iPhone 18 Pro Max
+CONFIG       ?= Release
+DEVICE_ID    ?=
 PYTHON       ?= python3
 OS           := $(shell uname -s)
 SWIFT_DIRS   := Sources CoreBridge Packages
@@ -18,7 +20,7 @@ SWIFT        := nix shell nixpkgs\#swift nixpkgs\#swiftpm nixpkgs\#stdenv.cc -c 
 SWIFT_FORMAT := nix shell nixpkgs\#swift-format -c swift-format
 endif
 
-.PHONY: help preflight release-gate test-preflight lint format test-bridge test-shell test-fast check core verify-pin gen build clean
+.PHONY: help preflight release-gate test-preflight lint format test-bridge test-shell test-fast check core verify-pin gen build device ota clean
 
 help:
 	@echo "make check         preflight, its tests, lint, and package tests (Linux and macOS)"
@@ -28,6 +30,8 @@ help:
 	@echo "make core          build the untouched upstream core into Vendor/ (Apple Silicon Mac)"
 	@echo "make gen           generate $(PROJECT), linking the core when Vendor/ has it (macOS)"
 	@echo "make build         Simulator build on $(SIM_DEVICE) (macOS)"
+	@echo "make device        Release build on the paired iPhone, with a 4 second liveness check (macOS)"
+	@echo "make ota           signed Release IPA to the self-hosted OTA page (macOS)"
 
 preflight:
 	$(PYTHON) scripts/preflight.py
@@ -70,6 +74,12 @@ build: gen
 		-destination 'platform=iOS Simulator,name=$(SIM_DEVICE)' \
 		-derivedDataPath build/DerivedData \
 		CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO
+
+device:
+	CONFIG=$(CONFIG) DEVICE_ID=$(DEVICE_ID) scripts/mac-device.sh
+
+ota:
+	scripts/mac-ota.sh
 
 clean:
 	rm -rf build $(PROJECT)
