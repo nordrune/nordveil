@@ -11,6 +11,7 @@
             case unknown
             case granted
             case denied
+            case unavailable
         }
 
         let onLink: (String) -> Void
@@ -23,7 +24,7 @@
                 } else {
                     switch access {
                     case .unknown: ProgressView()
-                    case .granted: Camera(onLink: onLink)
+                    case .granted: Camera(onLink: onLink) { access = .unavailable }
                     case .denied:
                         ContentUnavailableView {
                             Label("Camera is off", systemImage: "camera")
@@ -32,57 +33,94 @@
                                 Link("Open Settings", destination: settings)
                             }
                         }
+                    case .unavailable:
+                        ContentUnavailableView(
+                            "The camera did not start", systemImage: "camera",
+                            description: Text("Paste the link instead."))
                     }
                 }
             }
             .task {
-                access = await AVCaptureDevice.requestAccess(for: .video) ? .granted : .denied
+                guard await AVCaptureDevice.requestAccess(for: .video) else {
+                    access = .denied
+                    return
+                }
+                // False before access is granted, and under Screen Time limits.
+                access = DataScannerViewController.isAvailable ? .granted : .unavailable
             }
         }
     }
 
     private struct Camera: UIViewControllerRepresentable {
         let onLink: (String) -> Void
+        let onFailure: () -> Void
 
-        func makeCoordinator() -> Coordinator { Coordinator(onLink: onLink) }
-
-        func makeUIViewController(context: Context) -> DataScannerViewController {
-            let scanner = DataScannerViewController(
-                recognizedDataTypes: [.barcode(symbologies: [.qr])], isHighlightingEnabled: true)
-            scanner.delegate = context.coordinator
-            return scanner
+        func makeUIViewController(context: Context) -> ScannerHost {
+            ScannerHost(onLink: onLink, onFailure: onFailure)
         }
 
-        func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
-            if !scanner.isScanning { try? scanner.startScanning() }
+        func updateUIViewController(_ host: ScannerHost, context: Context) {}
+    }
+
+    /// Scans only while on screen. A scanner that starts before it appears stays black.
+    private final class ScannerHost: UIViewController, DataScannerViewControllerDelegate {
+        private let scanner = DataScannerViewController(
+            recognizedDataTypes: [.barcode(symbologies: [.qr])], isHighlightingEnabled: true)
+        private let onLink: (String) -> Void
+        private let onFailure: () -> Void
+        private var isDone = false
+
+        init(onLink: @escaping (String) -> Void, onFailure: @escaping () -> Void) {
+            self.onLink = onLink
+            self.onFailure = onFailure
+            super.init(nibName: nil, bundle: nil)
         }
 
-        static func dismantleUIViewController(
-            _ scanner: DataScannerViewController, coordinator: Coordinator
-        ) {
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            scanner.delegate = self
+            addChild(scanner)
+            scanner.view.frame = view.bounds
+            scanner.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(scanner.view)
+            scanner.didMove(toParent: self)
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard !scanner.isScanning else { return }
+            do {
+                try scanner.startScanning()
+            } catch {
+                onFailure()
+            }
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
             scanner.stopScanning()
         }
 
-        @MainActor
-        final class Coordinator: NSObject, DataScannerViewControllerDelegate {
-            private let onLink: (String) -> Void
-            private var isDone = false
+        func dataScanner(
+            _ dataScanner: DataScannerViewController,
+            becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable
+        ) {
+            onFailure()
+        }
 
-            init(onLink: @escaping (String) -> Void) {
-                self.onLink = onLink
-            }
-
-            func dataScanner(
-                _ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem],
-                allItems: [RecognizedItem]
-            ) {
-                for case .barcode(let code) in addedItems where !isDone {
-                    guard let text = code.payloadStringValue, ConnectLink(text) != nil else {
-                        continue
-                    }
-                    isDone = true
-                    onLink(text)
+        func dataScanner(
+            _ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem],
+            allItems: [RecognizedItem]
+        ) {
+            for case .barcode(let code) in addedItems where !isDone {
+                guard let text = code.payloadStringValue, ConnectLink(text) != nil else {
+                    continue
                 }
+                isDone = true
+                onLink(text)
             }
         }
     }
