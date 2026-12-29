@@ -119,7 +119,7 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 - `PrivacyGate` covers content as soon as the scene is not active, and drops decrypted content from memory in the background.
 - With the lock on, returning after 30 seconds needs Face ID or the passcode. A failed scan never prompts again on its own.
 - A load that finishes after a purge is discarded. Events that arrive while content is purged are dropped, because the core has them on disk.
-- Unsent drafts are the exception: `ShellModel` keeps them in memory through a purge, so switching apps does not lose text.
+- Unsent drafts are the exception: `ShellModel` keeps them in memory through a purge, so switching apps does not lose text. An explicit **Lock now** discards them.
 - `AlertContent` limits what message text reaches the system's notification store, outside the app's own memory.
 - Swift cannot reliably wipe strings from memory. Purging releases them and no more.
 - The cover is an overlay, and sheets sit above the root view. Every sheet gets its own through `privacyShield`. A purge also closes the open sheet.

@@ -81,7 +81,8 @@ public final class ShellModel {
     public private(set) var isWorking = false
     public let isCoreLinked: Bool
 
-    /// Text the user typed and has not sent, by conversation. Kept in memory only.
+    /// Text the user typed and has not sent, by conversation. Kept in memory only, until
+    /// an explicit lock.
     @ObservationIgnored public var drafts: [Conversation.ID: String] = [:]
 
     private let backend: any ChatBackend
@@ -135,6 +136,7 @@ public final class ShellModel {
     public func send(_ event: PrivacyGate.Event) -> Task<Void, Never>? {
         let effects = gate.reduce(event)
         if effects.contains(.purgePlaintext) { purge() }
+        if effects.contains(.discardDrafts) { drafts = [:] }
         if effects.contains(.authenticate) {
             return Task { await send(.authenticated(authenticate()))?.value }
         }

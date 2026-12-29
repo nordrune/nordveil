@@ -110,6 +110,24 @@ private func loaded(_ backend: FakeBackend) async -> ShellModel {
         #expect(model.drafts["@1"] == "half a thought")
     }
 
+    @Test func onlyAnExplicitLockDiscardsDrafts() async {
+        let model = ShellModel(
+            backend: FakeBackend(conversations: [conversation(1)]), authenticate: { true })
+        await model.send(.phase(.active, at: now))?.value
+        model.drafts = ["@1": "half a thought", "@2": "another"]
+        model.send(.lockTapped)
+        #expect(model.drafts.count == 2, "Without the lock turned on, nothing locks")
+        await model.setRequiresAuthentication(true).value
+        model.send(.phase(.background, at: now))
+        await model.send(.phase(.active, at: now.advanced(by: .seconds(60))))?.value
+        #expect(model.drafts.count == 2)
+        model.send(.lockTapped)
+        #expect(model.gate.isLocked && model.conversations.isEmpty)
+        #expect(model.drafts.isEmpty)
+        await model.send(.unlockTapped)?.value
+        #expect(model.gate.showsContent && model.drafts.isEmpty)
+    }
+
     @Test func openingAChatMarksItRead() async {
         let backend = FakeBackend(conversations: [conversation(1, unread: 3)])
         let model = await loaded(backend)

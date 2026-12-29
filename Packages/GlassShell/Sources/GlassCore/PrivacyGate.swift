@@ -19,6 +19,7 @@ public struct PrivacyGate: Equatable, Sendable {
 
     public enum Effect: Equatable, Sendable {
         case purgePlaintext
+        case discardDrafts
         case authenticate
         case load
     }
@@ -78,7 +79,7 @@ public struct PrivacyGate: Equatable, Sendable {
             isLocked = true
             mayPrompt = false
             needsLoad = true
-            return [.purgePlaintext]
+            return [.purgePlaintext, .discardDrafts]
         case .requirementChanged(let required):
             guard !isLocked else { return [] }
             requiresAuthentication = required
