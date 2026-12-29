@@ -62,6 +62,11 @@ public struct LayoutMetrics: Equatable, Sendable {
     public var readableWidth: CGFloat {
         min(max(0, width - gutter * 2), 560)
     }
+
+    /// Side of a QR code: large enough to scan, and never taller than half the screen.
+    public var codeSide: CGFloat {
+        min(readableWidth, fullHeight / 2, 280)
+    }
 }
 
 /// Divider position for a conversation list beside its thread.

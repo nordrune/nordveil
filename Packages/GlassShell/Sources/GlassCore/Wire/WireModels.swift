@@ -1,0 +1,428 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
+
+// Readers for the core's records. Each keeps only the fields this app uses and turns them into
+// `Conversation` and `Message` at once. Field names follow the pinned core's JSON.
+
+extension InviteLink: Decodable {
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        self.init(
+            full: try fields.value("connFullLink"), short: try fields.optional("connShortLink"))
+    }
+}
+
+struct WireProfile: Decodable {
+    let displayName: String
+    let fullName: String
+    let shortDescr: String?
+    let localAlias: String?
+    let contactLink: String?
+
+    var name: String {
+        if let localAlias, !localAlias.isEmpty { localAlias } else { displayName }
+    }
+
+    var detail: String? {
+        if !fullName.isEmpty, fullName != displayName { fullName } else { shortDescr }
+    }
+}
+
+struct WireConnection: Decodable {
+    static let authErrorLimit = 10
+
+    let id: Int64
+    let status: String
+    let level: Int
+    let viaGroupLink: Bool
+    let isDisabled: Bool
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        id = try fields.value("connId")
+        status = try fields.sum("connStatus").tag
+        level = try fields.value("connLevel")
+        viaGroupLink = try fields.value("viaGroupLink")
+        let authErrors: Int = try fields.value("authErrCounter")
+        isDisabled = authErrors >= Self.authErrorLimit
+    }
+
+    var ref: ConversationRef { .pending(id) }
+}
+
+struct WireContact: Decodable {
+    let conversation: Conversation
+    let connection: WireConnection?
+    /// False for people we only share a group with, deleted chats, and preset contact cards.
+    let isListed: Bool
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        let id: Int64 = try fields.value("contactId")
+        let profile: WireProfile = try fields.value("profile")
+        let connection: WireConnection? = try fields.optional("activeConn")
+        let contactStatus: String = try fields.value("contactStatus")
+        let request: Int64? = try fields.optional("contactRequestId")
+        let isUsed: Bool = try fields.value("contactUsed")
+        let isDeleted: Bool = try fields.value("chatDeleted")
+        let isPrepared = fields.has("preparedContact")
+        let hasMemberInvite = fields.has("groupDirectInv")
+        let isActive = contactStatus == "active"
+        let notStarted = connection == nil || connection?.status == "prepared"
+        let undecided = notStarted || connection?.status == "new"
+
+        let status: Conversation.Status =
+            if !isActive {
+                .closed("Contact deleted")
+            } else if undecided, let request {
+                .request(.contact(request))
+            } else if undecided, hasMemberInvite {
+                .request(.member)
+            } else if notStarted, isPrepared {
+                .prepared
+            } else if let connection {
+                switch connection.status {
+                case "ready", "sndReady":
+                    connection.isDisabled ? .closed("Connection disabled") : .ready
+                case "failed": .closed("Connection failed")
+                case "deleted": .closed("Connection deleted")
+                default: .connecting
+                }
+            } else {
+                .closed("Not connected")
+            }
+
+        let isCard =
+            isActive && notStarted && profile.contactLink != nil && !isPrepared && request == nil
+            && !hasMemberInvite
+        let isDirect = connection.map { $0.level == 0 && !$0.viaGroupLink } ?? true
+        isListed = !isCard && !isDeleted && (isDirect || isUsed)
+        self.connection = connection
+        conversation = Conversation(
+            ref: .contact(id), name: profile.name, detail: profile.detail, status: status,
+            lastActivity: fields.has("chatTs")
+                ? try fields.date("chatTs") : try fields.date("updatedAt"))
+    }
+}
+
+struct WireMember: Decodable {
+    static let current: Set = [
+        "introduced", "intro-inv", "accepted", "announced", "connected", "complete", "creator",
+    ]
+    static let active: Set = ["connected", "complete", "creator"]
+    static let pending: Set = ["pending_approval", "pending_review"]
+
+    let groupMemberId: Int64
+    let memberRole: String
+    let memberStatus: String
+    let memberProfile: WireProfile
+    let memberContactId: Int64?
+    let activeConn: WireConnection?
+
+    var member: GroupMember {
+        GroupMember(
+            id: groupMemberId, name: memberProfile.name, role: memberRole,
+            contactID: memberContactId, isCurrent: Self.current.contains(memberStatus),
+            isInvited: memberStatus == "invited")
+    }
+}
+
+struct WireGroup: Decodable {
+    let conversation: Conversation
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        let id: Int64 = try fields.value("groupId")
+        let profile: WireProfile = try fields.value("groupProfile")
+        let alias: String = try fields.value("localAlias")
+        let membership: WireMember = try fields.value("membership")
+        let useRelays: Bool = try fields.value("useRelays")
+        let summary = try fields.nestedContainer(keyedBy: WireKey.self, forKey: "groupSummary")
+        let memberStatus = membership.memberStatus
+        let isPrepared =
+            if fields.has("preparedGroup") {
+                try !fields.nestedContainer(keyedBy: WireKey.self, forKey: "preparedGroup")
+                    .decode(Bool.self, forKey: "connLinkStartedConnection")
+            } else {
+                false
+            }
+
+        let status: Conversation.Status =
+            if WireMember.active.contains(memberStatus) {
+                membership.memberRole == "observer" ? .readOnly : .ready
+            } else if isPrepared {
+                .prepared
+            } else {
+                switch memberStatus {
+                case "invited": .request(.group)
+                case "rejected": .closed("Request to join rejected")
+                case "removed": .closed("You were removed")
+                case "left": .closed("You left")
+                case "deleted": .closed("Group deleted")
+                case "unknown": .closed("Not a member")
+                default: .connecting
+                }
+            }
+
+        let isOwner = membership.memberRole == "owner"
+        conversation = Conversation(
+            ref: .group(id),
+            name: alias.isEmpty ? profile.displayName : alias,
+            detail: profile.detail,
+            status: status,
+            lastActivity: fields.has("chatTs")
+                ? try fields.date("chatTs") : try fields.date("updatedAt"),
+            group: GroupAccess(
+                canInvite: (isOwner || membership.memberRole == "admin") && status == .ready
+                    && !useRelays,
+                mustLeaveBeforeDelete: !isOwner
+                    && WireMember.current.union(WireMember.pending).contains(memberStatus),
+                memberCount: try summary.value("currentMembers"))
+        )
+    }
+}
+
+struct WirePendingConnection: Decodable {
+    let conversation: Conversation
+    let isListed: Bool
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        let id: Int64 = try fields.value("pccConnId")
+        let connStatus = try fields.sum("pccConnStatus").tag
+        let alias: String = try fields.value("localAlias")
+        let viaAddress: Bool = try fields.value("viaContactUri")
+        let link: InviteLink? = try fields.optional("connLinkInv")
+        let isOurs = connStatus == "new" && !viaAddress
+        isListed = !["ready", "deleted"].contains(connStatus)
+        let name = isOurs ? "Invite link" : viaAddress ? "Request sent" : "Invitation accepted"
+        conversation = Conversation(
+            ref: .pending(id),
+            name: alias.isEmpty ? name : alias,
+            status: connStatus == "failed"
+                ? .closed("Connection failed")
+                : isOurs ? link.map(Conversation.Status.invite) ?? .connecting : .connecting,
+            lastActivity: try fields.date("updatedAt")
+        )
+    }
+}
+
+struct WireContactRequest: Decodable {
+    let conversation: Conversation
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        let id: Int64 = try fields.value("contactRequestId")
+        let profile: WireProfile = try fields.value("profile")
+        conversation = Conversation(
+            ref: .request(id), name: profile.name, detail: profile.detail,
+            status: .request(.contact(id)), lastActivity: try fields.date("updatedAt"))
+    }
+}
+
+/// `ChatInfo`. Nil for private notes, group support chats, and kinds newer than this app.
+struct WireChatInfo: Decodable {
+    let conversation: Conversation?
+
+    init(from decoder: any Decoder) throws {
+        let (tag, fields) = try decoder.container(keyedBy: WireKey.self).sum()
+        switch tag {
+        case "direct":
+            let contact: WireContact = try fields.value("contact")
+            conversation = contact.isListed ? contact.conversation : nil
+        case "group":
+            let group: WireGroup = try fields.value("groupInfo")
+            conversation = fields.has("groupChatScope") ? nil : group.conversation
+        case "contactConnection":
+            let pending: WirePendingConnection = try fields.value("contactConnection")
+            conversation = pending.isListed ? pending.conversation : nil
+        case "contactRequest":
+            let request: WireContactRequest = try fields.value("contactRequest")
+            conversation = request.conversation
+        default:
+            conversation = nil
+        }
+    }
+}
+
+/// `ChatItem`. `message` is nil for items that are never shown, such as the chat banner.
+struct WireItem: Decodable {
+    let id: Int64
+    let message: Message?
+
+    private static let settingTags: Set = [
+        "rcvChatFeature", "sndChatFeature", "rcvGroupFeature", "sndGroupFeature",
+        "rcvChatPreference", "sndChatPreference",
+    ]
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        let meta = try fields.nestedContainer(keyedBy: WireKey.self, forKey: "meta")
+        id = try meta.value("itemId")
+        let (tag, content) = try fields.sum("content")
+        guard tag != "chatBanner" else {
+            message = nil
+            return
+        }
+        let itemText: String = try meta.value("itemText")
+        let body: Message.Body =
+            switch tag {
+            case "sndMsgContent", "rcvMsgContent":
+                try content.value("msgContent", as: WireMessageContent.self)
+                    .body(fileName: try? Self.fileName(fields))
+            case _ where Self.settingTags.contains(tag): .setting(itemText)
+            default: .notice(itemText.prefix(1).uppercased() + itemText.dropFirst())
+            }
+        let direction: WireDirection = try fields.value("chatDir")
+        let status = try meta.sum("itemStatus").tag
+        message = Message(
+            id: id,
+            body: body,
+            isOutgoing: direction.isOutgoing,
+            sender: direction.member,
+            sentAt: try meta.date("itemTs"),
+            delivery: Self.delivery(status),
+            quote: try fields.optional("quotedItem", as: WireQuote.self)?.quote,
+            isUnread: status == "rcvNew",
+            isEdited: try meta.value("itemEdited"),
+            isDeleted: meta.has("itemDeleted") || tag == "sndDeleted" || tag == "rcvDeleted",
+            canDeleteForEveryone: try meta.value("deletable")
+        )
+    }
+
+    private static func fileName(_ fields: WireFields) throws -> String {
+        try fields.nestedContainer(keyedBy: WireKey.self, forKey: "file").value("fileName")
+    }
+
+    private static func delivery(_ status: String) -> Message.Delivery? {
+        switch status {
+        case "sndNew": .sending
+        case "sndSent": .sent
+        case "sndRcvd": .delivered
+        case "sndErrorAuth", "sndError", "sndWarning": .failed
+        default: nil
+        }
+    }
+}
+
+struct WireDirection: Decodable {
+    let isOutgoing: Bool
+    let member: String?
+
+    init(from decoder: any Decoder) throws {
+        let (tag, fields) = try decoder.container(keyedBy: WireKey.self).sum()
+        isOutgoing = ["directSnd", "groupSnd", "localSnd"].contains(tag)
+        member =
+            tag == "groupRcv"
+            ? try fields.value("groupMember", as: WireMember.self).memberProfile.name : nil
+    }
+}
+
+/// `MsgContent`, the one sum type that keeps its wire form with a `type` field.
+struct WireMessageContent: Decodable {
+    let type: String
+    let text: String
+    let duration: Int?
+
+    private enum CodingKeys: CodingKey {
+        case type
+        case text
+        case duration
+    }
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        type = try fields.decode(String.self, forKey: .type)
+        text = try fields.decodeIfPresent(String.self, forKey: .text) ?? ""
+        duration = try fields.decodeIfPresent(Int.self, forKey: .duration)
+    }
+
+    func body(fileName: String?) -> Message.Body {
+        switch type {
+        case "image": .attachment(.photo, caption: text)
+        case "video": .attachment(.video, caption: text)
+        case "voice": .attachment(.voice(seconds: duration ?? 0), caption: text)
+        case "file": .attachment(.file(name: fileName ?? ""), caption: text)
+        default: .text(text)
+        }
+    }
+}
+
+private struct WireQuote: Decodable {
+    let quote: Message.Quote
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        let direction: WireDirection? = try fields.optional("chatDir")
+        let content: WireMessageContent = try fields.value("content")
+        let text =
+            switch content.body(fileName: nil) {
+            case .attachment(let attachment, caption: ""): attachment.label
+            default: content.text
+            }
+        quote = Message.Quote(
+            messageID: try fields.optional("itemId"),
+            sender: direction?.isOutgoing == true ? "You" : direction?.member,
+            text: text)
+    }
+}
+
+/// A message together with the chat it belongs to.
+public struct ChatEntry: Equatable, Sendable {
+    public let conversation: Conversation
+    public let itemID: Int64
+    public let message: Message?
+
+    public init(conversation: Conversation, itemID: Int64, message: Message?) {
+        self.conversation = conversation
+        self.itemID = itemID
+        self.message = message
+    }
+}
+
+struct WireEntry: Decodable {
+    let entry: ChatEntry?
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        let info: WireChatInfo = try fields.value("chatInfo")
+        let item: WireItem = try fields.value("chatItem")
+        entry = info.conversation.map {
+            ChatEntry(conversation: $0, itemID: item.id, message: item.message)
+        }
+    }
+}
+
+/// `Chat`: a conversation with its counters and some of its items, oldest first.
+struct WireChat: Decodable {
+    let conversation: Conversation?
+    let items: [WireItem]
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        let info: WireChatInfo = try fields.value("chatInfo")
+        items = try fields.value("chatItems", as: Lossy<WireItem>.self).elements
+        let stats = try fields.nestedContainer(keyedBy: WireKey.self, forKey: "chatStats")
+        guard var chat = info.conversation else {
+            conversation = nil
+            return
+        }
+        chat.unread = try stats.value("unreadCount")
+        chat.lastItemID = items.map(\.id).max() ?? 0
+        if let message = items.last?.message {
+            chat.lastActivity = max(chat.lastActivity, message.sentAt)
+            if case .setting = message.body {} else { chat.preview = message }
+        }
+        conversation = chat
+    }
+}
+
+extension KeyedDecodingContainer<WireKey> {
+    func value<Value: Decodable>(_ key: WireKey, as type: Value.Type) throws -> Value {
+        try decode(type, forKey: key)
+    }
+
+    func optional<Value: Decodable>(_ key: WireKey, as type: Value.Type) throws -> Value? {
+        try decodeIfPresent(type, forKey: key)
+    }
+}

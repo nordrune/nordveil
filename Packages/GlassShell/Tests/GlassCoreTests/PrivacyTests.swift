@@ -55,33 +55,22 @@ func relocksAfterTheGracePeriod(away: Duration, locks: Bool) {
 
 @MainActor
 @Test func loadThatFinishesAfterPurgeIsDropped() async {
-    let (started, startedSignal) = AsyncStream<Void>.makeStream()
-    let (release, releaseSignal) = AsyncStream<Void>.makeStream()
-    let model = ShellModel(
-        isCoreLinked: false,
-        requiresAuthentication: false,
-        load: {
-            startedSignal.yield()
-            for await _ in release { break }
-            return [Conversation(id: "1", name: "A", messages: [])]
-        },
-        authenticate: { true }
-    )
+    let backend = FakeBackend(conversations: [conversation(1)])
+    let model = ShellModel(backend: backend)
+    let hold = await backend.hold(.conversations)
     let load = model.send(.phase(.active, at: start))
-    for await _ in started { break }
+    await hold.reached()
     model.send(.phase(.background, at: start))
-    releaseSignal.yield()
+    hold.release()
     await load?.value
     #expect(model.conversations.isEmpty)
+    #expect(model.profile == nil)
 }
 
 @MainActor
 @Test(arguments: [true, false])
 func lockTurnsOnOnlyWhenTheOwnerCanAuthenticate(succeeds: Bool) async {
-    let model = ShellModel(
-        isCoreLinked: false, requiresAuthentication: false, load: { [] },
-        authenticate: { succeeds }
-    )
+    let model = ShellModel(backend: FakeBackend(), authenticate: { succeeds })
     await model.setRequiresAuthentication(true).value
     #expect(model.gate.requiresAuthentication == succeeds)
 }

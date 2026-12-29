@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
+
+/// Address of a chat inside the core, in the core's own `<type><id>` notation.
+public enum ConversationRef: Hashable, Sendable {
+    case contact(Int64)
+    case group(Int64)
+    /// A connection that has no contact yet, such as an unused invite link.
+    case pending(Int64)
+    /// A contact request that the core stores without a contact.
+    case request(Int64)
+
+    public var id: String {
+        switch self {
+        case .contact(let id): "@\(id)"
+        case .group(let id): "#\(id)"
+        case .pending(let id): ":\(id)"
+        case .request(let id): "<@\(id)"
+        }
+    }
+}
+
+public struct InviteLink: Hashable, Sendable {
+    public let full: String
+    public let short: String?
+
+    public init(full: String, short: String?) {
+        self.full = full
+        self.short = short
+    }
+
+    /// What to show, share, and encode. The short link carries the same invitation.
+    public var shareable: String {
+        if let short { return short }
+        guard full.hasPrefix("simplex:/") else { return full }
+        return "https://simplex.chat/" + full.dropFirst("simplex:/".count)
+    }
+}
+
+public struct Conversation: Identifiable, Equatable, Sendable {
+    public enum Request: Equatable, Sendable {
+        /// Someone used our address. Carries the core's contact request ID.
+        case contact(Int64)
+        /// A group member asks for a direct chat.
+        case member
+        case group
+    }
+
+    public enum Status: Equatable, Sendable {
+        case ready
+        case connecting
+        case request(Request)
+        /// Our own one-time link, still unused.
+        case invite(InviteLink)
+        /// Opened from a link, but the connection has not started.
+        case prepared
+        /// We can read but not write.
+        case readOnly
+        case closed(String)
+    }
+
+    public let ref: ConversationRef
+    public var name: String
+    public var detail: String?
+    public var status: Status
+    public var lastActivity: Date
+    public var unread: Int
+    public var preview: Message?
+    /// Newest item the core reported for this chat, visible or not. Items up to it are counted.
+    public var lastItemID: Int64
+    public var group: GroupAccess?
+
+    public init(
+        ref: ConversationRef,
+        name: String,
+        detail: String? = nil,
+        status: Status = .ready,
+        lastActivity: Date = .distantPast,
+        unread: Int = 0,
+        preview: Message? = nil,
+        lastItemID: Int64 = 0,
+        group: GroupAccess? = nil
+    ) {
+        self.ref = ref
+        self.name = name
+        self.detail = detail
+        self.status = status
+        self.lastActivity = lastActivity
+        self.unread = unread
+        self.preview = preview
+        self.lastItemID = lastItemID
+        self.group = group
+    }
+
+    public var id: String { ref.id }
+    public var canSend: Bool { status == .ready }
+
+    public var pendingRequest: Request? {
+        if case .request(let request) = status { request } else { nil }
+    }
+
+    /// One line for the list: the last message, or what the chat is waiting for.
+    public var summary: String {
+        switch status {
+        case .request(.contact): "Wants to connect"
+        case .request(.member): "Wants a direct chat"
+        case .request(.group): "Group invitation"
+        case .invite: "One-time link, not used yet"
+        case .prepared: "Not connected yet"
+        case .connecting: preview?.summary ?? "Connecting"
+        case .closed(let reason): preview?.summary ?? reason
+        case .ready, .readOnly: preview?.summary ?? "No messages yet"
+        }
+    }
+
+    /// Takes the names and state of `info`, which carries no messages, and keeps our counters.
+    public func updated(from info: Conversation) -> Conversation {
+        var next = info
+        next.unread = unread
+        next.preview = preview
+        next.lastItemID = lastItemID
+        next.lastActivity = max(lastActivity, info.lastActivity)
+        return next
+    }
+}
+
+/// What the local user may do in a group.
+public struct GroupAccess: Equatable, Sendable {
+    public let canInvite: Bool
+    /// The core refuses to delete a group while we are an ordinary member of it.
+    public let mustLeaveBeforeDelete: Bool
+    public let memberCount: Int
+
+    public init(canInvite: Bool, mustLeaveBeforeDelete: Bool, memberCount: Int) {
+        self.canInvite = canInvite
+        self.mustLeaveBeforeDelete = mustLeaveBeforeDelete
+        self.memberCount = memberCount
+    }
+}
+
+public struct GroupMember: Identifiable, Equatable, Sendable {
+    public let id: Int64
+    public let name: String
+    public let role: String
+    public let contactID: Int64?
+    public let isCurrent: Bool
+    public let isInvited: Bool
+
+    public init(
+        id: Int64, name: String, role: String, contactID: Int64?, isCurrent: Bool,
+        isInvited: Bool
+    ) {
+        self.id = id
+        self.name = name
+        self.role = role
+        self.contactID = contactID
+        self.isCurrent = isCurrent
+        self.isInvited = isInvited
+    }
+}
+
+public struct ChatProfile: Equatable, Sendable {
+    public let userID: Int64
+    public let displayName: String
+    public let fullName: String
+
+    public init(userID: Int64, displayName: String, fullName: String = "") {
+        self.userID = userID
+        self.displayName = displayName
+        self.fullName = fullName
+    }
+}
+
+/// Order and grouping of the conversation list.
+public enum ChatList {
+    public struct Sections: Equatable, Sendable {
+        public let requests: [Conversation]
+        public let chats: [Conversation]
+    }
+
+    public static func sections(_ all: [Conversation], matching query: String) -> Sections {
+        let words = query.split(whereSeparator: \.isWhitespace)
+        let shown = all.filter { chat in
+            words.allSatisfy { word in
+                chat.name.localizedStandardContains(word)
+                    || chat.detail?.localizedStandardContains(word) == true
+                    || chat.preview?.summary.localizedStandardContains(word) == true
+            }
+        }
+        return Sections(
+            requests: shown.filter { $0.pendingRequest != nil },
+            chats: shown.filter { $0.pendingRequest == nil }
+        )
+    }
+
+    public static func sorted(_ all: [Conversation]) -> [Conversation] {
+        all.sorted { ($0.lastActivity, $0.id) > ($1.lastActivity, $1.id) }
+    }
+}

@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#if canImport(SwiftUI)
+    import GlassCore
+    import SwiftUI
+
+    struct ThreadView: View {
+        let model: ShellModel
+
+        var body: some View {
+            if let conversation = model.selected {
+                Group {
+                    if case .invite(let link) = conversation.status {
+                        ScrollView {
+                            LinkCard(link: link, caption: "Works once. Share it with one person.")
+                        }
+                    } else {
+                        MessageList(model: model)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.black)
+                .safeAreaBar(edge: .bottom) {
+                    ThreadFooter(model: model, conversation: conversation)
+                }
+                .shellSoftTopEdge()
+                .inlineTitle(conversation.name)
+                .toolbar {
+                    if case .group(let id) = conversation.ref, conversation.group != nil {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("Members", systemImage: "person.2") { model.sheet = .group(id) }
+                                .accessibilityIdentifier("thread.members")
+                        }
+                    }
+                }
+                .id(conversation.id)
+            } else if model.stage == .ready {
+                ContentUnavailableView("Select a chat", systemImage: "bubble")
+            } else {
+                Color.black
+            }
+        }
+    }
+
+    private struct MessageList: View {
+        @Environment(\.layoutMetrics) private var metrics
+        let model: ShellModel
+
+        var body: some View {
+            ScrollView {
+                LazyVStack(spacing: Space.xs) {
+                    if model.thread?.isLoading == true {
+                        ProgressView().padding(Space.md)
+                    }
+                    ForEach(model.thread?.rows ?? []) { row in
+                        switch row {
+                        case .day(let date): DayHeader(date: date)
+                        case .settings(_, let lines): SettingsRow(lines: lines)
+                        case .message(let message, let showsSender):
+                            if message.isBubble {
+                                bubble(message, showsSender: showsSender)
+                            } else {
+                                Notice(text: message.summary)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: metrics.readableWidth)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, metrics.gutter)
+                .padding(.vertical, Space.sm)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.visibleRect.minY < geometry.containerSize.height
+            } action: { _, isNearTop in
+                if isNearTop { model.loadOlder() }
+            }
+            .privacySensitive()
+        }
+
+        private func bubble(_ message: Message, showsSender: Bool) -> some View {
+            MessageBubble(message: message, showsSender: showsSender)
+                .equatable()
+                .contextMenu {
+                    if message.canReply, model.selected?.canSend == true {
+                        Button("Reply", systemImage: "arrowshape.turn.up.left") {
+                            model.replyTarget = message
+                        }
+                    }
+                    if let text = message.copyText {
+                        Button("Copy", systemImage: "doc.on.doc") { Clipboard.copy(text) }
+                    }
+                    Menu("Delete", systemImage: "trash") {
+                        Button("Delete for me", role: .destructive) {
+                            model.delete(message, forEveryone: false)
+                        }
+                        if message.isOutgoing, message.canDeleteForEveryone {
+                            Button("Delete for everyone", role: .destructive) {
+                                model.delete(message, forEveryone: true)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: message.isOutgoing ? .trailing : .leading)
+        }
+    }
+
+    private struct MessageBubble: View, Equatable {
+        let message: Message
+        let showsSender: Bool
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                if showsSender, let sender = message.sender {
+                    Text(sender)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tint)
+                }
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    if let quote = message.quote, !message.isDeleted {
+                        QuoteBar(sender: quote.sender, text: quote.text)
+                    }
+                    content
+                    footer
+                }
+                .padding(.horizontal, Space.md)
+                .padding(.vertical, Space.sm)
+                .background(
+                    message.isOutgoing
+                        ? AnyShapeStyle(.tint.opacity(GlassTint.bubble))
+                        : AnyShapeStyle(.quaternary),
+                    in: .rect(cornerRadius: Radius.card)
+                )
+                .contextMenuShape(.rect(cornerRadius: Radius.card))
+            }
+            .padding(message.isOutgoing ? .leading : .trailing, Space.xl)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("message.\(message.id)")
+        }
+
+        @ViewBuilder
+        private var content: some View {
+            if message.isDeleted {
+                Text("Deleted message").italic().foregroundStyle(.secondary)
+            } else {
+                switch message.body {
+                case .attachment(let attachment, let caption):
+                    Label(attachment.label, systemImage: attachment.symbol)
+                    if !caption.isEmpty { Text(Links.attributed(caption)) }
+                case .text(let text), .notice(let text), .setting(let text):
+                    Text(Links.attributed(text))
+                }
+            }
+        }
+
+        private var footer: some View {
+            HStack(spacing: Space.xs) {
+                if message.isEdited { Text("Edited") }
+                Text(message.sentAt, format: .dateTime.hour().minute())
+                if let delivery = message.delivery {
+                    Image(systemName: delivery.symbol)
+                        .foregroundStyle(
+                            delivery == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)
+                        )
+                        .accessibilityLabel(delivery.label)
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    extension Message.Delivery {
+        fileprivate var symbol: String {
+            switch self {
+            case .sending: "clock"
+            case .sent: "checkmark"
+            case .delivered: "checkmark.circle"
+            case .failed: "exclamationmark.circle"
+            }
+        }
+
+        fileprivate var label: String {
+            switch self {
+            case .sending: "Sending"
+            case .sent: "Sent"
+            case .delivered: "Delivered"
+            case .failed: "Not delivered"
+            }
+        }
+    }
+
+    enum Links {
+        private static let detector = try? NSDataDetector(
+            types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+        static func attributed(_ text: String) -> AttributedString {
+            var result = AttributedString(text)
+            guard text.contains("."), let detector else { return result }
+            let whole = NSRange(text.startIndex..., in: text)
+            for match in detector.matches(in: text, range: whole) {
+                guard let url = match.url, let range = Range(match.range, in: text),
+                    let start = AttributedString.Index(range.lowerBound, within: result),
+                    let end = AttributedString.Index(range.upperBound, within: result)
+                else { continue }
+                result[start..<end].link = url
+                result[start..<end].underlineStyle = .single
+            }
+            return result
+        }
+    }
+
+    struct QuoteBar: View {
+        let sender: String?
+        let text: String
+
+        var body: some View {
+            HStack(spacing: Space.sm) {
+                Capsule().fill(.tint).frame(width: Space.xxs)
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    if let sender { Text(sender).font(.caption.weight(.semibold)) }
+                    Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private struct DayHeader: View {
+        let date: Date
+
+        var body: some View {
+            Notice(text: date.formatted(.dateTime.weekday().day().month().year()))
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private struct Notice: View {
+        let text: String
+
+        var body: some View {
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, Space.xs)
+        }
+    }
+
+    private struct SettingsRow: View {
+        let lines: [String]
+        @State private var isExpanded = false
+
+        var body: some View {
+            if lines.count == 1 {
+                Notice(text: lines[0])
+            } else {
+                VStack(spacing: Space.xs) {
+                    Button(isExpanded ? "Hide chat settings" : "\(lines.count) chat settings") {
+                        isExpanded.toggle()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    if isExpanded { Notice(text: lines.joined(separator: "\n")) }
+                }
+                .padding(.vertical, Space.xs)
+            }
+        }
+    }
+#endif

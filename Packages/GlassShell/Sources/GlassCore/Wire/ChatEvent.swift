@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
+
+/// One event from the core, reduced to the change it makes to the chat list or a thread.
+public enum ChatEvent: Equatable, Sendable {
+    case newMessages([ChatEntry])
+    case updatedMessages([ChatEntry])
+    case removedMessages([MessageRemoval])
+    /// New name or state of a chat, and the pending connection it replaces.
+    case conversation(Conversation, replaces: ConversationRef?)
+    /// Something changed that is cheaper to read back than to patch.
+    case stale(ConversationRef)
+    case suspended
+    case other
+
+    /// Events this app does not use, and ones it cannot read, become `other`.
+    public init(json: Data) {
+        self = (try? WireReply.decode(EventReply.self, from: json))?.event ?? .other
+    }
+}
+
+private struct EventReply: WireBody {
+    let event: ChatEvent
+
+    private enum Shape {
+        case newItems
+        case updatedItems
+        case updatedItem
+        case deletions
+        case contact(WireKey)
+        case group(WireKey, connection: WireKey?)
+        case contactRequest
+        case chatInfo
+        case groupItemsDeleted
+        case suspended
+    }
+
+    private static let shapes: [String: Shape] = [
+        "newChatItems": .newItems,
+        "chatItemsStatusesUpdated": .updatedItems,
+        "chatItemUpdated": .updatedItem,
+        "chatItemsDeleted": .deletions,
+        "groupChatItemsDeleted": .groupItemsDeleted,
+        "contactConnecting": .contact("contact"),
+        "contactConnected": .contact("contact"),
+        "contactSndReady": .contact("contact"),
+        "contactDeletedByContact": .contact("contact"),
+        "newMemberContactReceivedInv": .contact("contact"),
+        "contactUpdated": .contact("toContact"),
+        "receivedContactRequest": .contactRequest,
+        "chatInfoUpdated": .chatInfo,
+        "receivedGroupInvitation": .group("groupInfo", connection: nil),
+        "receivedGroupInvitationViaGroup": .group("groupInfo", connection: nil),
+        "userAcceptedGroupSent": .group("groupInfo", connection: "hostContact"),
+        "groupLinkConnecting": .group("groupInfo", connection: "hostMember"),
+        "businessLinkConnecting": .group("groupInfo", connection: "fromContact"),
+        "userJoinedGroup": .group("groupInfo", connection: nil),
+        "joinedGroupMember": .group("groupInfo", connection: nil),
+        "memberAcceptedByOther": .group("groupInfo", connection: nil),
+        "memberRole": .group("groupInfo", connection: nil),
+        "deletedMember": .group("groupInfo", connection: nil),
+        "deletedMemberUser": .group("groupInfo", connection: nil),
+        "leftMember": .group("groupInfo", connection: nil),
+        "groupDeleted": .group("groupInfo", connection: nil),
+        "groupUpdated": .group("toGroup", connection: nil),
+        "groupLinkDataUpdated": .group("groupInfo", connection: nil),
+        "chatSuspended": .suspended,
+    ]
+
+    static let tags: Set<String> = Set(shapes.keys)
+
+    private struct Host: Decodable {
+        let contactId: Int64?
+        let activeConn: WireConnection?
+    }
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        guard let tag = decoder.codingPath.last?.stringValue, let shape = Self.shapes[tag] else {
+            event = .other
+            return
+        }
+        switch shape {
+        case .newItems:
+            event = .newMessages(try ItemsReply(from: decoder).entries)
+        case .updatedItems:
+            event = .updatedMessages(try ItemsReply(from: decoder).entries)
+        case .updatedItem:
+            let item: WireEntry = try fields.value("chatItem")
+            event = .updatedMessages([item.entry].compactMap(\.self))
+        case .deletions:
+            event = .removedMessages(try DeletionsReply(from: decoder).removals)
+        case .contact(let key):
+            let contact: WireContact = try fields.value(key)
+            event =
+                contact.isListed
+                ? .conversation(contact.conversation, replaces: contact.connection?.ref) : .other
+        case .group(let key, let connection):
+            let group: WireGroup = try fields.value(key)
+            let host: Host? = try connection.flatMap { try fields.optional($0) }
+            let replaced =
+                tag == "businessLinkConnecting"
+                ? host?.contactId.map(ConversationRef.contact) : host?.activeConn?.ref
+            event = .conversation(group.conversation, replaces: replaced)
+        case .contactRequest:
+            if let chat: WireChat = try fields.optional("chat_") {
+                event = chat.conversation.map { .conversation($0, replaces: nil) } ?? .other
+            } else {
+                let request: WireContactRequest = try fields.value("contactRequest")
+                event = .conversation(request.conversation, replaces: nil)
+            }
+        case .chatInfo:
+            let info: WireChatInfo = try fields.value("chatInfo")
+            event = info.conversation.map { .conversation($0, replaces: nil) } ?? .other
+        case .groupItemsDeleted:
+            let group: WireGroup = try fields.value("groupInfo")
+            event = .stale(group.conversation.ref)
+        case .suspended:
+            event = .suspended
+        }
+    }
+}

@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
+
+public struct Message: Identifiable, Equatable, Sendable {
+    public enum Body: Equatable, Sendable {
+        case text(String)
+        /// Media this app does not open yet, with its caption.
+        case attachment(Attachment, caption: String)
+        /// A line from the core, such as a member joining.
+        case notice(String)
+        /// A chat preference line. New chats start with about ten of them.
+        case setting(String)
+    }
+
+    public enum Attachment: Equatable, Sendable {
+        case photo
+        case video
+        case voice(seconds: Int)
+        case file(name: String)
+
+        public var label: String {
+            switch self {
+            case .photo: "Photo"
+            case .video: "Video"
+            case .voice(let seconds):
+                "Voice message, \(Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond)))"
+            case .file(let name): name.isEmpty ? "File" : name
+            }
+        }
+
+        public var symbol: String {
+            switch self {
+            case .photo: "photo"
+            case .video: "video"
+            case .voice: "waveform"
+            case .file: "doc"
+            }
+        }
+    }
+
+    /// Raw values order the normal path, so a late reply never undoes a newer status.
+    public enum Delivery: Int, Equatable, Sendable {
+        case sending
+        case sent
+        case delivered
+        case failed
+    }
+
+    public struct Quote: Equatable, Sendable {
+        public let messageID: Int64?
+        public let sender: String?
+        public let text: String
+
+        public init(messageID: Int64?, sender: String?, text: String) {
+            self.messageID = messageID
+            self.sender = sender
+            self.text = text
+        }
+    }
+
+    public let id: Int64
+    public var body: Body
+    public var isOutgoing: Bool
+    public var sender: String?
+    public var sentAt: Date
+    public var delivery: Delivery?
+    public var quote: Quote?
+    public var isUnread: Bool
+    public var isEdited: Bool
+    public var isDeleted: Bool
+    public var canDeleteForEveryone: Bool
+
+    public init(
+        id: Int64,
+        body: Body,
+        isOutgoing: Bool,
+        sender: String? = nil,
+        sentAt: Date = .distantPast,
+        delivery: Delivery? = nil,
+        quote: Quote? = nil,
+        isUnread: Bool = false,
+        isEdited: Bool = false,
+        isDeleted: Bool = false,
+        canDeleteForEveryone: Bool = false
+    ) {
+        self.id = id
+        self.body = body
+        self.isOutgoing = isOutgoing
+        self.sender = sender
+        self.sentAt = sentAt
+        self.delivery = delivery
+        self.quote = quote
+        self.isUnread = isUnread
+        self.isEdited = isEdited
+        self.isDeleted = isDeleted
+        self.canDeleteForEveryone = canDeleteForEveryone
+    }
+
+    /// Text to copy or quote. Nil when there is nothing a person wrote.
+    public var copyText: String? {
+        guard !isDeleted else { return nil }
+        switch body {
+        case .text(let text), .attachment(_, caption: let text): return text.isEmpty ? nil : text
+        case .notice, .setting: return nil
+        }
+    }
+
+    public var isBubble: Bool {
+        switch body {
+        case .text, .attachment: true
+        case .notice, .setting: false
+        }
+    }
+
+    public var canReply: Bool { isBubble && !isDeleted }
+
+    public var summary: String {
+        if isDeleted { return "Deleted message" }
+        let line =
+            switch body {
+            case .text(let text), .notice(let text), .setting(let text): text
+            case .attachment(let attachment, let caption):
+                caption.isEmpty ? attachment.label : caption
+            }
+        if let sender, isBubble, !isOutgoing { return "\(sender): \(line)" }
+        return line
+    }
+
+    /// Newer copy of the same message, without letting an older send status win.
+    public func replacing(_ old: Message) -> Message {
+        guard let new = delivery, let previous = old.delivery, new != .failed,
+            previous.rawValue > new.rawValue, previous != .failed
+        else { return self }
+        var next = self
+        next.delivery = previous
+        return next
+    }
+}
+
+public struct MessagePage: Equatable, Sendable {
+    public let conversation: Conversation
+    public let messages: [Message]
+    /// Oldest item in the page, visible or not. Pass it back to load the page before.
+    public let cursor: Int64?
+    public let hasOlder: Bool
+
+    public init(conversation: Conversation, messages: [Message], cursor: Int64?, hasOlder: Bool) {
+        self.conversation = conversation
+        self.messages = messages
+        self.cursor = cursor
+        self.hasOlder = hasOlder
+    }
+}
+
+/// One line of a thread as shown: a message, or a folded run of preference lines.
+public enum ThreadRow: Identifiable, Equatable, Sendable {
+    case day(Date)
+    case message(Message, showsSender: Bool)
+    case settings(id: Int64, lines: [String])
+
+    public var id: String {
+        switch self {
+        case .day(let date): "day-\(Int(date.timeIntervalSince1970))"
+        case .message(let message, _): "message-\(message.id)"
+        case .settings(let id, _): "settings-\(id)"
+        }
+    }
+
+    public static func rows(for messages: [Message], calendar: Calendar = .current) -> [ThreadRow] {
+        var rows: [ThreadRow] = []
+        var day: Date?
+        var previousSender: String?
+        for message in messages {
+            let start = calendar.startOfDay(for: message.sentAt)
+            if start != day {
+                day = start
+                previousSender = nil
+                rows.append(.day(start))
+            }
+            if case .setting(let line) = message.body {
+                previousSender = nil
+                if case .settings(let id, let lines)? = rows.last {
+                    rows[rows.count - 1] = .settings(id: id, lines: lines + [line])
+                } else {
+                    rows.append(.settings(id: message.id, lines: [line]))
+                }
+                continue
+            }
+            let sender = message.isBubble && !message.isOutgoing ? message.sender : nil
+            rows.append(.message(message, showsSender: sender != nil && sender != previousSender))
+            previousSender = sender
+        }
+        return rows
+    }
+}

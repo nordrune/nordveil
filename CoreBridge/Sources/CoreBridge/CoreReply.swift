@@ -24,6 +24,13 @@ public enum CoreReply: Equatable, Sendable {
         }
     }
 
+    /// The reply as the core sent it.
+    public var json: Data {
+        switch self {
+        case .result(_, let json), .failure(_, let json), .malformed(let json): json
+        }
+    }
+
     static func object(_ json: Data) -> [String: Any]? {
         (try? JSONSerialization.jsonObject(with: json)) as? [String: Any]
     }

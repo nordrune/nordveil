@@ -4,7 +4,7 @@
     import SwiftUI
 
     public struct ShellRootView: View {
-        private let model: ShellModel
+        @Bindable private var model: ShellModel
         @State private var metrics = LayoutMetrics.initial
 
         public init(model: ShellModel) {
@@ -16,23 +16,47 @@
                 NavigationStack {
                     ConversationListView(model: model)
                         .navigationDestination(item: pushedSelection) { _ in
-                            ThreadView(conversation: model.selected)
+                            ThreadView(model: model)
                         }
                 }
             } detail: {
                 NavigationStack {
-                    ThreadView(conversation: model.selected)
+                    ThreadView(model: model)
                 }
             }
             .environment(\.layoutMetrics, metrics)
             .onLayoutMetricsChange { metrics = $0 }
             .background(.black)
-            .overlay {
-                if !model.gate.showsContent {
-                    PrivacyShield(isLocked: model.gate.isLocked && !model.gate.isCovered) {
-                        model.send(.unlockTapped)
-                    }
-                }
+            .shellAlert(model, isActive: model.sheet == nil)
+            .privacyShield(model)
+            .sheet(item: $model.sheet) { sheet in
+                sheetContent(sheet)
+                    .environment(\.layoutMetrics, metrics)
+                    .shellAlert(model, isActive: true)
+                    .privacyShield(model)
+            }
+            .sheet(isPresented: needsProfile) {
+                OnboardingView(model: model)
+                    .environment(\.layoutMetrics, metrics)
+                    .interactiveDismissDisabled()
+                    .privacyShield(model)
+            }
+        }
+
+        @ViewBuilder
+        private func sheetContent(_ sheet: ShellModel.Sheet) -> some View {
+            switch sheet {
+            case .connect: ConnectSheet(model: model)
+            case .newGroup: NewGroupSheet(model: model)
+            case .settings: SettingsSheet(model: model)
+            case .group(let id): GroupSheet(model: model, groupID: id)
+            }
+        }
+
+        private var needsProfile: Binding<Bool> {
+            Binding {
+                model.stage == .needsProfile && model.gate.showsContent
+            } set: { _ in
             }
         }
 
@@ -42,7 +66,36 @@
             Binding {
                 metrics.allowsSplit ? nil : model.selection
             } set: { next in
-                if !metrics.allowsSplit { model.selection = next }
+                if !metrics.allowsSplit { model.select(next) }
+            }
+        }
+    }
+
+    extension View {
+        /// Covers this layer while the gate hides content. Every sheet needs its own, because an
+        /// overlay on the root view stays below sheets.
+        func privacyShield(_ model: ShellModel) -> some View {
+            overlay {
+                if !model.gate.showsContent {
+                    PrivacyShield(isLocked: model.gate.isLocked && !model.gate.isCovered) {
+                        model.send(.unlockTapped)
+                    }
+                }
+            }
+        }
+
+        func shellAlert(_ model: ShellModel, isActive: Bool) -> some View {
+            alert(
+                model.alert?.title ?? "",
+                isPresented: Binding {
+                    isActive && model.alert != nil && model.gate.showsContent
+                } set: { shown in
+                    if !shown, isActive { model.alert = nil }
+                }
+            ) {
+                Button("OK") {}
+            } message: {
+                Text(model.alert?.message ?? "")
             }
         }
     }
@@ -60,134 +113,6 @@
                         .shellGlassButton(prominent: true)
                         .accessibilityIdentifier("shell.unlock")
                 }
-            }
-        }
-    }
-
-    struct ConversationListView: View {
-        @Environment(\.layoutMetrics) private var metrics
-        let model: ShellModel
-
-        var body: some View {
-            List(model.conversations) { conversation in
-                Button {
-                    model.selection = conversation.id
-                } label: {
-                    ConversationRow(
-                        conversation: conversation,
-                        isSelected: metrics.allowsSplit && model.selection == conversation.id
-                    )
-                }
-                .buttonStyle(.plain)
-                .listRowBackground(Color.clear)
-                .accessibilityIdentifier("shell.conversation.\(conversation.id)")
-            }
-            .listStyle(.plain)
-            .shellSoftTopEdge()
-            .overlay {
-                if model.conversations.isEmpty {
-                    if model.isCoreLinked {
-                        ContentUnavailableView("No conversations", systemImage: "bubble")
-                    } else {
-                        ContentUnavailableView(
-                            "Core not linked",
-                            systemImage: "shippingbox",
-                            description: Text("Run make core, then make gen.")
-                        )
-                    }
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu("Privacy", systemImage: "lock") {
-                        Toggle("Require unlock", isOn: requiresAuthentication)
-                        if model.gate.requiresAuthentication {
-                            Button("Lock now", systemImage: "lock.fill") {
-                                model.send(.lockTapped)
-                            }
-                        }
-                    }
-                    .accessibilityIdentifier("shell.privacy")
-                }
-            }
-        }
-
-        private var requiresAuthentication: Binding<Bool> {
-            Binding {
-                model.gate.requiresAuthentication
-            } set: { required in
-                model.setRequiresAuthentication(required)
-            }
-        }
-    }
-
-    private struct ConversationRow: View {
-        let conversation: Conversation
-        let isSelected: Bool
-
-        var body: some View {
-            HStack(spacing: Space.md) {
-                VStack(alignment: .leading, spacing: Space.xxs) {
-                    Text(conversation.name)
-                        .font(.headline)
-                        .foregroundStyle(
-                            isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                    Text(conversation.messages.last?.text ?? "")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: Space.sm)
-                if conversation.unread > 0 {
-                    Text(conversation.unread, format: .number)
-                        .font(.caption.monospacedDigit().bold())
-                        .foregroundStyle(.tint)
-                        .accessibilityLabel("\(conversation.unread) unread")
-                }
-            }
-            .padding(.vertical, Space.sm)
-            .contentShape(.rect)
-            .privacySensitive()
-        }
-    }
-
-    struct ThreadView: View {
-        @Environment(\.layoutMetrics) private var metrics
-        let conversation: Conversation?
-
-        var body: some View {
-            if let conversation {
-                ScrollView {
-                    LazyVStack(spacing: Space.sm) {
-                        ForEach(conversation.messages) { message in
-                            Text(message.text)
-                                .padding(.horizontal, Space.md)
-                                .padding(.vertical, Space.sm)
-                                .background(
-                                    message.isOutgoing
-                                        ? AnyShapeStyle(.tint.opacity(GlassTint.selected))
-                                        : AnyShapeStyle(.quaternary),
-                                    in: .rect(cornerRadius: Radius.card)
-                                )
-                                .frame(
-                                    maxWidth: .infinity,
-                                    alignment: message.isOutgoing ? .trailing : .leading
-                                )
-                        }
-                    }
-                    .frame(maxWidth: metrics.readableWidth)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, metrics.gutter)
-                }
-                .defaultScrollAnchor(.bottom)
-                .shellSoftTopEdge()
-                .privacySensitive()
-                .navigationTitle(conversation.name)
-                #if os(iOS)
-                    .navigationBarTitleDisplayMode(.inline)
-                #endif
-            } else {
-                ContentUnavailableView("Select a conversation", systemImage: "bubble")
             }
         }
     }

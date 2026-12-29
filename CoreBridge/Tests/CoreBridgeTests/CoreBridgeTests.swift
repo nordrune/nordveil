@@ -32,6 +32,7 @@ private let store = CoreStore(path: "/tmp/unused", key: DatabaseKey("hunter2"))
 func resultKeepsTagAndBytes(json: String, tag: String) {
     let data = Data(json.utf8)
     #expect(CoreReply(json: data) == .result(tag: tag, json: data))
+    #expect(CoreReply(json: data).json == data)
 }
 
 @Test func errorsAndGarbageStayDistinct() {
@@ -62,6 +63,11 @@ func resultKeepsTagAndBytes(json: String, tag: String) {
         try await session.open(store)
     }
     await #expect(throws: CoreError.notOpen) { try await session.send("/_start") }
+}
+
+@Test func closeFailureDoesNotShowTheCoreMessage() {
+    let error = CoreError.closeFailed("/private/path is locked")
+    #expect(error.localizedDescription == "The chat database could not be closed.")
 }
 
 @Test func databaseKeyNeverPrints() {

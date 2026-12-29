@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "CoreBridge",
-    platforms: [.iOS(.v18), .macOS(.v15)],
+    platforms: [.iOS("27.0"), .macOS("27.0")],
     products: [.library(name: "CoreBridge", targets: ["CoreBridge"])],
     targets: [
         .target(name: "CoreBridge", swiftSettings: [.swiftLanguageMode(.v6)]),

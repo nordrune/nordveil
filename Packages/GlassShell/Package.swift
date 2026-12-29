@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "GlassShell",
-    platforms: [.iOS(.v18), .macOS(.v15)],
+    platforms: [.iOS("27.0"), .macOS("27.0")],
     products: [.library(name: "GlassShell", targets: ["GlassCore", "GlassShell"])],
     targets: [
         .target(name: "GlassCore", swiftSettings: [.swiftLanguageMode(.v6)]),
@@ -16,6 +16,7 @@ let package = Package(
         .testTarget(
             name: "GlassCoreTests",
             dependencies: ["GlassCore"],
+            resources: [.copy("Fixtures")],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
     ]

@@ -6,7 +6,7 @@ include:
 
 options:
   deploymentTarget:
-    iOS: "18.0"
+    iOS: "27.0"
   xcodeVersion: "27.3"
   createIntermediateGroups: true
   defaultConfig: Debug
@@ -49,6 +49,9 @@ targets:
     dependencies:
       - package: CoreBridge
       - package: GlassShell
+    settings:
+      base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     configFiles:
       Debug: Config/Base.xcconfig
       Release: Config/Base.xcconfig
@@ -60,6 +63,8 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CADisableMinimumFrameDurationOnPhone: true
         NSFaceIDUsageDescription: Unlocks your conversations on this device.
+        NSCameraUsageDescription: Scans the QR code of someone you want to connect to.
+        UIApplicationSupportsIndirectInputEvents: true
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: false
         UIApplicationSceneManifest:

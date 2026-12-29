@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
+
+struct DoneReply: WireBody {
+    static let tags: Set = [
+        "cmdOk", "chatStarted", "chatRunning", "contactDeleted", "contactConnectionDeleted",
+        "groupDeletedUser", "contactRequestRejected", "userContactLinkDeleted", "leftMemberUser",
+        "sentGroupInvitation",
+    ]
+}
+
+struct ActiveUserReply: WireBody {
+    static let tags: Set = ["activeUser"]
+    let profile: ChatProfile
+
+    init(from decoder: any Decoder) throws {
+        let user = try decoder.container(keyedBy: WireKey.self)
+            .nestedContainer(keyedBy: WireKey.self, forKey: "user")
+        let profile: WireProfile = try user.value("profile")
+        self.profile = ChatProfile(
+            userID: try user.value("userId"), displayName: profile.displayName,
+            fullName: profile.fullName)
+    }
+}
+
+struct VersionReply: WireBody {
+    struct Info: Decodable {
+        let version: String
+    }
+    static let tags: Set = ["versionInfo"]
+    let versionInfo: Info
+}
+
+struct ChatsReply: WireBody {
+    static let tags: Set = ["apiChats"]
+    let chats: Lossy<WireChat>
+
+    var conversations: [Conversation] { chats.elements.compactMap(\.conversation) }
+}
+
+struct ChatReply: WireBody {
+    static let tags: Set = ["apiChat", "newPreparedChat"]
+    let chat: WireChat
+}
+
+struct ItemsReply: WireBody {
+    static let tags: Set = ["newChatItems", "chatItemsStatusesUpdated"]
+    let chatItems: Lossy<WireEntry>
+
+    var entries: [ChatEntry] { chatItems.elements.compactMap(\.entry) }
+}
+
+/// A deleted message is either gone or replaced by a marked copy.
+public enum MessageRemoval: Equatable, Sendable {
+    case gone(ConversationRef, id: Int64)
+    case marked(ChatEntry)
+}
+
+struct DeletionsReply: WireBody {
+    struct Deletion: Decodable {
+        let deletedChatItem: WireEntry
+        let toChatItem: WireEntry?
+    }
+    static let tags: Set = ["chatItemsDeleted"]
+    let chatItemDeletions: Lossy<Deletion>
+
+    var removals: [MessageRemoval] {
+        chatItemDeletions.elements.compactMap { deletion in
+            if let marked = deletion.toChatItem?.entry { return .marked(marked) }
+            return deletion.deletedChatItem.entry.map { .gone($0.conversation.ref, id: $0.itemID) }
+        }
+    }
+}
+
+struct ContactReply: WireBody {
+    static let tags: Set = [
+        "acceptingContactRequest", "startedConnectionToContact", "sentInvitationToContact",
+        "contactAlreadyExists", "memberContactAccepted",
+    ]
+    let contact: WireContact
+}
+
+struct GroupReply: WireBody {
+    static let tags: Set = ["groupCreated", "userAcceptedGroupSent", "startedConnectionToGroup"]
+    let groupInfo: WireGroup
+}
+
+struct ConnectReply: WireBody {
+    static let tags: Set = ["sentConfirmation", "sentInvitation", "contactAlreadyExists"]
+    let connection: WirePendingConnection?
+    let contact: WireContact?
+}
+
+struct InvitationReply: WireBody {
+    static let tags: Set = ["invitation"]
+    let connection: WirePendingConnection
+}
+
+struct AddressReply: WireBody {
+    static let tags: Set = ["userContactLink"]
+    struct Link: Decodable {
+        let connLinkContact: InviteLink
+    }
+    let contactLink: Link
+}
+
+struct AddressCreatedReply: WireBody {
+    static let tags: Set = ["userContactLinkCreated"]
+    let connLinkContact: InviteLink
+}
+
+struct MembersReply: WireBody {
+    static let tags: Set = ["groupMembers"]
+    struct Group: Decodable {
+        let members: [WireMember]
+    }
+    let group: Group
+}
+
+/// `connectionPlan`: what the core found behind a link.
+struct PlanReply: WireBody {
+    static let tags: Set = ["connectionPlan"]
+    let offer: Result<ConnectOffer, ChatFailure>
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        let link: InviteLink = try fields.value("connLink")
+        let (kind, plan) = try fields.sum("connectionPlan")
+        offer =
+            switch kind {
+            case "invitationLink":
+                try Self.contact(link, plan.sum("invitationLinkPlan"), isAddress: false)
+            case "contactAddress":
+                try Self.contact(link, plan.sum("contactAddressPlan"), isAddress: true)
+            case "groupLink": try Self.group(link, plan.sum("groupLinkPlan"))
+            case "error": .failure(try plan.value("chatError"))
+            default: .failure(.unsupportedLink)
+            }
+    }
+
+    private static func contact(
+        _ link: InviteLink, _ plan: (tag: String, fields: WireFields), isAddress: Bool
+    ) throws -> Result<ConnectOffer, ChatFailure> {
+        let fields = plan.fields
+        switch plan.tag {
+        case "ok":
+            guard let data: JSONValue = try fields.optional("contactSLinkData_") else {
+                return .success(
+                    ConnectOffer(
+                        title: isAddress ? "Contact address" : "One-time invitation",
+                        detail: "The link does not say who it belongs to.", step: .connect(link)))
+            }
+            let profile = try fields.nestedContainer(
+                keyedBy: WireKey.self, forKey: "contactSLinkData_"
+            ).value("profile", as: WireProfile.self)
+            return .success(
+                ConnectOffer(
+                    title: profile.name,
+                    detail: isAddress
+                        ? "They get a request with your profile name."
+                        : "They see your profile name as soon as you connect.",
+                    step: .prepareContact(link, data)))
+        case "known", "connectingProhibit", "contactViaAddress", "connecting":
+            guard
+                let contact: WireContact = try fields.optional(
+                    plan.tag == "connecting" ? "contact_" : "contact")
+            else { return .failure(.alreadyConnected) }
+            let chat = contact.conversation
+            guard case .contact(let id) = chat.ref, plan.tag == "contactViaAddress" else {
+                return .success(
+                    ConnectOffer(
+                        title: chat.name, detail: "You already have this chat.", step: .open(chat)))
+            }
+            return .success(
+                ConnectOffer(
+                    title: chat.name, detail: "They get a request with your profile name.",
+                    step: .reconnect(contactID: id)))
+        case "connectingConfirmReconnect":
+            return .success(
+                ConnectOffer(
+                    title: "Request already sent", detail: "You can send it again.",
+                    step: .connect(link)))
+        case "ownLink":
+            return .success(
+                ConnectOffer(
+                    title: "Your own link", detail: "This connects you to yourself.",
+                    step: .connect(link)))
+        default:
+            return .failure(.unsupportedLink)
+        }
+    }
+
+    private static func group(
+        _ link: InviteLink, _ plan: (tag: String, fields: WireFields)
+    ) throws -> Result<ConnectOffer, ChatFailure> {
+        let fields = plan.fields
+        switch plan.tag {
+        case "ok":
+            guard let data: JSONValue = try fields.optional("groupSLinkData_") else {
+                return .success(
+                    ConnectOffer(
+                        title: "Group link", detail: "The group sees your profile name.",
+                        step: .connect(link)))
+            }
+            let profile = try fields.nestedContainer(
+                keyedBy: WireKey.self, forKey: "groupSLinkData_"
+            ).value("groupProfile", as: WireProfile.self)
+            let isDirect =
+                fields.has("groupSLinkInfo_")
+                ? try fields.nestedContainer(keyedBy: WireKey.self, forKey: "groupSLinkInfo_")
+                    .value("direct", as: Bool.self) : true
+            return .success(
+                ConnectOffer(
+                    title: profile.name, detail: "The group sees your profile name.",
+                    step: .prepareGroup(link, data, direct: isDirect)))
+        case "known", "ownLink", "connectingProhibit":
+            guard
+                let group: WireGroup = try fields.optional(
+                    plan.tag == "connectingProhibit" ? "groupInfo_" : "groupInfo")
+            else { return .failure(.alreadyConnected) }
+            return .success(
+                ConnectOffer(
+                    title: group.conversation.name, detail: "You already have this group.",
+                    step: .open(group.conversation)))
+        case "connectingConfirmReconnect":
+            return .success(
+                ConnectOffer(
+                    title: "Request already sent", detail: "You can send it again.",
+                    step: .connect(link)))
+        case "noRelays": return .failure(.incompatibleGroupLink)
+        default: return .failure(.unsupportedLink)
+        }
+    }
+}

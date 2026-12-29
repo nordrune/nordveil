@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#if canImport(SwiftUI)
+    import GlassCore
+    import SwiftUI
+
+    struct OnboardingView: View {
+        @Environment(\.layoutMetrics) private var metrics
+        let model: ShellModel
+        @State private var displayName = ""
+        @State private var fullName = ""
+        @State private var problem: String?
+        @State private var isCreating = false
+        @FocusState private var isFocused: Bool
+
+        var body: some View {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.xl) {
+                    VStack(alignment: .leading, spacing: Space.sm) {
+                        Text("Create your profile").font(.largeTitle.bold())
+                        Text("It is stored on this device. Only people you connect to see it.")
+                            .foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: Space.md) {
+                        field("Display name", text: $displayName, id: "onboarding.name")
+                            .focused($isFocused)
+                        field("Full name (optional)", text: $fullName, id: "onboarding.fullName")
+                        if let problem {
+                            Text(problem).font(.footnote).foregroundStyle(.red)
+                                .accessibilityIdentifier("onboarding.problem")
+                        }
+                    }
+                    Button(action: create) {
+                        Text("Create profile").frame(maxWidth: .infinity)
+                    }
+                    .controlSize(.large)
+                    .shellGlassButton(prominent: true)
+                    .disabled(name.isEmpty || isCreating)
+                    .accessibilityIdentifier("onboarding.create")
+                }
+                .frame(maxWidth: metrics.readableWidth)
+                .frame(maxWidth: .infinity)
+                .padding(metrics.gutter)
+                .padding(.top, Space.xl)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(.black)
+            .presentationBackground(.black)
+            .onAppear { isFocused = true }
+        }
+
+        private var name: String { displayName.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+        private func field(_ title: String, text: Binding<String>, id: String) -> some View {
+            TextField(title, text: text)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .submitLabel(.done)
+                .onSubmit(create)
+                .padding(Space.md)
+                .background(.quaternary, in: .rect(cornerRadius: Radius.field))
+                .accessibilityIdentifier(id)
+        }
+
+        private func create() {
+            guard !name.isEmpty, !isCreating else { return }
+            isCreating = true
+            problem = nil
+            Task {
+                do {
+                    try await model.createProfile(
+                        displayName: name,
+                        fullName: fullName.trimmingCharacters(in: .whitespacesAndNewlines))
+                } catch is CancellationError {
+                } catch {
+                    problem = ShellModel.describe(error)
+                }
+                isCreating = false
+            }
+        }
+    }
+#endif

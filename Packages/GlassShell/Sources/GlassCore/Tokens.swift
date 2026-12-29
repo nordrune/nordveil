@@ -8,6 +8,8 @@ public enum Space {
     public static let md: CGFloat = 12
     public static let lg: CGFloat = 16
     public static let xl: CGFloat = 24
+    /// Side of an avatar and of a round composer control.
+    public static let control: CGFloat = 40
 }
 
 public enum Radius {
@@ -19,4 +21,6 @@ public enum Radius {
 public enum GlassTint {
     /// Strongest accent wash allowed on glass. Anything heavier turns it milky.
     public static let selected: Double = 0.12
+    /// Fill of our own message bubbles, which are content and not glass.
+    public static let bubble: Double = 0.24
 }

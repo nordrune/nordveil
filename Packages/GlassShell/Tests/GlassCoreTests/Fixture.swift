@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
+
+@testable import GlassCore
+
+/// JSON recorded from the pinned v7.1.10 core while three throwaway profiles talked to each other.
+/// `Fixtures/README.md` says how.
+enum Fixture {
+    struct Line {
+        let who: String
+        let command: String?
+        let json: Data
+        let tag: String
+    }
+
+    static let lines: [Line] = {
+        let url = Bundle.module.url(
+            forResource: "core-v7.1.10", withExtension: "jsonl", subdirectory: "Fixtures")!
+        let text = try! String(contentsOf: url, encoding: .utf8)
+        return text.split(separator: "\n").map { line in
+            let fields =
+                try! JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
+            let body = (fields["reply"] ?? fields["event"]) as! [String: Any]
+            let result = (body["result"] ?? body["error"]) as! [String: Any]
+            return Line(
+                who: fields["who"] as! String,
+                command: fields["cmd"] as? String,
+                json: try! JSONSerialization.data(withJSONObject: body),
+                tag: result.keys.first { $0 != "_owsf" }!
+            )
+        }
+    }()
+
+    static func reply(_ prefix: String, who: String? = nil, last: Bool = false) -> Data {
+        let matches = lines.filter {
+            $0.command?.hasPrefix(prefix) == true && (who == nil || $0.who == who)
+        }
+        return (last ? matches.last : matches.first)!.json
+    }
+
+    static func event(_ tag: String, who: String? = nil) -> ChatEvent {
+        let line = lines.first {
+            $0.command == nil && $0.tag == tag && (who == nil || $0.who == who)
+        }
+        return ChatEvent(json: line!.json)
+    }
+}
+
+func conversation(_ id: Int64, _ name: String = "Ann", unread: Int = 0) -> Conversation {
+    Conversation(
+        ref: .contact(id), name: name, lastActivity: Date(timeIntervalSince1970: Double(id)),
+        unread: unread)
+}
+
+func message(
+    _ id: Int64, _ text: String = "hi", outgoing: Bool = false, delivery: Message.Delivery? = nil,
+    unread: Bool = false
+) -> Message {
+    Message(
+        id: id, body: .text(text), isOutgoing: outgoing,
+        sentAt: Date(timeIntervalSince1970: 1_000 + Double(id)), delivery: delivery,
+        isUnread: unread)
+}
+
+func entry(_ chat: Conversation, _ message: Message) -> ChatEntry {
+    ChatEntry(conversation: chat, itemID: message.id, message: message)
+}

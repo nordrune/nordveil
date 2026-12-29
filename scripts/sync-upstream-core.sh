@@ -121,9 +121,9 @@ module CUpstreamCore {
 }
 MAP
   pack_slice "$source" "$source/apps/ios/Libraries/ios" iphoneos \
-    arm64-apple-ios18.0 "$stage/ios"
+    arm64-apple-ios27.0 "$stage/ios"
   pack_slice "$source" "$source/apps/ios/Libraries/sim" iphonesimulator \
-    arm64-apple-ios18.0-simulator "$stage/sim"
+    arm64-apple-ios27.0-simulator "$stage/sim"
 
   rm -rf "$root/Vendor/UpstreamCore.xcframework"
   xcodebuild -create-xcframework \

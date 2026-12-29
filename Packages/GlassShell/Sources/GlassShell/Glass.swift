@@ -7,38 +7,23 @@
         /// Glass button for floating controls. Never put it on a content row or over other glass.
         @ViewBuilder
         public func shellGlassButton(prominent: Bool = false) -> some View {
-            if #available(iOS 26, macOS 26, *) {
-                if prominent {
-                    buttonStyle(.glassProminent)
-                } else {
-                    buttonStyle(.glass)
-                }
-            } else if prominent {
-                buttonStyle(.borderedProminent)
+            if prominent {
+                buttonStyle(.glassProminent)
             } else {
-                buttonStyle(.bordered)
+                buttonStyle(.glass)
             }
         }
 
-        /// Clear glass behind a floating bar, with a bordered dark fallback before iOS 26.
-        @ViewBuilder
-        public func shellGlassSurface(in shape: some InsettableShape) -> some View {
-            if #available(iOS 26, macOS 26, *) {
-                glassEffect(.regular, in: shape)
-            } else {
-                background(Color(white: GlassTint.selected), in: shape)
-                    .overlay(shape.strokeBorder(.separator))
-            }
+        /// Clear glass behind a floating bar.
+        public func shellGlassSurface(
+            in shape: some InsettableShape, interactive: Bool = false
+        ) -> some View {
+            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
         }
 
         /// Lets content dissolve under the top controls instead of meeting an opaque bar.
-        @ViewBuilder
         public func shellSoftTopEdge() -> some View {
-            if #available(iOS 26, macOS 26, *) {
-                scrollEdgeEffectStyle(.soft, for: .top)
-            } else {
-                self
-            }
+            scrollEdgeEffectStyle(.soft, for: .top)
         }
     }
 #endif

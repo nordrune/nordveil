@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import CoreBridge
 import GlassCore
 import GlassShell
 import LocalAuthentication
@@ -9,19 +10,37 @@ struct NordveilApp: App {
     private static let requiresUnlockKey = "requiresUnlock"
 
     @Environment(\.scenePhase) private var scenePhase
-    @State private var model = ShellModel(
-        isCoreLinked: UpstreamCore.makeTransport() != nil,
-        requiresAuthentication: UserDefaults.standard.bool(
-            forKey: NordveilApp.requiresUnlockKey),
-        load: SampleData.load,
-        authenticate: DeviceOwner.authenticate
-    )
+    @State private var model: ShellModel
+    private let lifecycle: CoreLifecycle?
+
+    init() {
+        let requiresUnlock = UserDefaults.standard.bool(forKey: Self.requiresUnlockKey)
+        let backend: any ChatBackend
+        if let transport = UpstreamCore.makeTransport() {
+            let host = CoreHost(session: CoreSession(transport: transport))
+            let client = ChatClient(link: host)
+            lifecycle = CoreLifecycle(host: host, client: client)
+            backend = client
+        } else {
+            lifecycle = nil
+            backend = SampleBackend()
+        }
+        _model = State(
+            initialValue: ShellModel(
+                isCoreLinked: lifecycle != nil,
+                requiresAuthentication: requiresUnlock,
+                backend: backend,
+                authenticate: DeviceOwner.authenticate
+            ))
+    }
 
     var body: some Scene {
         WindowGroup {
             ShellRootView(model: model)
                 .preferredColorScheme(.dark)
                 .onChange(of: scenePhase, initial: true) { _, phase in
+                    // Resume the core before the reload that the gate starts.
+                    lifecycle?.enter(phase)
                     model.send(.phase(PrivacyGate.Phase(phase), at: .now))
                 }
                 .onChange(of: model.gate.requiresAuthentication) { _, required in

@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
+import Testing
+
+@testable import GlassCore
+
+private let now = ContinuousClock.now
+
+@MainActor
+private func loaded(_ backend: FakeBackend) async -> ShellModel {
+    let model = ShellModel(backend: backend)
+    await model.send(.phase(.active, at: now))?.value
+    return model
+}
+
+@MainActor
+@Suite struct ShellModelTests {
+    @Test func newestChatComesFirst() async {
+        let model = await loaded(FakeBackend(conversations: [conversation(1), conversation(2)]))
+        #expect(model.stage == .ready)
+        #expect(model.conversations.map(\.id) == ["@2", "@1"])
+        #expect(model.profile?.displayName == "me")
+    }
+
+    @Test func missingProfileAsksForOneAndThenLoads() async throws {
+        let model = await loaded(FakeBackend(profile: nil))
+        #expect(model.stage == .needsProfile)
+        await #expect(throws: ChatFailure.nameTaken) {
+            try await model.createProfile(displayName: "taken", fullName: "")
+        }
+        #expect(model.stage == .needsProfile)
+        try await model.createProfile(displayName: "Neo", fullName: "")
+        #expect(model.stage == .ready)
+        #expect(model.profile?.displayName == "Neo")
+    }
+
+    @Test func failedStartCanBeRetried() async {
+        let backend = FakeBackend(conversations: [conversation(1)])
+        await backend.fail(.start, with: .network)
+        let model = await loaded(backend)
+        #expect(model.stage == .failed(ChatFailure.network.message))
+        await backend.fail(.start, with: nil)
+        model.retry()
+        #expect(await model.settle { model.stage == .ready })
+    }
+
+    @Test func newMessageMovesItsChatUpAndCountsOnce() async {
+        let model = await loaded(FakeBackend(conversations: [conversation(1), conversation(2)]))
+        let incoming = entry(conversation(1), message(10, "news", unread: true))
+        model.receive(.newMessages([incoming]))
+        model.receive(.newMessages([incoming]))
+        #expect(model.conversations.first?.id == "@1")
+        #expect(model.conversations.first?.unread == 1)
+        #expect(model.conversations.first?.summary == "news")
+    }
+
+    @Test func eventsDuringALoadAreReplayedWithoutDoubleCounting() async {
+        var counted = conversation(1, unread: 1)
+        counted.lastItemID = 10
+        let backend = FakeBackend(conversations: [counted])
+        let hold = await backend.hold(.conversations)
+        let model = ShellModel(backend: backend)
+        let load = model.send(.phase(.active, at: now))
+        await hold.reached()
+        model.receive(.newMessages([entry(conversation(1), message(10, unread: true))]))
+        model.receive(.newMessages([entry(conversation(1), message(11, "late", unread: true))]))
+        hold.release()
+        await load?.value
+        #expect(model.conversations.first?.unread == 2)
+        #expect(model.conversations.first?.preview?.id == 11)
+    }
+
+    @Test func eventsAfterAPurgeLeaveNoTrace() async {
+        let model = await loaded(FakeBackend(conversations: [conversation(1)]))
+        model.select("@1")
+        model.query = "a"
+        model.sheet = .connect
+        model.send(.phase(.background, at: now))
+        model.receive(.newMessages([entry(conversation(1), message(10, "secret"))]))
+        #expect(model.conversations.isEmpty && model.thread == nil && model.profile == nil)
+        #expect(model.query.isEmpty && model.sheet == nil)
+        #expect(model.sections.chats.isEmpty)
+    }
+
+    @Test func openChatComesBackAfterAPurge() async {
+        let backend = FakeBackend(conversations: [conversation(1)])
+        await backend.set(
+            page: MessagePage(
+                conversation: conversation(1), messages: [message(3)], cursor: 3, hasOlder: false))
+        let model = await loaded(backend)
+        model.select("@1")
+        model.drafts["@1"] = "half a thought"
+        #expect(await model.settle { model.thread?.messages.count == 1 })
+        model.send(.phase(.background, at: now))
+        #expect(model.thread == nil)
+        await model.send(.phase(.active, at: now))?.value
+        #expect(await model.settle { model.thread?.messages.count == 1 })
+        #expect(model.drafts["@1"] == "half a thought")
+    }
+
+    @Test func openingAChatMarksItRead() async {
+        let backend = FakeBackend(conversations: [conversation(1, unread: 3)])
+        let model = await loaded(backend)
+        model.select("@1")
+        #expect(await model.settle { model.selected?.unread == 0 })
+        #expect(await backend.calls.contains(.markRead("@1")))
+    }
+
+    @Test func coveredChatIsNotMarkedRead() async {
+        let backend = FakeBackend(conversations: [conversation(1)])
+        let model = await loaded(backend)
+        model.select("@1")
+        model.send(.phase(.inactive, at: now))
+        model.receive(.newMessages([entry(conversation(1), message(10, unread: true))]))
+        #expect(model.selected?.unread == 1)
+        #expect(await !backend.calls.contains(.markRead("@1")))
+        model.send(.phase(.active, at: now))
+        #expect(await model.settle { model.selected?.unread == 0 })
+    }
+
+    @Test func messageThatArrivesWhileOpeningIsKept() async {
+        let backend = FakeBackend(conversations: [conversation(1)])
+        await backend.set(
+            page: MessagePage(
+                conversation: conversation(1), messages: [message(3)], cursor: 3, hasOlder: false))
+        let hold = await backend.hold(.page("@1", nil))
+        let model = await loaded(backend)
+        model.select("@1")
+        await hold.reached()
+        model.receive(.newMessages([entry(conversation(1), message(4))]))
+        hold.release()
+        #expect(await model.settle { model.thread?.messages.map(\.id) == [3, 4] })
+    }
+
+    @Test func olderPagesArePrepended() async {
+        let backend = FakeBackend(conversations: [conversation(1)])
+        await backend.set(
+            page: MessagePage(
+                conversation: conversation(1), messages: [message(30)], cursor: 30, hasOlder: true))
+        await backend.set(
+            page: MessagePage(
+                conversation: conversation(1), messages: [message(20)], cursor: 20, hasOlder: false),
+            before: 30)
+        let model = await loaded(backend)
+        model.select("@1")
+        #expect(await model.settle { model.thread?.isLoading == false })
+        await model.loadOlder()?.value
+        #expect(model.thread?.messages.map(\.id) == [20, 30])
+        #expect(model.loadOlder() == nil)
+    }
+
+    @Test func lateReplyDoesNotUndoADeliveredStatus() async {
+        let backend = FakeBackend(conversations: [conversation(1)])
+        let model = await loaded(backend)
+        model.select("@1")
+        #expect(await model.settle { model.thread?.isLoading == false })
+        let mine = conversation(1)
+        await backend.set(sent: [entry(mine, message(9, outgoing: true, delivery: .sending))])
+        model.receive(
+            .updatedMessages([entry(mine, message(9, outgoing: true, delivery: .delivered))]))
+        model.replyTarget = message(4)
+        #expect(await model.send(" hi \n"))
+        #expect(model.replyTarget == nil)
+        #expect(model.thread?.messages.map(\.delivery) == [.delivered])
+        #expect(await backend.calls.contains(.send("hi", "@1", 4)))
+    }
+
+    @Test func failedSendReportsAndKeepsTheComposer() async {
+        let backend = FakeBackend(conversations: [conversation(1)])
+        await backend.fail(.send("hi", "@1", nil), with: .network)
+        let model = await loaded(backend)
+        model.select("@1")
+        #expect(await !model.send("hi"))
+        #expect(model.alert?.message == ChatFailure.network.message)
+        #expect(await !model.send("   "))
+    }
+
+    @Test func connectionTurnsIntoAContactInPlace() async {
+        let pending = Conversation(ref: .pending(2), name: "Invite link")
+        let model = await loaded(FakeBackend(conversations: [pending]))
+        model.select(":2")
+        model.receive(.conversation(conversation(7, "Bo"), replaces: .pending(2)))
+        #expect(model.conversations.map(\.id) == ["@7"])
+        #expect(model.selection == "@7")
+    }
+
+    @Test func infoUpdateKeepsCountersAndPreview() async {
+        var chat = conversation(1, unread: 2)
+        chat.preview = message(5, "last")
+        let model = await loaded(FakeBackend(conversations: [chat]))
+        model.receive(.conversation(conversation(1, "Renamed"), replaces: nil))
+        #expect(model.conversations.first?.name == "Renamed")
+        #expect(model.conversations.first?.unread == 2)
+        #expect(model.conversations.first?.summary == "last")
+    }
+
+    @Test func requestIsAcceptedOnceAndRemovedOnReject() async {
+        var request = conversation(1)
+        request.status = .request(.contact(4))
+        let backend = FakeBackend(conversations: [request, conversation(2)])
+        await backend.set(accepted: conversation(1))
+        let model = await loaded(backend)
+        #expect(model.sections.requests.map(\.id) == ["@1"])
+        let first = model.accept(request)
+        let second = model.accept(request)
+        await first.value
+        await second.value
+        #expect(await backend.calls.filter { $0 == .accept("@1") }.count == 1)
+        #expect(model.sections.requests.isEmpty)
+        await model.remove(conversation(2)).value
+        #expect(model.conversations.map(\.id) == ["@1"])
+    }
+
+    @Test func groupCreationReportsWhoCouldNotBeInvited() async {
+        let backend = FakeBackend(conversations: [conversation(1, "Ann"), conversation(2, "Bo")])
+        await backend.fail(.invite(2), with: .other("contactNotReady"))
+        let model = await loaded(backend)
+        model.sheet = .newGroup
+        await model.createGroup(name: "Crew", inviting: ["@1", "@2"])
+        #expect(await backend.calls.contains(.invite(1)))
+        #expect(model.alert?.message.contains("Bo") == true)
+        #expect(model.selected?.name == "Crew" && model.sheet == nil)
+    }
+
+    @Test func linkIsShownBeforeAnythingIsSent() async {
+        let backend = FakeBackend(conversations: [conversation(1)])
+        let model = await loaded(backend)
+        model.sheet = .connect
+        await model.lookUp("no link here")
+        #expect(model.alert?.message == ChatFailure.invalidLink.message)
+        await model.lookUp("https://smp.example/a#k")
+        #expect(model.offer?.title == "Ann")
+        #expect(await !backend.calls.contains(.connect))
+        await model.connect()
+        #expect(model.sheet == nil && model.offer == nil && model.selection == "@1")
+    }
+
+    @Test func sheetContentIsPurgedToo() async {
+        let model = await loaded(FakeBackend(conversations: [conversation(1)]))
+        model.sheet = .connect
+        await model.createInvitation()
+        await model.createAddress()
+        #expect(model.invitation != nil && model.address != nil)
+        model.replyTarget = message(1)
+        model.send(.phase(.background, at: now))
+        #expect(model.invitation == nil && model.address == nil && model.replyTarget == nil)
+        #expect(!model.isWorking)
+    }
+
+    @Test func searchMatchesNamesAndPreviews() async {
+        var chat = conversation(1, "Ann")
+        chat.preview = message(5, "Dinner at eight")
+        let model = await loaded(FakeBackend(conversations: [chat, conversation(2, "Bo")]))
+        model.query = "dinner ann"
+        #expect(model.sections.chats.map(\.id) == ["@1"])
+        model.query = ""
+        #expect(model.sections.chats.count == 2)
+    }
+}
+
+/// Bob's side of the recording: a request, messages, a deletion, and a group from invite to exit.
+@MainActor
+@Test func recordedSessionReplaysIntoTheRightState() async {
+    let model = await loaded(FakeBackend())
+    for line in Fixture.lines where line.who == "B" && line.command == nil {
+        model.receive(ChatEvent(json: line.json))
+    }
+    let contact = model.conversations.first { $0.ref == .contact(3) }
+    #expect(contact?.status == .ready)
+    #expect((contact?.unread ?? 0) >= 1)
+    #expect(model.conversations.first { $0.ref == .group(1) }?.name == "team")
+    #expect(model.conversations.allSatisfy { $0.lastItemID > 0 })
+}
+
+@Test func threadFoldsSettingsAndSplitsDays() {
+    func setting(_ id: Int64) -> Message {
+        Message(id: id, body: .setting("Setting \(id)"), isOutgoing: false, sentAt: .distantPast)
+    }
+    var first = message(4)
+    first.sender = "Ann"
+    var second = message(5)
+    second.sender = "Ann"
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    let rows = ThreadRow.rows(for: [setting(1), setting(2), first, second], calendar: calendar)
+    #expect(rows.count == 5)
+    #expect(rows[1] == .settings(id: 1, lines: ["Setting 1", "Setting 2"]))
+    #expect(rows[3] == .message(first, showsSender: true))
+    #expect(rows[4] == .message(second, showsSender: false))
+}
+
+@Test(arguments: [
+    (true, true, DatabaseKeyPolicy.useStored), (true, false, .useStored),
+    (false, false, .create), (false, true, .lost),
+])
+func existingDatabaseNeverGetsANewKey(stored: Bool, exists: Bool, policy: DatabaseKeyPolicy) {
+    #expect(DatabaseKeyPolicy(hasStoredKey: stored, databaseExists: exists) == policy)
+}
+
+@Test func passphraseIsPaddedHex() {
+    #expect(DatabaseKeyPolicy.passphrase(from: [0, 10, 255]) == "000aff")
+    let long = DatabaseKeyPolicy.passphrase(from: Array(repeating: 1, count: 32))
+    #expect(long.count == 64)
+}

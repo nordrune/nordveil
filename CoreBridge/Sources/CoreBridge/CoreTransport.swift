@@ -44,6 +44,20 @@ public enum CoreError: Error, Equatable {
     case closeFailed(String)
 }
 
+extension CoreError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .notOpen: "The chat database is not open."
+        case .alreadyOpen: "The chat database is already open."
+        case .noReply: "The core did not answer."
+        case .migrationBlocked("errorNotADatabase"):
+            "The chat database cannot be opened with the stored passphrase."
+        case .migrationBlocked(let tag): "The chat database could not be opened (\(tag))."
+        case .closeFailed: "The chat database could not be closed."
+        }
+    }
+}
+
 /// Byte-level access to the upstream C interface. Implementations add no behaviour of their own.
 public protocol CoreTransport: Sendable {
     func open(_ store: CoreStore) async throws -> CoreMigration
