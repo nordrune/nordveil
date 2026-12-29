@@ -9,3 +9,5 @@ targets:
       base:
         # Upstream's app target uses the same 16 MB main-thread stack.
         OTHER_LDFLAGS: "$(inherited) -Wl,-stack_size,0x1000000"
+        # ld accepts -stack_size only for a main executable, not the Debug dylib.
+        ENABLE_DEBUG_DYLIB: NO

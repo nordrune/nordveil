@@ -52,20 +52,21 @@ Setup on the Mac:
 brew install ghcup xcodegen openssl@3 libffi gmp
 ghcup install ghc 9.6.3 && ghcup set ghc 9.6.3
 ghcup install cabal 3.10.2.0 && ghcup set cabal 3.10.2.0
+cabal update
 ```
 
 `make gen` links the core when `Vendor/` has it. Without it, `UpstreamCore.makeTransport()` returns nil and the app still builds.
 
-**Not yet proven:** the script has not run on a Mac. Linux checks covered its syntax, the pin, and that the live adapter type-checks against the pinned header.
+**Verified on Apple Silicon:** v7.1.10 builds cleanly on Xcode 27.3 with the default SDK (no `SDKROOT` override or SDK symlink needed), packs `Vendor/UpstreamCore.xcframework` for device and Simulator, links into Debug and Release builds, and initializes an encrypted SQLite/SQLCipher core database in the Simulator. Keep dead-code stripping enabled (`-dead_strip`), as Apple's linker crashes on the full archive without it.
 
-**Limits of reproducibility:** upstream's source and Haskell dependencies are fixed by commit and by `cabal.project`. Homebrew's `libffi`, `gmp`, and `openssl@3` are not, so two builds can differ. Compare `PROVENANCE.txt` between them.
+**Limits of reproducibility:** upstream's source and Haskell dependencies are fixed by commit and by `cabal.project`. Homebrew's `libffi`, `gmp`, and `openssl@3` are not, so two builds can differ. Compare `PROVENANCE.txt` between them. Also note that Homebrew binaries on macOS 27 are tagged for OS 27.0 while this app targets iOS 18.0; before shipping to devices older than iOS 27, either build those three libraries from source with a lower deployment target or raise the app's minimum iOS version.
 
 ## Hardest constraints
 
 ### 1. Building the core on a current Mac
 
-- Upstream builds with GHC 9.6.3 and works around newer macOS SDKs. Its `use-macos26-sdk.sh` says that Xcode 26.6's linker cannot read the macOS 27 SDK and points GHC back to the 26.5 SDK. Our Mac uses Xcode 27.2, a pairing upstream does not test. Expect the first failure here.
-- If it fails, install an older Xcode beside the current one and set `DEVELOPER_DIR` for `make core` only. The app itself can still use Xcode 27.2.
+- Upstream builds with GHC 9.6.3 and works around older macOS SDK transitions (`use-macos26-sdk.sh`). On Xcode 27.3, `make core` succeeds directly with the default SDK and `MACOSX_DEPLOYMENT_TARGET=15.0`.
+- If a future Xcode breaks the Haskell build, install an older Xcode beside the current one and set `DEVELOPER_DIR` for `make core` only.
 - The Simulator slice is arm64 only.
 
 ### 2. Push notifications

@@ -103,6 +103,7 @@ build() {
 
   fetch_source "$source"
   require_untouched "$source"
+  export MACOSX_DEPLOYMENT_TARGET=15.0
   (cd "$source" && "$(pin linkage.build_script)" "$package")
   # Upstream's prepare step reads ~/Downloads, so give it a private home.
   (cd "$source" && HOME="$home" "$(pin linkage.retag_script)")

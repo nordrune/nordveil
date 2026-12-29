@@ -7,7 +7,7 @@ include:
 options:
   deploymentTarget:
     iOS: "18.0"
-  xcodeVersion: "27.2"
+  xcodeVersion: "27.3"
   createIntermediateGroups: true
   defaultConfig: Debug
 
