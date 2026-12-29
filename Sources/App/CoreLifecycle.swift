@@ -10,6 +10,7 @@ final class CoreLifecycle {
     private let activity: CoreActivity
     private var isInForeground = true
     private var assertion = UIBackgroundTaskIdentifier.invalid
+    private var generation = 0
 
     init(activity: CoreActivity) {
         self.activity = activity
@@ -28,6 +29,7 @@ final class CoreLifecycle {
             suspend()
         case .active where !isInForeground:
             isInForeground = true
+            generation += 1
             activity.resume()
             endAssertion()
         default:
@@ -37,9 +39,11 @@ final class CoreLifecycle {
 
     private func suspend() {
         endAssertion()
+        generation += 1
+        let generation = self.generation
         assertion = UIApplication.shared.beginBackgroundTask(withName: "Finish sending") {
             [weak self] in
-            MainActor.assumeIsolated { self?.expire() }
+            MainActor.assumeIsolated { self?.expire(generation: generation) }
         }
         guard assertion != .invalid else {
             activity.stopAndWait()
@@ -50,7 +54,8 @@ final class CoreLifecycle {
 
     /// The assertion lasts until the database is closed, because iOS kills an app that it suspends
     /// with a locked file in a shared container.
-    private func expire() {
+    private func expire(generation: Int) {
+        guard !isInForeground, assertion != .invalid, generation == self.generation else { return }
         end(assertion, after: activity.stopNow())
     }
 

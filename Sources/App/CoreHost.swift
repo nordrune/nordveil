@@ -23,6 +23,7 @@ actor CoreHost: CoreLink {
     func open() async throws -> CorePaths {
         let paths = try await openOnce()
         try await session.ensureStoreIsOpen()
+        await sendNetwork()
         return paths
     }
 
