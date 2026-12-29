@@ -2,7 +2,7 @@
 
 Independent third-party iOS client compatible with the SimpleX network. It is unofficial and not affiliated with SimpleX Chat Ltd. It puts a new SwiftUI shell with Liquid Glass and iPhone Duo layouts on top of the unmodified upstream core.
 
-**Status: scaffold.** The shell shows sample data in Debug builds. It does not send or receive messages yet, and nothing here has been built with Xcode.
+**Status: early.** Direct chats, groups, contact requests, addresses, and one-time links work on the real core. There are no notifications, media, or calls yet. See [what is missing](docs/ARCHITECTURE.md#not-built-yet). It needs iOS 27.
 
 ## Start
 
@@ -13,12 +13,14 @@ make check        # static guard, lint, and package tests
 make verify-pin   # confirm the upstream tag has not moved
 ```
 
-On an Apple Silicon Mac with Xcode 27.2 and XcodeGen:
+On an Apple Silicon Mac with Xcode 27.3 and XcodeGen:
 
 ```sh
-make build        # Simulator build without the core
+make build        # Simulator build without the core, on sample data
 make core         # build the pinned upstream core into Vendor/ (slow, needs GHC)
 make build        # the same app with the core linked
+make device       # Release build on the paired iPhone
+make ota          # signed build to the self-hosted OTA page
 ```
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) lists the toolchain for `make core`.
@@ -29,8 +31,8 @@ make build        # the same app with the core linked
 | --- | --- |
 | `UPSTREAM.json` | Upstream release, commit, file hashes, and how the core links |
 | `CoreBridge/` | Session, transport protocol, and reply envelope. `Live/` is the only code that calls the core |
-| `Packages/GlassShell/` | `GlassCore` (layout, privacy, and notification rules) and `GlassShell` (SwiftUI) |
-| `Sources/App/` | App entry point |
+| `Packages/GlassShell/` | `GlassCore` (state, core commands and replies, layout and privacy rules) and `GlassShell` (SwiftUI) |
+| `Sources/App/` | Entry point, Keychain, storage, and core lifecycle |
 | `Config/Base.xcconfig` | App name and bundle ID. Set your signing team in the gitignored `Config/Local.xcconfig` |
 
 ## License

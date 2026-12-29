@@ -3,16 +3,32 @@
 ## Boundaries
 
 ```
-Sources/App            entry point, scene phase, Face ID
-  Packages/GlassShell  GlassShell (SwiftUI) on GlassCore (pure rules)
+Sources/App            entry point, scene phase, Face ID, Keychain, storage, core lifecycle
+  Packages/GlassShell  GlassShell (SwiftUI) on GlassCore (rules, commands, JSON readers)
   CoreBridge           CoreSession, CoreTransport, CoreReply
     CoreBridge/Live    the only caller of the C interface
       Vendor/UpstreamCore.xcframework   built from the pinned upstream commit
 ```
 
 - **CoreBridge** passes command strings in and JSON bytes out. It reads only the envelope (`result` or `error`, and the tag). It holds no keys beyond passing the database passphrase to the core.
-- **GlassCore** has no UI imports, so its tests run on Linux.
+- **GlassCore** has no UI imports, so its tests run on Linux. `Wire/` builds every command and reads every reply. `ChatClient` turns those into typed calls, and `ShellModel` holds the state.
 - **GlassShell** and **CoreBridge** do not know about each other. The app connects them.
+
+## Talk to the core
+
+- Command strings live in `WireCommand`. The grammar is `chatCommandP` in the pinned `src/Simplex/Chat/Library/Commands.hs`.
+- Replies are read into `Conversation` and `Message` at once. Readers name only the fields they use, and one unreadable item never hides the rest of a chat.
+- `Tests/GlassCoreTests/Fixtures` holds JSON recorded from the pinned core. Record it again when the pin moves.
+- `CoreHost` owns the session and runs the only event loop. Events reach `ShellModel` through one stream.
+- The core reports errors with whole contacts and groups inside. `ChatFailure` keeps only the case names.
+
+### Startup and background
+
+1. `CoreStorage` creates `Application Support/Nordveil`: readable after first unlock, excluded from backups.
+2. `DatabaseKeychain` reads the passphrase, or creates 32 random bytes on first launch. A database without its passphrase is an error, never a reason to make a new one.
+3. The store opens with `yesUp`, so newer cores migrate it forward.
+4. File folders and file encryption are set, then `/u` finds the profile, then `/_start` connects. Without a profile the shell shows onboarding.
+5. In the background, `/_app suspend` gives sends 15 seconds to finish. On return, `/_app activate` runs before the list is read again. The store stays open throughout.
 
 ## Upstream pin
 
@@ -59,7 +75,7 @@ cabal update
 
 **Verified on Apple Silicon:** v7.1.10 builds cleanly on Xcode 27.3 with the default SDK (no `SDKROOT` override or SDK symlink needed), packs `Vendor/UpstreamCore.xcframework` for device and Simulator, links into Debug and Release builds, and initializes an encrypted SQLite/SQLCipher core database in the Simulator. Keep dead-code stripping enabled (`-dead_strip`), as Apple's linker crashes on the full archive without it.
 
-**Limits of reproducibility:** upstream's source and Haskell dependencies are fixed by commit and by `cabal.project`. Homebrew's `libffi`, `gmp`, and `openssl@3` are not, so two builds can differ. Compare `PROVENANCE.txt` between them. Also note that Homebrew binaries on macOS 27 are tagged for OS 27.0 while this app targets iOS 18.0; before shipping to devices older than iOS 27, either build those three libraries from source with a lower deployment target or raise the app's minimum iOS version.
+**Limits of reproducibility:** upstream's source and Haskell dependencies are fixed by commit and by `cabal.project`. Homebrew's `libffi`, `gmp`, and `openssl@3` are not, so two builds can differ. Compare `PROVENANCE.txt` between them. Homebrew binaries on macOS 27 are tagged for OS 27.0, which matches the app's minimum of iOS 27.0. Supporting an older iOS would mean building those three libraries from source.
 
 ## Hardest constraints
 
@@ -102,10 +118,11 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 
 - `PrivacyGate` covers content as soon as the scene is not active, and drops decrypted content from memory in the background.
 - With the lock on, returning after 30 seconds needs Face ID or the passcode. A failed scan never prompts again on its own.
-- A load that finishes after a purge is discarded.
+- A load that finishes after a purge is discarded. Events that arrive while content is purged are dropped, because the core has them on disk.
+- Unsent drafts are the exception: `ShellModel` keeps them in memory through a purge, so switching apps does not lose text.
 - `AlertContent` limits what message text reaches the system's notification store, outside the app's own memory.
 - Swift cannot reliably wipe strings from memory. Purging releases them and no more.
-- The cover is an overlay on the root view. A future sheet needs its own.
+- The cover is an overlay, and sheets sit above the root view. Every sheet gets its own through `privacyShield`. A purge also closes the open sheet.
 
 ## Layout
 
@@ -118,11 +135,24 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 
 `LayoutMetrics` decides from the measured container. Height includes the safe area, so the keyboard never changes the posture. Folding with a thread open pushes that thread.
 
+## Deploy to a phone
+
+- Set `APP_DEVELOPMENT_TEAM` in `Config/Local.xcconfig`, and build the core first.
+- `make device` installs a Release build on the paired iPhone and checks that it is alive after 4 seconds.
+- `make ota` publishes a signed Release IPA to `https://ota.example.com/nordveil/`. The receiver on the server must allow the `nordveil` slug.
+
+## Not built yet
+
+- Notifications, and any delivery while the app is closed.
+- Sending or opening photos, files, and voice messages. They show as a label.
+- Calls, reactions, editing, disappearing message settings, private notes, and more than one profile.
+- A screen for the server operators' conditions of use, which upstream's app shows during onboarding. The core does not enforce them.
+
 ## Before the App Store
 
 - [x] Final name and bundle ID without "SimpleX": Nordveil, `com.berserkresults.nordveil`. The bundle ID cannot change after the first upload. `make release-gate` rejects the old placeholders.
 - [ ] Written permission from SimpleX Chat Ltd for App Store distribution.
-- [ ] Original icon and artwork.
+- [x] Original icon and artwork.
 - [ ] Public source repository, linked in the app and the listing, with a tag for each build.
 - [ ] "Unofficial" and "Compatible with SimpleX network" in the description. No upstream logo or screenshots.
 - [ ] Encryption export answers. Upstream declares its use exempt (`ITSAppUsesNonExemptEncryption` is false). This repo leaves the key out, so you make that declaration yourself.
