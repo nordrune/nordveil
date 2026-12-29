@@ -20,8 +20,7 @@ actor ScriptedLink: CoreLink {
 
     init(_ replies: [(String, Data)] = []) {
         let network = [
-            ("/network", Fixture.setting("/network", who: "L")),
-            ("/_get app settings", Self.settings(saved: Fixture.setting("/network", who: "L"))),
+            ("/network", Fixture.setting("/network", who: "L"))
         ]
         self.replies = replies + network
     }
@@ -78,8 +77,14 @@ actor ScriptedLink: CoreLink {
     func exchange(_ command: String) async throws -> Data {
         if isClosed { throw StoreError() }
         await log(command)
-        return replies.first { command.hasPrefix($0.0) }?.1
-            ?? Data(#"{"result":{"_owsf":true,"cmdOk":{}}}"#.utf8)
+        if let reply = replies.first(where: { command.hasPrefix($0.0) })?.1 { return reply }
+        // Like the core, which answers with the given defaults while nothing is saved.
+        let question = "/_get app settings "
+        if command.hasPrefix(question) {
+            let defaults = command.dropFirst(question.count)
+            return Data(#"{"result":{"appSettings":{"appSettings":\#(defaults)}}}"#.utf8)
+        }
+        return Data(#"{"result":{"_owsf":true,"cmdOk":{}}}"#.utf8)
     }
 
     private func log(_ command: String) async {

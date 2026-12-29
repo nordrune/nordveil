@@ -41,6 +41,37 @@ private func reply(network: NetworkConfig) throws -> Data {
     #expect(await link.sent.filter { $0.hasPrefix("/_network {") }.count == 1)
 }
 
+/// Without saved settings the core would never route privately, and with a proxy it would turn to
+/// onion hosts on its own.
+@Test func freshInstallStartsOnTheDefaultsOfUpstreamsApp() async throws {
+    var current = try recordedNetwork()
+    current.raw["newField"] = .string("kept")
+    let (client, link) = try await started([("/network", try reply(network: current))])
+    let sent = await link.sent
+    let applied = try #require(sent.firstIndex { $0.hasPrefix("/_network {") })
+    let start = try #require(sent.firstIndex { $0.hasPrefix("/_start") })
+    #expect(applied < start)
+    for field in [
+        #""smpProxyMode":"always""#, #""smpProxyFallback":"allowProtected""#,
+        #""hostMode":"public""#, #""requiredHostMode":true"#, #""newField":"kept""#,
+    ] {
+        #expect(sent[applied].contains(field))
+    }
+    #expect(
+        !sent.contains { $0.hasPrefix("/_save") }, "Defaults stay defaults until the user saves")
+    _ = client
+}
+
+@Test func savedChoiceWinsOverTheDefaults() async throws {
+    var network = NetworkConfig()
+    network.privateRouting = .never
+    let (_, link) = try await started([
+        ("/_get app settings", ScriptedLink.settings(saved: try reply(network: network)))
+    ])
+    let applied = try #require(await link.sent.first { $0.hasPrefix("/_network {") })
+    #expect(applied.contains(#""smpProxyMode":"never""#))
+}
+
 @Test func refusedProxyKeepsTheCoreOffline() async throws {
     var network = try recordedNetwork()
     network.proxy = SocksProxy()

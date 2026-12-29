@@ -21,11 +21,13 @@ private func started(_ replies: [(String, Data)]) async throws -> (ChatClient, S
 @Test func foldersAreSetBeforeTheCoreStartsAndOnlyOnce() async throws {
     let (client, link) = try await started([])
     _ = try await client.start()
-    let verbs = await link.sent.map { $0.split(separator: " ").prefix(2).joined(separator: " ") }
+    let verbs = await link.sent.map {
+        $0.prefix { $0 != "{" }.split(separator: " ").prefix(2).joined(separator: " ")
+    }
     #expect(
         verbs == [
-            "/set file", "/_files_encrypt on", "/u", "/network", "/_get app", "/_start main=on",
-            "/u", "/_start main=on",
+            "/set file", "/_files_encrypt on", "/u", "/network", "/_get app", "/_network",
+            "/_start main=on", "/u", "/_start main=on",
         ])
 }
 

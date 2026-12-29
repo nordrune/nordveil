@@ -113,11 +113,13 @@ func timersReadLikeWords(seconds: Int, label: String) {
 
 @Test func networkSettingsReadAndChange() throws {
     var network = try recordedNetwork()
-    let original = network
     #expect(network.privateRouting == .never && network.onionHosts == .no && !network.hasProxy)
     #expect(network[.connect] == 15_000_000 && network[.ping] == 600_000_000)
+    // The core's `onionViaSocks` reads as off, but would use onion hosts with a proxy.
+    #expect(network.raw["hostMode"] == .string("onionViaSocks"))
     network.onionHosts = .no
-    #expect(network == original, "An unchanged choice must not rewrite the core's own mode")
+    #expect(network.raw["hostMode"] == .string("public"))
+    #expect(network.raw["requiredHostMode"] == .bool(true))
     network.onionHosts = .required
     #expect(network.raw["hostMode"] == .string("onion"))
     #expect(network.raw["requiredHostMode"] == .bool(true))

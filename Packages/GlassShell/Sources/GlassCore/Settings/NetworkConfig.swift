@@ -105,7 +105,8 @@ public struct NetworkConfig: Equatable, Sendable {
 
     init(raw: JSONValue) { self.raw = raw }
 
-    /// Upstream's app defaults. The core's own are looser: they never route privately.
+    /// Upstream's app defaults, which `ChatClient` also uses until the user saves other ones. The
+    /// core's own are looser: they never route privately.
     public init() {
         raw = .object([:])
         reset()
@@ -124,13 +125,14 @@ public struct NetworkConfig: Equatable, Sendable {
         set { raw["sessionMode", default: .session] = newValue }
     }
 
+    /// The core's own default, `onionViaSocks`, uses onion hosts as soon as there is a proxy. It reads
+    /// as `no`, and writing any choice replaces it.
     public var onionHosts: OnionHosts {
         get {
             guard raw["hostMode"]?.string == "onion" else { return .no }
             return raw["requiredHostMode", default: false] ? .required : .preferred
         }
         set {
-            guard newValue != onionHosts else { return }
             raw["hostMode"] = .string(newValue == .no ? "public" : "onion")
             raw["requiredHostMode"] = .bool(newValue != .preferred)
         }

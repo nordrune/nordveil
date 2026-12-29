@@ -98,12 +98,14 @@ public actor ChatClient: ChatBackend {
         try await activateIfNeeded()
     }
 
-    /// Applies the saved network settings before anything connects. A failure stops the start,
+    /// Applies the saved network settings, or upstream's app defaults, before anything connects. A failure stops the start,
     /// because connecting without the user's proxy would show their IP address.
     private func restoreNetwork() async throws {
         guard !isNetworkRestored else { return }
         let current = try await ask(.network, NetworkReply.self).networkConfig
-        let saved = try await ask(.networkSettings(default: current), AppSettingsReply.self)
+        var fallback = NetworkConfig(raw: current)
+        fallback.reset()
+        let saved = try await ask(.networkSettings(default: fallback.raw), AppSettingsReply.self)
             .appSettings.networkConfig
         if saved != current { try await run(.setNetwork(saved)) }
         isNetworkRestored = true
