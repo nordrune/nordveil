@@ -3,6 +3,7 @@ import CoreBridge
 import Foundation
 import GlassCore
 import Network
+import OSLog
 
 /// Owns the one open core session: its store, its event pump, and its network status.
 actor CoreHost: CoreLink {
@@ -11,15 +12,37 @@ actor CoreHost: CoreLink {
     private let output: AsyncStream<ChatEvent>.Continuation
     private let session: CoreSession
     private var opening: Task<CorePaths, any Error>?
+    /// Network status the core has not accepted yet, because the store was closed.
+    private var unsentNetwork: NetworkInfo?
 
     init(session: CoreSession) {
         self.session = session
         (events, output) = AsyncStream.makeStream()
     }
 
-    /// Opens the store once. Callers that arrive meanwhile share the attempt, and a failed attempt
-    /// can be repeated.
     func open() async throws -> CorePaths {
+        let paths = try await openOnce()
+        try await session.ensureStoreIsOpen()
+        return paths
+    }
+
+    func closeStore() async throws {
+        do {
+            try await session.closeStore()
+        } catch {
+            Logger(subsystem: "com.berserkresults.nordveil", category: "storage")
+                .error("The database did not close for the background")
+            throw error
+        }
+    }
+
+    func reopenStore() async throws {
+        try await session.reopenStore()
+        await sendNetwork()
+    }
+
+    /// Callers that arrive meanwhile share the attempt, and a failed attempt can be repeated.
+    private func openOnce() async throws -> CorePaths {
         if let opening { return try await opening.value }
         let attempt = Task { try await openStore() }
         opening = attempt
@@ -67,8 +90,16 @@ actor CoreHost: CoreLink {
             let info = NetworkInfo(kind: .init(path), isOnline: path.status == .satisfied)
             guard info != last else { continue }
             last = info
-            _ = try? await exchange(WireCommand.networkInfo(info).text)
+            unsentNetwork = info
+            await sendNetwork()
         }
+    }
+
+    private func sendNetwork() async {
+        guard let info = unsentNetwork,
+            (try? await exchange(WireCommand.networkInfo(info).text)) != nil
+        else { return }
+        if unsentNetwork == info { unsentNetwork = nil }
     }
 }
 

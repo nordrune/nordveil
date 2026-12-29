@@ -7,7 +7,11 @@ import Testing
 private actor ScriptedTransport: CoreTransport {
     var migration = CoreMigration(json: Data(#"{"ok":{}}"#.utf8))
     private(set) var sent: [String] = []
+    private(set) var storeCalls: [String] = []
     private var isOpen = false
+    private var isInCall = false
+    private(set) var overlapped = false
+    private var failsNextReopen = false
 
     init(migration json: String = #"{"ok":{}}"#) {
         migration = CoreMigration(json: Data(json.utf8))
@@ -15,6 +19,7 @@ private actor ScriptedTransport: CoreTransport {
 
     func open(_ store: CoreStore) async throws -> CoreMigration {
         guard !isOpen else { throw CoreError.alreadyOpen }
+        await storeCall("open")
         if case .ready = migration { isOpen = true }
         return migration
     }
@@ -24,8 +29,31 @@ private actor ScriptedTransport: CoreTransport {
         return Data(#"{"result":{"_owsf":true,"chatRunning":{}}}"#.utf8)
     }
 
-    func nextEvent(timeoutMicroseconds: Int32) async throws -> Data? { nil }
+    func nextEvent(timeoutMicroseconds: Int32) async throws -> Data? {
+        Data(#"{"result":{"_owsf":true,"chatSuspended":{}}}"#.utf8)
+    }
+
+    func closeStore() async throws { await storeCall("closeStore") }
+
+    func reopenStore() async throws {
+        await storeCall("reopenStore")
+        if failsNextReopen {
+            failsNextReopen = false
+            throw CoreError.reopenFailed("no key")
+        }
+    }
+
     func close() async throws { isOpen = false }
+
+    func failNextReopen() { failsNextReopen = true }
+
+    private func storeCall(_ name: String) async {
+        if isInCall { overlapped = true }
+        isInCall = true
+        storeCalls.append(name)
+        for _ in 0..<20 { await Task.yield() }
+        isInCall = false
+    }
 }
 
 private let store = CoreStore(path: "/tmp/unused", key: DatabaseKey("hunter2"))
@@ -79,6 +107,81 @@ func resultKeepsTagAndBytes(json: String, tag: String) {
     await #expect(throws: CoreError.notOpen) { try await session.send("/_start") }
     try await session.open(store)
     #expect(try await session.send("/_start").isResult(tagged: "chatRunning"))
+}
+
+@Test func closedStoreKeepsEventsAndReopens() async throws {
+    let transport = ScriptedTransport()
+    let session = CoreSession(transport: transport)
+    try await session.open(store)
+    try await session.closeStore()
+    await #expect(throws: CoreError.notOpen) { try await session.send("/u") }
+    await #expect(throws: CoreError.notOpen) { try await session.ensureStoreIsOpen() }
+    #expect(try await session.nextEvent()?.isResult(tagged: "chatSuspended") == true)
+    try await session.reopenStore()
+    #expect(try await session.send("/u").isResult(tagged: "chatRunning"))
+    #expect(await transport.storeCalls == ["open", "closeStore", "reopenStore"])
+}
+
+@Test func failedReopenCanBeRepeated() async throws {
+    let transport = ScriptedTransport()
+    let session = CoreSession(transport: transport)
+    try await session.open(store)
+    try await session.closeStore()
+    await transport.failNextReopen()
+    await #expect(throws: CoreError.reopenFailed("no key")) { try await session.reopenStore() }
+    await #expect(throws: CoreError.notOpen) { try await session.send("/u") }
+    try await session.ensureStoreIsOpen()
+    #expect(try await session.send("/u").isResult(tagged: "chatRunning"))
+}
+
+@Test func pausedSessionDoesNotOpen() async throws {
+    let transport = ScriptedTransport()
+    let session = CoreSession(transport: transport)
+    try await session.closeStore()
+    await #expect(throws: CoreError.notOpen) { try await session.open(store) }
+    #expect(await transport.storeCalls.isEmpty)
+    try await session.reopenStore()
+    try await session.open(store)
+    #expect(await transport.storeCalls == ["open"])
+}
+
+@Test func closingDuringTheOpenClosesRightAfter() async throws {
+    let transport = ScriptedTransport()
+    let session = CoreSession(transport: transport)
+    let opening = Task { try await session.open(store) }
+    while await transport.storeCalls.isEmpty { await Task.yield() }
+    try await session.closeStore()
+    try await opening.value
+    #expect(await transport.storeCalls == ["open", "closeStore"])
+    await #expect(throws: CoreError.notOpen) { try await session.send("/_start") }
+}
+
+@Test func storeCallsNeverOverlap() async throws {
+    let transport = ScriptedTransport()
+    let session = CoreSession(transport: transport)
+    try await session.open(store)
+    await withTaskGroup(of: Void.self) { group in
+        for index in 0..<20 {
+            group.addTask {
+                if index.isMultiple(of: 2) {
+                    try? await session.closeStore()
+                } else {
+                    try? await session.reopenStore()
+                }
+            }
+        }
+    }
+    #expect(await !transport.overlapped)
+    try await session.closeStore()
+    #expect(await transport.storeCalls.last == "closeStore")
+}
+
+@Test func fullCloseEndsAPausedSession() async throws {
+    let session = CoreSession(transport: ScriptedTransport())
+    try await session.open(store)
+    try await session.closeStore()
+    try await session.close()
+    await #expect(throws: CoreError.notOpen) { try await session.nextEvent() }
 }
 
 @Test func closeFailureDoesNotShowTheCoreMessage() {

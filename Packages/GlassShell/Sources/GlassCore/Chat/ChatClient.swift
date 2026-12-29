@@ -4,8 +4,11 @@ import Foundation
 /// The running core as this package sees it: text in, JSON out.
 public protocol CoreLink: Sendable {
     var events: AsyncStream<ChatEvent> { get }
-    /// Opens the database once. Later calls return the same paths.
+    /// Opens the database once. Later calls return the same paths, and repeat a failed reopen.
     func open() async throws -> CorePaths
+    /// Releases the database files until `reopenStore`, whatever state the core is in.
+    func closeStore() async throws
+    func reopenStore() async throws
     func exchange(_ command: String) async throws -> Data
 }
 
@@ -19,6 +22,8 @@ public actor ChatClient: ChatBackend {
     private let link: any CoreLink
     private var userID: Int64?
     private var isConfigured = false
+    private var starting: Task<Void, any Error>?
+    private var mustActivate = false
 
     public init(link: any CoreLink) {
         self.link = link
@@ -35,6 +40,7 @@ public actor ChatClient: ChatBackend {
             try await run(.encryptLocalFiles)
             isConfigured = true
         }
+        try await activateIfNeeded()
         do {
             let profile = try await ask(.showActiveUser, ActiveUserReply.self).profile
             try await activateUser(profile)
@@ -53,12 +59,20 @@ public actor ChatClient: ChatBackend {
 
     /// The ID is kept only after the start, because a core that never started reports no suspension.
     private func activateUser(_ profile: ChatProfile) async throws {
-        try await run(.start)
-        userID = profile.userID
+        let start = Task {
+            try await run(.start)
+            userID = profile.userID
+        }
+        starting = start
+        defer { starting = nil }
+        try await start.value
+        try await activateIfNeeded()
     }
 
     /// True when the core accepted the command and will report `.suspended`.
     public func suspend() async -> Bool {
+        // A start that loses its database halfway leaves the core running without connections.
+        try? await starting?.value
         guard userID != nil else { return false }
         do {
             try await run(.suspend(microseconds: Self.suspendGraceMicroseconds))
@@ -68,9 +82,30 @@ public actor ChatClient: ChatBackend {
         }
     }
 
-    /// Does nothing before a profile exists, because the core refuses it then.
+    /// Stops at once and closes the database. The core reports no `.suspended` for this.
+    public func stopNow() async {
+        if starting != nil { mustActivate = true }
+        if userID != nil { try? await run(.suspend(microseconds: 0)) }
+        await closeStore()
+    }
+
+    /// The link reports a failure. Nothing better can be done on the way to the background.
+    public func closeStore() async {
+        try? await link.closeStore()
+    }
+
+    /// Opens the database, then wakes the core. After a failure, `start` tries both again.
     public func resume() async throws {
-        if userID != nil { try await run(.activate) }
+        if userID != nil { mustActivate = true }
+        try await link.reopenStore()
+        try await activateIfNeeded()
+    }
+
+    /// Does nothing before a profile exists, because the core refuses it then.
+    private func activateIfNeeded() async throws {
+        guard mustActivate, userID != nil else { return }
+        try await run(.activate)
+        mustActivate = false
     }
 
     public func version() async throws -> String {

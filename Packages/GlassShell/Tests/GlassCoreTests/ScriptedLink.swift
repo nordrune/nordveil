@@ -3,20 +3,45 @@ import Foundation
 
 @testable import GlassCore
 
-/// Answers commands by prefix, and `cmdOk` when nothing matches.
+/// Answers commands by prefix, and `cmdOk` when nothing matches. Store calls are logged between the
+/// commands, and a closed store takes no commands.
 actor ScriptedLink: CoreLink {
+    struct StoreError: Error {}
+    static let close = "store close"
+    static let reopen = "store reopen"
+
     nonisolated let events = AsyncStream<ChatEvent> { $0.finish() }
     private(set) var sent: [String] = []
     private var replies: [(String, Data)]
     private var holds: [(prefix: String, hold: Hold)] = []
+
+    private var isClosed = false
+    private var failingReopens = 0
 
     init(_ replies: [(String, Data)] = []) {
         self.replies = replies
     }
 
     func open() async throws -> CorePaths {
-        CorePaths(files: "/f", temporary: "/t", assets: "/w")
+        if isClosed { try await reopenStore() }
+        return CorePaths(files: "/f", temporary: "/t", assets: "/w")
     }
+
+    func closeStore() async throws {
+        await log(Self.close)
+        isClosed = true
+    }
+
+    func reopenStore() async throws {
+        await log(Self.reopen)
+        if failingReopens > 0 {
+            failingReopens -= 1
+            throw StoreError()
+        }
+        isClosed = false
+    }
+
+    func failReopens(_ count: Int) { failingReopens = count }
 
     /// Stops the next command with this prefix halfway.
     func hold(_ prefix: String) -> Hold {
@@ -28,11 +53,16 @@ actor ScriptedLink: CoreLink {
     func answer(_ prefix: String, with reply: Data) { replies.insert((prefix, reply), at: 0) }
 
     func exchange(_ command: String) async throws -> Data {
+        if isClosed { throw StoreError() }
+        await log(command)
+        return replies.first { command.hasPrefix($0.0) }?.1
+            ?? Data(#"{"result":{"_owsf":true,"cmdOk":{}}}"#.utf8)
+    }
+
+    private func log(_ command: String) async {
         sent.append(command)
         if let index = holds.firstIndex(where: { command.hasPrefix($0.prefix) }) {
             await holds.remove(at: index).hold.pass()
         }
-        return replies.first { command.hasPrefix($0.0) }?.1
-            ?? Data(#"{"result":{"_owsf":true,"cmdOk":{}}}"#.utf8)
     }
 }

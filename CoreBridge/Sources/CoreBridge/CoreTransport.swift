@@ -42,6 +42,7 @@ public enum CoreError: Error, Equatable {
     case noReply
     case migrationBlocked(tag: String)
     case closeFailed(String)
+    case reopenFailed(String)
 }
 
 extension CoreError: LocalizedError {
@@ -54,6 +55,7 @@ extension CoreError: LocalizedError {
             "The chat database cannot be opened with the stored passphrase."
         case .migrationBlocked(let tag): "The chat database could not be opened (\(tag))."
         case .closeFailed: "The chat database could not be closed."
+        case .reopenFailed: "The chat database could not be opened again."
         }
     }
 }
@@ -64,5 +66,11 @@ public protocol CoreTransport: Sendable {
     func send(_ command: String) async throws -> Data
     /// Returns nil when no event arrives within the timeout.
     func nextEvent(timeoutMicroseconds: Int32) async throws -> Data?
+    /// Closes the database files and keeps the controller. Events can still be read. Repeating it is
+    /// harmless, but it must not overlap another store call.
+    func closeStore() async throws
+    /// Opens the files again with the key the core kept. The same rules apply.
+    func reopenStore() async throws
+    /// Closes the files and drops the controller.
     func close() async throws
 }

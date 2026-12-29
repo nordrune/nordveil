@@ -28,7 +28,9 @@ Sources/App            entry point, scene phase, Face ID, Keychain, storage, cor
 2. `DatabaseKeychain` reads the passphrase, or creates 32 random bytes on first launch. A database without its passphrase is an error, never a reason to make a new one.
 3. The store opens with `yesUp`, so newer cores migrate it forward.
 4. File folders and file encryption are set, then `/u` finds the profile, then `/_start` connects. Without a profile the shell shows onboarding.
-5. In the background, `/_app suspend` gives sends 15 seconds to finish. Before the core has started there is nothing to suspend. On return, the reload (`/u`, `/_start`, the chat list) waits for `/_app activate`. The store stays open throughout.
+5. In the background, `/_app suspend` gives sends 15 seconds to finish, and then `chat_close_store` closes both databases. Without a profile there is nothing to suspend, but an open store is still closed.
+6. If iOS ends the background time first, grants none, or terminates the app, `/_app suspend 0` stops the core at once and the store closes right after.
+7. On return, `chat_reopen_store` runs before `/_app activate`, and the reload (`/u`, `/_start`, the chat list) waits for both. If the store does not reopen, the shell shows the error, and its retry repeats both steps.
 
 ### Storage
 
@@ -39,7 +41,8 @@ The database and its passphrase are shared through one App Group from the first 
 - A device build without its App Group stops with an error. Only a Simulator build without entitlements falls back to `Application Support/Nordveil`, and it logs a warning.
 - `make build` signs ad hoc, so the App Group and the Keychain work in the Simulator. With `CODE_SIGNING_ALLOWED=NO` there is no Keychain at all (`-34018`), so the app runs but the core cannot open a database.
 - A database left in the fallback folder stops a build that has the App Group. `StoreLocation` holds these rules.
-- iOS ends an app that is suspended while it holds a file lock in a shared container. The app stays awake until the core reports that it has suspended, or until iOS ends the background time.
+- iOS ends an app that is suspended while it holds a file lock in a shared container (`0xdead10cc`). `/_app suspend` alone does not prevent that, because the core's cleanup and late commands still write to the chat database. So the app stays awake until the store is closed.
+- Closing the store keeps the controller, its events, and the key (`keepKey`), so the event loop runs on and reopening needs no Keychain. `CoreSession` refuses commands until then and runs store calls one at a time, because the core does not guard against two at once.
 
 ## Upstream pin
 

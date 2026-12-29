@@ -10,10 +10,16 @@ public actor CoreSession {
         case closed
         case opening
         case open
+        /// The controller lives and still delivers events, but takes no commands.
+        case storeClosed
     }
 
     private let transport: any CoreTransport
     private var state = State.closed
+    /// Set from `closeStore` until `reopenStore`, so nothing opens the files in between.
+    private var isPaused = false
+    private var isStoreBusy = false
+    private var storeWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(transport: any CoreTransport) {
         self.transport = transport
@@ -25,7 +31,10 @@ public actor CoreSession {
         _ store: CoreStore, setUp: @Sendable () throws -> Void = {}
     ) async throws {
         guard state == .closed else { throw CoreError.alreadyOpen }
+        guard !isPaused else { throw CoreError.notOpen }
         state = .opening
+        await lockStore()
+        defer { unlockStore() }
         do {
             let migration = try await transport.open(store)
             guard case .ready = migration else {
@@ -34,7 +43,6 @@ public actor CoreSession {
                 }
                 throw CoreError.noReply
             }
-            state = .open
         } catch {
             state = .closed
             throw error
@@ -42,9 +50,12 @@ public actor CoreSession {
         do {
             try setUp()
         } catch {
-            try? await close()
+            state = .open
+            try? await tearDown()
             throw error
         }
+        // A `closeStore` that arrived meanwhile waits for the lock and closes the files next.
+        state = isPaused ? .storeClosed : .open
     }
 
     public func send(_ command: String) async throws -> CoreReply {
@@ -54,15 +65,64 @@ public actor CoreSession {
 
     /// Next event, or nil after the timeout. One caller should own this loop.
     public func nextEvent() async throws -> CoreReply? {
-        guard state == .open else { throw CoreError.notOpen }
+        guard state == .open || state == .storeClosed else { throw CoreError.notOpen }
         return try await transport.nextEvent(
             timeoutMicroseconds: Self.eventTimeoutMicroseconds
         ).map(CoreReply.init(json:))
     }
 
+    /// Releases the database files until `reopenStore`. Waits for an open that is still running.
+    public func closeStore() async throws {
+        isPaused = true
+        await lockStore()
+        defer { unlockStore() }
+        guard isPaused, state != .closed else { return }
+        state = .storeClosed
+        try await transport.closeStore()
+    }
+
+    public func reopenStore() async throws {
+        isPaused = false
+        try await ensureStoreIsOpen()
+    }
+
+    /// Repeats a reopen that failed. Throws while the store is meant to stay closed.
+    public func ensureStoreIsOpen() async throws {
+        await lockStore()
+        defer { unlockStore() }
+        guard !isPaused else { throw CoreError.notOpen }
+        guard state == .storeClosed else { return }
+        try await transport.reopenStore()
+        if !isPaused { state = .open }
+    }
+
+    /// Ends the session. Only a new `open` brings it back.
     public func close() async throws {
-        guard state == .open else { return }
+        await lockStore()
+        defer { unlockStore() }
+        try await tearDown()
+    }
+
+    private func tearDown() async throws {
+        guard state == .open || state == .storeClosed else { return }
         try await transport.close()
         state = .closed
+    }
+
+    /// The core does not guard against two store calls at once, so they take turns in order.
+    private func lockStore() async {
+        guard isStoreBusy else {
+            isStoreBusy = true
+            return
+        }
+        await withCheckedContinuation { storeWaiters.append($0) }
+    }
+
+    private func unlockStore() {
+        if storeWaiters.isEmpty {
+            isStoreBusy = false
+        } else {
+            storeWaiters.removeFirst().resume()
+        }
     }
 }

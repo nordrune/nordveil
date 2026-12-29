@@ -48,60 +48,170 @@ private struct Rig {
 
 @MainActor
 @Suite struct CoreActivityTests {
-    @Test func suspendingBeforeTheCoreStartedDoesNotWait() async {
+    @Test func leavingWithoutAProfileOnlyClosesTheStore() async {
         let rig = Rig()
-        #expect(await finishes(rig.activity.suspend { true }))
-        #expect(await rig.link.sent.isEmpty)
+        #expect(await finishes(rig.activity.suspend()))
+        #expect(await rig.verbs() == [ScriptedLink.close])
     }
 
     @Test func suspendingAfterAFailedStartDoesNotWait() async {
         let rig = Rig()
         await rig.link.answer("/_start", with: refusal)
         await #expect(throws: ChatFailure.self) { try await rig.client.start() }
-        #expect(await finishes(rig.activity.suspend { true }))
+        #expect(await finishes(rig.activity.suspend()))
         #expect(await !rig.link.sent.contains { $0.hasPrefix("/_app") })
+        #expect(await rig.verbs().last == ScriptedLink.close)
     }
 
     @Test func refusedSuspendDoesNotWait() async throws {
         let rig = Rig()
         _ = try await rig.client.start()
         await rig.link.answer("/_app suspend", with: refusal)
-        #expect(await finishes(rig.activity.suspend { true }))
-        #expect(await rig.verbs().last == "/_app suspend")
-    }
-
-    @Test func suspendWithoutBackgroundTimeDoesNotWait() async throws {
-        let rig = Rig()
-        _ = try await rig.client.start()
-        #expect(await finishes(rig.activity.suspend { false }))
-        #expect(await rig.verbs().last == "/_app suspend")
+        #expect(await finishes(rig.activity.suspend()))
+        #expect(await rig.verbs().suffix(2) == ["/_app suspend", ScriptedLink.close])
     }
 
     @Test func suspendWaitsForTheCore() async throws {
         let rig = Rig()
         _ = try await rig.client.start()
         var isDone = false
-        let stopped = rig.activity.suspend { true }
+        let stopped = rig.activity.suspend()
         let watcher = Task {
             await stopped.value
             isDone = true
         }
         await rig.activity.settled()
         #expect(!isDone)
+        #expect(await rig.verbs().last == "/_app suspend")
         await rig.latch.didSuspend()
         await watcher.value
+        #expect(await rig.verbs().last == ScriptedLink.close)
+    }
+
+    @Test func expiryStopsAtOnceAndClosesTheStore() async throws {
+        let rig = Rig()
+        _ = try await rig.client.start()
+        let before = await rig.link.sent.count
+        rig.activity.suspend()
+        await rig.activity.settled()
+        #expect(await finishes(rig.activity.stopNow()))
+        #expect(
+            await Array(rig.link.sent.dropFirst(before)) == [
+                "/_app suspend 15000000", "/_app suspend 0", ScriptedLink.close,
+            ])
+    }
+
+    @Test func expiryDoesNotWaitForAStuckCommand() async throws {
+        let rig = Rig()
+        _ = try await rig.client.start()
+        let hold = await rig.link.hold("/_app suspend 15000000")
+        rig.activity.suspend()
+        await hold.reached()
+        #expect(await finishes(rig.activity.stopNow()))
+        #expect(await rig.link.sent.suffix(2) == ["/_app suspend 0", ScriptedLink.close])
+        hold.release()
+    }
+
+    @Test func terminationClosesTheStoreBeforeReturning() async throws {
+        let rig = Rig()
+        _ = try await rig.client.start()
+        #expect(rig.activity.stopAndWait())
+        #expect(await rig.link.sent.suffix(2) == ["/_app suspend 0", ScriptedLink.close])
+    }
+
+    @Test func resumeWaitsForTheExpiredStop() async throws {
+        let rig = Rig()
+        _ = try await rig.client.start()
+        let before = await rig.link.sent.count
+        let hold = await rig.link.hold(ScriptedLink.close)
+        rig.activity.stopNow()
+        await hold.reached()
+        rig.activity.resume()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(await rig.verbs(after: before) == ["/_app suspend", ScriptedLink.close])
+        hold.release()
+        await rig.activity.settled()
+        #expect(
+            await rig.verbs(after: before) == [
+                "/_app suspend", ScriptedLink.close, ScriptedLink.reopen, "/_app activate",
+            ])
+    }
+
+    @Test func leavingDuringTheStartLetsItFinish() async throws {
+        let rig = Rig()
+        let hold = await rig.link.hold("/_start")
+        let start = Task { try await rig.client.start() }
+        await hold.reached()
+        let stopped = rig.activity.suspend()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(await rig.verbs().last == "/_start main=on")
+        hold.release()
+        _ = try await start.value
+        await rig.activity.settled()
+        #expect(await rig.verbs().last == "/_app suspend")
+        await rig.latch.didSuspend()
+        #expect(await finishes(stopped))
+        #expect(await rig.verbs().last == ScriptedLink.close)
+    }
+
+    @Test func aStartCutShortIsActivatedLater() async throws {
+        let rig = Rig()
+        await rig.link.answer("/_start", with: refusal)
+        let hold = await rig.link.hold("/_start")
+        let start = Task { try await rig.client.start() }
+        await hold.reached()
+        #expect(await finishes(rig.activity.stopNow()))
+        hold.release()
+        await #expect(throws: ChatFailure.self) { try await start.value }
+        rig.activity.resume()
+        await rig.activity.settled()
+        await rig.link.answer("/_start", with: Data(#"{"result":{"cmdOk":{}}}"#.utf8))
+        _ = try await rig.client.start()
+        #expect(await rig.verbs().suffix(2) == ["/_start main=on", "/_app activate"])
+    }
+
+    @Test func failedReopenShowsAnErrorAndRetryRepeatsIt() async {
+        let rig = Rig()
+        await rig.model.send(.phase(.active, at: .now))?.value
+        rig.model.send(.phase(.background, at: .now))
+        #expect(await finishes(rig.activity.stopNow()))
+        let before = await rig.link.sent.count
+        await rig.link.failReopens(2)
+
+        rig.activity.resume()
+        await rig.model.send(.phase(.active, at: .now))?.value
+        guard case .failed = rig.model.stage else {
+            Issue.record("Expected a failure, got \(rig.model.stage)")
+            return
+        }
+        #expect(
+            await rig.verbs(after: before) == [ScriptedLink.reopen, ScriptedLink.reopen])
+
+        rig.model.retry()
+        for _ in 0..<2_000 where rig.model.stage != .ready {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(rig.model.stage == .ready)
+        #expect(
+            await rig.verbs(after: before + 2) == [
+                ScriptedLink.reopen, "/_app activate", "/u", "/_start main=on", "/_get chats",
+            ])
     }
 
     @Test func returningReleasesTheWait() async throws {
         let rig = Rig()
         _ = try await rig.client.start()
         let hold = await rig.link.hold("/_app suspend")
-        let stopped = rig.activity.suspend { true }
+        let stopped = rig.activity.suspend()
         await hold.reached()
         rig.activity.resume()
         hold.release()
         #expect(await finishes(stopped))
-        #expect(await rig.verbs().last == "/_app activate")
+        await rig.activity.settled()
+        #expect(
+            await rig.verbs().suffix(3) == [
+                "/_app suspend", ScriptedLink.reopen, "/_app activate",
+            ])
     }
 
     @Test func staleGenerationNeverWaits() async {
@@ -122,7 +232,7 @@ private struct Rig {
         let before = await rig.link.sent.count
 
         let hold = await rig.link.hold("/_app suspend")
-        rig.activity.suspend { true }
+        rig.activity.suspend()
         rig.model.send(.phase(.background, at: .now))
         await hold.reached()
         rig.activity.resume()
@@ -134,7 +244,37 @@ private struct Rig {
         await load?.value
         #expect(
             await rig.verbs(after: before) == [
-                "/_app suspend", "/_app activate", "/u", "/_start main=on", "/_get chats",
+                "/_app suspend", ScriptedLink.reopen, "/_app activate", "/u", "/_start main=on",
+                "/_get chats",
+            ])
+        #expect(rig.model.stage == .ready)
+    }
+
+    @Test func reloadWaitsUntilTheStoreIsOpenAgain() async {
+        let rig = Rig()
+        await rig.model.send(.phase(.active, at: .now))?.value
+        let before = await rig.link.sent.count
+        let stopped = rig.activity.suspend()
+        rig.model.send(.phase(.background, at: .now))
+        await rig.activity.settled()
+        await rig.latch.didSuspend()
+        #expect(await finishes(stopped))
+
+        let hold = await rig.link.hold(ScriptedLink.reopen)
+        rig.activity.resume()
+        let load = rig.model.send(.phase(.active, at: .now))
+        await hold.reached()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(
+            await rig.verbs(after: before) == [
+                "/_app suspend", ScriptedLink.close, ScriptedLink.reopen,
+            ])
+        hold.release()
+        await load?.value
+        #expect(
+            await rig.verbs(after: before) == [
+                "/_app suspend", ScriptedLink.close, ScriptedLink.reopen, "/_app activate", "/u",
+                "/_start main=on", "/_get chats",
             ])
         #expect(rig.model.stage == .ready)
     }
@@ -151,6 +291,6 @@ private struct Rig {
         rig.model.send(.phase(.background, at: .now))
         hold.release()
         await load?.value
-        #expect(await rig.verbs(after: before) == ["/_app activate"])
+        #expect(await rig.verbs(after: before) == [ScriptedLink.reopen, "/_app activate"])
     }
 }

@@ -67,7 +67,7 @@ enum UpstreamCore {
             }
         }
 
-        func close() async throws {
+        func closeStore() async throws {
             guard let controller else { return }
             let message = await run(on: commands) {
                 Self.take(chat_close_store(controller.pointer))
@@ -75,7 +75,21 @@ enum UpstreamCore {
             if let message {
                 throw CoreError.closeFailed(String(decoding: message, as: UTF8.self))
             }
-            self.controller = nil
+        }
+
+        func reopenStore() async throws {
+            guard let controller else { throw CoreError.notOpen }
+            let message = await run(on: commands) {
+                Self.take(chat_reopen_store(controller.pointer))
+            }
+            if let message {
+                throw CoreError.reopenFailed(String(decoding: message, as: UTF8.self))
+            }
+        }
+
+        func close() async throws {
+            try await closeStore()
+            controller = nil
         }
 
         /// Copies a C string returned by the core and frees it. Empty strings become nil.

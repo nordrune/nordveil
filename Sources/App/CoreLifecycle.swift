@@ -3,7 +3,8 @@ import GlassCore
 import SwiftUI
 import UIKit
 
-/// Lets the core finish its sends when the app leaves the screen, and wakes it on return.
+/// Lets the core finish its sends and close its database when the app leaves the screen, and wakes
+/// it on return.
 @MainActor
 final class CoreLifecycle {
     private let activity: CoreActivity
@@ -12,6 +13,12 @@ final class CoreLifecycle {
 
     init(activity: CoreActivity) {
         self.activity = activity
+        // Without a queue the block runs inside the notification, before iOS ends the process.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willTerminateNotification, object: nil, queue: nil
+        ) { _ in
+            MainActor.assumeIsolated { _ = activity.stopAndWait() }
+        }
     }
 
     func enter(_ phase: ScenePhase) {
@@ -32,12 +39,22 @@ final class CoreLifecycle {
         endAssertion()
         assertion = UIApplication.shared.beginBackgroundTask(withName: "Finish sending") {
             [weak self] in
-            MainActor.assumeIsolated { self?.endAssertion() }
+            MainActor.assumeIsolated { self?.expire() }
         }
-        let held = assertion
-        let stopped = activity.suspend { [weak self] in
-            held != .invalid && self?.assertion == held
+        guard assertion != .invalid else {
+            activity.stopAndWait()
+            return
         }
+        end(assertion, after: activity.suspend())
+    }
+
+    /// The assertion lasts until the database is closed, because iOS kills an app that it suspends
+    /// with a locked file in a shared container.
+    private func expire() {
+        end(assertion, after: activity.stopNow())
+    }
+
+    private func end(_ held: UIBackgroundTaskIdentifier, after stopped: Task<Void, Never>) {
         Task {
             await stopped.value
             if assertion == held { endAssertion() }

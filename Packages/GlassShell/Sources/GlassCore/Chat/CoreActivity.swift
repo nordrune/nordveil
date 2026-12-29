@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import Dispatch
 
 /// Tells when the core has stopped. A resume or a newer suspension releases everyone who still
 /// waits for an older one.
@@ -39,32 +40,68 @@ public actor SuspensionLatch {
     }
 }
 
-/// Sends suspend and resume in the order the app asked for them.
+/// Stops the core and closes its database for the background, and undoes both on return, in the
+/// order the app asked for them.
 @MainActor
 public final class CoreActivity {
     private let client: ChatClient
     private let latch: SuspensionLatch
     private var lastCommand: Task<Int?, Never>?
+    private var resumeCount = 0
 
     public init(client: ChatClient, latch: SuspensionLatch) {
         self.client = client
         self.latch = latch
     }
 
-    /// The task finishes when the core has stopped, or at once when there is nothing to wait for.
+    /// Lets sends finish. The task ends when the database is closed, or when the app is back.
     @discardableResult
-    public func suspend(whileHeld isHeld: @escaping @MainActor () -> Bool) -> Task<Void, Never> {
+    public func suspend() -> Task<Void, Never> {
+        let resumes = resumeCount
         let command = enqueue { [client, latch] in
             let generation = await latch.willSuspend()
             return await client.suspend() ? generation : nil
         }
-        return Task { [latch] in
-            guard let generation = await command.value, isHeld() else { return }
-            await latch.waitUntilSuspended(generation: generation)
+        return Task { [client, latch] in
+            if let generation = await command.value {
+                await latch.waitUntilSuspended(generation: generation)
+            }
+            guard resumes == resumeCount else { return }
+            let close = enqueue {
+                await client.closeStore()
+                return nil
+            }
+            _ = await close.value
         }
     }
 
+    /// Stops the core and closes the database without waiting for sends or earlier commands.
+    /// A later resume still waits for it.
+    @discardableResult
+    public func stopNow() -> Task<Void, Never> {
+        let stop = Task.detached(priority: .userInitiated) { [client] in await client.stopNow() }
+        enqueue {
+            await stop.value
+            return nil
+        }
+        return stop
+    }
+
+    /// For moments when iOS gives no time after this call returns. Blocks the main thread, which is
+    /// safe because `ChatClient` and everything below it run elsewhere. False when time ran out.
+    @discardableResult
+    public func stopAndWait(atMost limit: DispatchTimeInterval = .seconds(3)) -> Bool {
+        let stop = stopNow()
+        let done = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) {
+            await stop.value
+            done.signal()
+        }
+        return done.wait(timeout: .now() + limit) == .success
+    }
+
     public func resume() {
+        resumeCount += 1
         enqueue { [client, latch] in
             await latch.willResume()
             try? await client.resume()
@@ -72,7 +109,7 @@ public final class CoreActivity {
         }
     }
 
-    /// Returns when every suspend and resume asked for so far has been answered.
+    /// Returns when every stop and resume asked for so far has finished.
     public func settled() async { _ = await lastCommand?.value }
 
     @discardableResult
