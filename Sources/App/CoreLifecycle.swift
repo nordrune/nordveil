@@ -6,15 +6,12 @@ import UIKit
 /// Lets the core finish its sends when the app leaves the screen, and wakes it on return.
 @MainActor
 final class CoreLifecycle {
-    private let host: CoreHost
-    private let client: ChatClient
+    private let activity: CoreActivity
     private var isInForeground = true
-    private var lastCommand: Task<Void, Never>?
     private var assertion = UIBackgroundTaskIdentifier.invalid
 
-    init(host: CoreHost, client: ChatClient) {
-        self.host = host
-        self.client = client
+    init(activity: CoreActivity) {
+        self.activity = activity
     }
 
     func enter(_ phase: ScenePhase) {
@@ -24,7 +21,8 @@ final class CoreLifecycle {
             suspend()
         case .active where !isInForeground:
             isInForeground = true
-            resume()
+            activity.resume()
+            endAssertion()
         default:
             break
         }
@@ -37,35 +35,13 @@ final class CoreLifecycle {
             MainActor.assumeIsolated { self?.endAssertion() }
         }
         let held = assertion
-        let command = enqueue { [host, client] in
-            await host.willSuspend()
-            try? await client.suspend()
+        let stopped = activity.suspend { [weak self] in
+            held != .invalid && self?.assertion == held
         }
         Task {
-            await command.value
-            await host.waitUntilSuspended()
+            await stopped.value
             if assertion == held { endAssertion() }
         }
-    }
-
-    private func resume() {
-        enqueue { [host, client] in
-            await host.willResume()
-            try? await client.resume()
-        }
-        endAssertion()
-    }
-
-    /// Keeps suspend and resume in the order the phases came in.
-    @discardableResult
-    private func enqueue(_ work: @escaping @Sendable () async -> Void) -> Task<Void, Never> {
-        let previous = lastCommand
-        let next = Task {
-            await previous?.value
-            await work()
-        }
-        lastCommand = next
-        return next
     }
 
     private func endAssertion() {

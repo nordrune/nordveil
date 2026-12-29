@@ -7,11 +7,10 @@ import Network
 /// Owns the one open core session: its store, its event pump, and its network status.
 actor CoreHost: CoreLink {
     nonisolated let events: AsyncStream<ChatEvent>
+    nonisolated let suspension = SuspensionLatch()
     private let output: AsyncStream<ChatEvent>.Continuation
     private let session: CoreSession
     private var opening: Task<CorePaths, any Error>?
-    private var isSuspended = false
-    private var suspensionWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(session: CoreSession) {
         self.session = session
@@ -40,8 +39,8 @@ actor CoreHost: CoreLink {
         let storage = try CoreStorage.prepare()
         let key = try DatabaseKeychain.key(databaseExists: storage.databaseExists)
         try await session.open(
-            CoreStore(path: storage.databasePrefix, key: key, confirmation: .yesUp))
-        try storage.protect()
+            CoreStore(path: storage.databasePrefix, key: key, confirmation: .yesUp),
+            setUp: { try storage.protect() })
         Task { await pumpEvents() }
         Task { await reportNetwork() }
         return storage.paths
@@ -53,10 +52,7 @@ actor CoreHost: CoreLink {
             do {
                 guard let reply = try await session.nextEvent() else { continue }
                 let event = ChatEvent(json: reply.json)
-                if event == .suspended {
-                    isSuspended = true
-                    stopWaitingForSuspension()
-                }
+                if event == .suspended { await suspension.didSuspend() }
                 if event != .other { output.yield(event) }
             } catch {
                 return
@@ -73,28 +69,6 @@ actor CoreHost: CoreLink {
             last = info
             _ = try? await exchange(WireCommand.networkInfo(info).text)
         }
-    }
-
-    // MARK: Suspension
-
-    /// Forgets an earlier suspension, whose event may have arrived after the app came back.
-    func willSuspend() {
-        isSuspended = false
-    }
-
-    func waitUntilSuspended() async {
-        if isSuspended { return }
-        await withCheckedContinuation { suspensionWaiters.append($0) }
-    }
-
-    func stopWaitingForSuspension() {
-        suspensionWaiters.forEach { $0.resume() }
-        suspensionWaiters = []
-    }
-
-    func willResume() {
-        isSuspended = false
-        stopWaitingForSuspension()
     }
 }
 

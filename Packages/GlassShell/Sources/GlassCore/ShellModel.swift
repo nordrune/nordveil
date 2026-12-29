@@ -86,6 +86,7 @@ public final class ShellModel {
 
     private let backend: any ChatBackend
     private let authenticate: Authenticate
+    private let waitForCore: @MainActor () async -> Void
     private var contentGeneration = 0
     /// Events that arrive while the list is being read. Nil when they can be applied at once.
     private var backlog: [ChatEvent]?
@@ -98,12 +99,14 @@ public final class ShellModel {
         isCoreLinked: Bool,
         requiresAuthentication: Bool,
         backend: any ChatBackend,
-        authenticate: @escaping Authenticate
+        authenticate: @escaping Authenticate,
+        waitForCore: @escaping @MainActor () async -> Void = {}
     ) {
         self.isCoreLinked = isCoreLinked
         gate = PrivacyGate(requiresAuthentication: requiresAuthentication)
         self.backend = backend
         self.authenticate = authenticate
+        self.waitForCore = waitForCore
     }
 
     public var selected: Conversation? {
@@ -148,6 +151,7 @@ public final class ShellModel {
         isLoaded = false
         backlog = nil
         mustReadAgain = false
+        isMarkingRead = false
         conversations = []
         thread = nil
         profile = nil
@@ -157,7 +161,7 @@ public final class ShellModel {
         replyTarget = nil
         busy = []
         clearSheetContent()
-        if stage == .ready { stage = .starting }
+        stage = .starting
     }
 
     private func clearSheetContent() {
@@ -177,6 +181,8 @@ public final class ShellModel {
 
     private func load() async {
         do {
+            // A purge while waiting means the core is stopping again, so it must not be started.
+            try await current { await self.waitForCore() }
             let profile = try await current { try await self.backend.start() }
             listen()
             guard let profile else {
@@ -403,6 +409,7 @@ public final class ShellModel {
         }
         isMarkingRead = true
         let seen = chat.unread
+        let generation = contentGeneration
         Task {
             var succeeded = false
             await perform(nil) {
@@ -413,6 +420,7 @@ public final class ShellModel {
                     self.store(read)
                 }
             }
+            guard generation == contentGeneration else { return }
             isMarkingRead = false
             if succeeded { markOpenThreadRead() }
         }

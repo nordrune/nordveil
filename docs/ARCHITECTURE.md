@@ -28,7 +28,7 @@ Sources/App            entry point, scene phase, Face ID, Keychain, storage, cor
 2. `DatabaseKeychain` reads the passphrase, or creates 32 random bytes on first launch. A database without its passphrase is an error, never a reason to make a new one.
 3. The store opens with `yesUp`, so newer cores migrate it forward.
 4. File folders and file encryption are set, then `/u` finds the profile, then `/_start` connects. Without a profile the shell shows onboarding.
-5. In the background, `/_app suspend` gives sends 15 seconds to finish. On return, `/_app activate` runs before the list is read again. The store stays open throughout.
+5. In the background, `/_app suspend` gives sends 15 seconds to finish. Before the core has started there is nothing to suspend. On return, the reload (`/u`, `/_start`, the chat list) waits for `/_app activate`. The store stays open throughout.
 
 ## Upstream pin
 

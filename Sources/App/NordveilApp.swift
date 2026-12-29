@@ -16,10 +16,13 @@ struct NordveilApp: App {
     init() {
         let requiresUnlock = UserDefaults.standard.bool(forKey: Self.requiresUnlockKey)
         let backend: any ChatBackend
+        var activity: CoreActivity?
         if let transport = UpstreamCore.makeTransport() {
             let host = CoreHost(session: CoreSession(transport: transport))
             let client = ChatClient(link: host)
-            lifecycle = CoreLifecycle(host: host, client: client)
+            let linked = CoreActivity(client: client, latch: host.suspension)
+            lifecycle = CoreLifecycle(activity: linked)
+            activity = linked
             backend = client
         } else {
             lifecycle = nil
@@ -30,7 +33,8 @@ struct NordveilApp: App {
                 isCoreLinked: lifecycle != nil,
                 requiresAuthentication: requiresUnlock,
                 backend: backend,
-                authenticate: DeviceOwner.authenticate
+                authenticate: DeviceOwner.authenticate,
+                waitForCore: { [activity] in await activity?.settled() }
             ))
     }
 
@@ -39,7 +43,7 @@ struct NordveilApp: App {
             ShellRootView(model: model)
                 .preferredColorScheme(.dark)
                 .onChange(of: scenePhase, initial: true) { _, phase in
-                    // Resume the core before the reload that the gate starts.
+                    // First, because the reload that the gate starts waits for this resume.
                     lifecycle?.enter(phase)
                     model.send(.phase(PrivacyGate.Phase(phase), at: .now))
                 }

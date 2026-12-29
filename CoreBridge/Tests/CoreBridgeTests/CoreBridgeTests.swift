@@ -7,12 +7,17 @@ import Testing
 private actor ScriptedTransport: CoreTransport {
     var migration = CoreMigration(json: Data(#"{"ok":{}}"#.utf8))
     private(set) var sent: [String] = []
+    private var isOpen = false
 
     init(migration json: String = #"{"ok":{}}"#) {
         migration = CoreMigration(json: Data(json.utf8))
     }
 
-    func open(_ store: CoreStore) async throws -> CoreMigration { migration }
+    func open(_ store: CoreStore) async throws -> CoreMigration {
+        guard !isOpen else { throw CoreError.alreadyOpen }
+        if case .ready = migration { isOpen = true }
+        return migration
+    }
 
     func send(_ command: String) async throws -> Data {
         sent.append(command)
@@ -20,7 +25,7 @@ private actor ScriptedTransport: CoreTransport {
     }
 
     func nextEvent(timeoutMicroseconds: Int32) async throws -> Data? { nil }
-    func close() async throws {}
+    func close() async throws { isOpen = false }
 }
 
 private let store = CoreStore(path: "/tmp/unused", key: DatabaseKey("hunter2"))
@@ -63,6 +68,17 @@ func resultKeepsTagAndBytes(json: String, tag: String) {
         try await session.open(store)
     }
     await #expect(throws: CoreError.notOpen) { try await session.send("/_start") }
+}
+
+@Test func failedSetUpClosesTheStoreSoOpenCanBeRepeated() async throws {
+    struct SetUpFailure: Error {}
+    let session = CoreSession(transport: ScriptedTransport())
+    await #expect(throws: SetUpFailure.self) {
+        try await session.open(store) { throw SetUpFailure() }
+    }
+    await #expect(throws: CoreError.notOpen) { try await session.send("/_start") }
+    try await session.open(store)
+    #expect(try await session.send("/_start").isResult(tagged: "chatRunning"))
 }
 
 @Test func closeFailureDoesNotShowTheCoreMessage() {

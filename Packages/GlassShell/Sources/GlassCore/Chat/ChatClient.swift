@@ -51,13 +51,21 @@ public actor ChatClient: ChatBackend {
         return profile
     }
 
+    /// The ID is kept only after the start, because a core that never started reports no suspension.
     private func activateUser(_ profile: ChatProfile) async throws {
-        userID = profile.userID
         try await run(.start)
+        userID = profile.userID
     }
 
-    public func suspend() async throws {
-        try await run(.suspend(microseconds: Self.suspendGraceMicroseconds))
+    /// True when the core accepted the command and will report `.suspended`.
+    public func suspend() async -> Bool {
+        guard userID != nil else { return false }
+        do {
+            try await run(.suspend(microseconds: Self.suspendGraceMicroseconds))
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Does nothing before a profile exists, because the core refuses it then.

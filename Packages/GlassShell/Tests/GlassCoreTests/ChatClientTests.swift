@@ -4,26 +4,6 @@ import Testing
 
 @testable import GlassCore
 
-private actor ScriptedLink: CoreLink {
-    nonisolated let events = AsyncStream<ChatEvent> { $0.finish() }
-    private(set) var sent: [String] = []
-    private let replies: [(String, Data)]
-
-    init(_ replies: [(String, Data)] = []) {
-        self.replies = replies
-    }
-
-    func open() async throws -> CorePaths {
-        CorePaths(files: "/f", temporary: "/t", assets: "/w")
-    }
-
-    func exchange(_ command: String) async throws -> Data {
-        sent.append(command)
-        return replies.first { command.hasPrefix($0.0) }?.1
-            ?? Data(#"{"result":{"_owsf":true,"cmdOk":{}}}"#.utf8)
-    }
-}
-
 private let user = ("/u", Fixture.reply("/_create user", who: "B"))
 private let noUser = (
     "/u",
@@ -52,6 +32,7 @@ private func started(_ replies: [(String, Data)]) async throws -> (ChatClient, S
     let link = ScriptedLink([noUser, ("/_create user", user.1)])
     let client = ChatClient(link: link)
     #expect(try await client.start() == nil)
+    #expect(await !client.suspend())
     try await client.resume()
     #expect(await !link.sent.contains { $0.hasPrefix("/_start") || $0.hasPrefix("/_app") })
     await #expect(throws: ChatFailure.noActiveUser) { try await client.conversations() }

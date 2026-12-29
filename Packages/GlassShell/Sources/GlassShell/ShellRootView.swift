@@ -55,7 +55,7 @@
 
         private var needsProfile: Binding<Bool> {
             Binding {
-                model.stage == .needsProfile && model.gate.showsContent
+                model.stage == .needsProfile
             } set: { _ in
             }
         }

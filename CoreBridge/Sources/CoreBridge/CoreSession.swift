@@ -19,7 +19,11 @@ public actor CoreSession {
         self.transport = transport
     }
 
-    public func open(_ store: CoreStore) async throws {
+    /// Opens the store and runs `setUp`. If that throws, the store is closed again, so a later
+    /// call can succeed.
+    public func open(
+        _ store: CoreStore, setUp: @Sendable () throws -> Void = {}
+    ) async throws {
         guard state == .closed else { throw CoreError.alreadyOpen }
         state = .opening
         do {
@@ -33,6 +37,12 @@ public actor CoreSession {
             state = .open
         } catch {
             state = .closed
+            throw error
+        }
+        do {
+            try setUp()
+        } catch {
+            try? await close()
             throw error
         }
     }

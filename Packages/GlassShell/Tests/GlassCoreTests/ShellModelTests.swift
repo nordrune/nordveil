@@ -82,6 +82,18 @@ private func loaded(_ backend: FakeBackend) async -> ShellModel {
         #expect(model.sections.chats.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func purgeForgetsOnboardingAndFailures(fails: Bool) async {
+        let backend = FakeBackend(profile: nil)
+        if fails { await backend.fail(.start, with: .network) }
+        let model = await loaded(backend)
+        #expect(model.stage == (fails ? .failed(ChatFailure.network.message) : .needsProfile))
+        model.send(.phase(.inactive, at: now))
+        #expect(model.stage != .starting)
+        model.send(.phase(.background, at: now))
+        #expect(model.stage == .starting)
+    }
+
     @Test func openChatComesBackAfterAPurge() async {
         let backend = FakeBackend(conversations: [conversation(1)])
         await backend.set(
@@ -115,6 +127,38 @@ private func loaded(_ backend: FakeBackend) async -> ShellModel {
         #expect(model.selected?.unread == 1)
         #expect(await !backend.calls.contains(.markRead("@1")))
         model.send(.phase(.active, at: now))
+        #expect(await model.settle { model.selected?.unread == 0 })
+    }
+
+    @Test func purgeDoesNotLeaveMarkingAsReadStuck() async {
+        let backend = FakeBackend(conversations: [conversation(1, unread: 3)])
+        let stale = await backend.hold(.markRead("@1"))
+        let model = await loaded(backend)
+        model.select("@1")
+        await stale.reached()
+        model.send(.phase(.background, at: now))
+        let load = model.send(.phase(.active, at: now))
+        await load?.value
+        #expect(await model.settle { model.selected?.unread == 0 })
+        stale.release()
+    }
+
+    @Test func lateMarkingFromBeforeAPurgeDoesNotAllowASecondCommand() async {
+        let backend = FakeBackend(conversations: [conversation(1, unread: 3)])
+        let stale = await backend.hold(.markRead("@1"))
+        let model = await loaded(backend)
+        model.select("@1")
+        await stale.reached()
+        model.send(.phase(.background, at: now))
+        let current = await backend.hold(.markRead("@1"))
+        await model.send(.phase(.active, at: now))?.value
+        for _ in 0..<100 { await Task.yield() }
+        stale.release()
+        for _ in 0..<100 { await Task.yield() }
+        model.receive(.newMessages([entry(conversation(1), message(10, unread: true))]))
+        for _ in 0..<100 { await Task.yield() }
+        #expect(await backend.calls.filter { $0 == .markRead("@1") }.count == 2)
+        current.release()
         #expect(await model.settle { model.selected?.unread == 0 })
     }
 

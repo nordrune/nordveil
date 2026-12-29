@@ -191,6 +191,9 @@
                 if model.isWorking { ProgressView() }
             }
             .task { await model.loadAddress() }
+            .onChange(of: model.gate.showsContent) { _, shown in
+                if !shown { removal = nil }
+            }
             .confirmationDialog(
                 "The current address stops working. Your contacts stay.",
                 isPresented: isConfirming, titleVisibility: .visible, presenting: removal
@@ -210,7 +213,7 @@
 
         private var isConfirming: Binding<Bool> {
             Binding {
-                removal != nil
+                removal != nil && model.gate.showsContent
             } set: { shown in
                 if !shown { removal = nil }
             }

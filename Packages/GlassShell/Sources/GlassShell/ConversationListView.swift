@@ -39,6 +39,9 @@
                     if let removal { model.remove(removal) }
                 }
             }
+            .onChange(of: model.gate.showsContent) { _, shown in
+                if !shown { removalID = nil }
+            }
         }
 
         private func row(_ chat: Conversation) -> some View {
@@ -118,7 +121,7 @@
 
         private var isRemoving: Binding<Bool> {
             Binding {
-                removal != nil
+                removal != nil && model.gate.showsContent
             } set: { shown in
                 if !shown { removalID = nil }
             }

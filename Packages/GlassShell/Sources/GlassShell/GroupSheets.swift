@@ -85,7 +85,7 @@
                             .listRowBackground(Color.clear)
                             .confirmationDialog(
                                 "You stop getting messages from this group.",
-                                isPresented: $isLeaving, titleVisibility: .visible
+                                isPresented: isConfirming, titleVisibility: .visible
                             ) {
                                 Button("Leave", role: .destructive) {
                                     model.sheet = nil
@@ -100,8 +100,19 @@
                 .inlineTitle(group?.name ?? "Group")
                 .toolbar { SheetCloseButton() }
                 .task { await model.loadMembers(of: groupID) }
+                .onChange(of: model.gate.showsContent) { _, shown in
+                    if !shown { isLeaving = false }
+                }
             }
             .presentationBackground(.black)
+        }
+
+        private var isConfirming: Binding<Bool> {
+            Binding {
+                isLeaving && model.gate.showsContent
+            } set: { shown in
+                isLeaving = shown
+            }
         }
 
         private var group: Conversation? {

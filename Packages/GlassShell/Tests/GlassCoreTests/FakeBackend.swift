@@ -11,7 +11,7 @@ final class Hold: Sendable {
     func reached() async { for await _ in arrival.stream { return } }
     func release() { departure.continuation.finish() }
 
-    fileprivate func pass() async {
+    func pass() async {
         arrival.continuation.yield()
         for await _ in departure.stream {}
     }
