@@ -55,7 +55,8 @@
 
         private var needsProfile: Binding<Bool> {
             Binding {
-                model.stage == .needsProfile
+                // UIKit drops a sheet that is presented over another one.
+                model.stage == .needsProfile && model.sheet == nil
             } set: { _ in
             }
         }

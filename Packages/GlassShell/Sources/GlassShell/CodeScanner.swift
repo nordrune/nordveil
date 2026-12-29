@@ -41,6 +41,7 @@
                 }
             }
             .task {
+                guard DataScannerViewController.isSupported else { return }
                 guard await AVCaptureDevice.requestAccess(for: .video) else {
                     access = .denied
                     return
