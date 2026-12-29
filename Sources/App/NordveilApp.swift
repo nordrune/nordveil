@@ -8,13 +8,16 @@ import SwiftUI
 @main
 struct NordveilApp: App {
     private static let requiresUnlockKey = "requiresUnlock"
+    private static let lockDelayKey = "lockDelaySeconds"
+    private static let incognitoKey = "incognitoByDefault"
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: ShellModel
     private let lifecycle: CoreLifecycle?
 
     init() {
-        let requiresUnlock = UserDefaults.standard.bool(forKey: Self.requiresUnlockKey)
+        let defaults = UserDefaults.standard
+        let lockDelay = (defaults.object(forKey: Self.lockDelayKey) as? Int).flatMap(LockDelay.init)
         let backend: any ChatBackend
         var activity: CoreActivity?
         if let transport = UpstreamCore.makeTransport() {
@@ -31,7 +34,9 @@ struct NordveilApp: App {
         _model = State(
             initialValue: ShellModel(
                 isCoreLinked: lifecycle != nil,
-                requiresAuthentication: requiresUnlock,
+                requiresAuthentication: defaults.bool(forKey: Self.requiresUnlockKey),
+                lockDelay: lockDelay ?? .standard,
+                incognitoByDefault: defaults.bool(forKey: Self.incognitoKey),
                 backend: backend,
                 authenticate: DeviceOwner.authenticate,
                 waitForCore: { [activity] in await activity?.settled() }
@@ -49,6 +54,12 @@ struct NordveilApp: App {
                 }
                 .onChange(of: model.gate.requiresAuthentication) { _, required in
                     UserDefaults.standard.set(required, forKey: Self.requiresUnlockKey)
+                }
+                .onChange(of: model.gate.lockDelay) { _, delay in
+                    UserDefaults.standard.set(delay.rawValue, forKey: Self.lockDelayKey)
+                }
+                .onChange(of: model.incognitoByDefault) { _, isOn in
+                    UserDefaults.standard.set(isOn, forKey: Self.incognitoKey)
                 }
         }
     }

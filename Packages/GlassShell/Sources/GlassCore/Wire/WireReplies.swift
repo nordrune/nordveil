@@ -5,22 +5,34 @@ struct DoneReply: WireBody {
     static let tags: Set = [
         "cmdOk", "chatStarted", "chatRunning", "contactDeleted", "contactConnectionDeleted",
         "groupDeletedUser", "contactRequestRejected", "userContactLinkDeleted", "leftMemberUser",
-        "sentGroupInvitation",
+        "sentGroupInvitation", "chatStopped", "userPrivacy", "userProfileUpdated",
+        "userProfileNoChange", "contactPrefsUpdated", "contactSwitchStarted",
+        "contactRatchetSyncStarted", "chatCleared", "groupLinkDeleted", "membersRoleUser",
+        "membersBlockedForAllUser", "userDeletedMembers", "serverOperatorConditions",
     ]
 }
 
 struct ActiveUserReply: WireBody {
     static let tags: Set = ["activeUser"]
-    let profile: ChatProfile
+    let user: WireUser
 
-    init(from decoder: any Decoder) throws {
-        let user = try decoder.container(keyedBy: WireKey.self)
-            .nestedContainer(keyedBy: WireKey.self, forKey: "user")
-        let profile: WireProfile = try user.value("profile")
-        self.profile = ChatProfile(
-            userID: try user.value("userId"), displayName: profile.displayName,
-            fullName: profile.fullName)
+    var profile: ChatProfile { user.profile }
+}
+
+/// `usersList`. Unlike `/u`, it reads the database, so it shows receipt and auto-accept changes.
+struct UsersReply: WireBody {
+    struct Info: Decodable {
+        let user: WireUser
+        let unreadCount: Int
+
+        var profile: ChatProfile {
+            var profile = user.profile
+            profile.unread = unreadCount
+            return profile
+        }
     }
+    static let tags: Set = ["usersList"]
+    let users: [Info]
 }
 
 struct VersionReply: WireBody {
@@ -75,9 +87,15 @@ struct DeletionsReply: WireBody {
 struct ContactReply: WireBody {
     static let tags: Set = [
         "acceptingContactRequest", "startedConnectionToContact", "sentInvitationToContact",
-        "contactAlreadyExists", "memberContactAccepted",
+        "contactAlreadyExists", "memberContactAccepted", "newMemberContact",
+        "newMemberContactSentInv",
     ]
     let contact: WireContact
+}
+
+struct AliasReply: WireBody {
+    static let tags: Set = ["contactAliasUpdated"]
+    let toContact: WireContact
 }
 
 struct GroupReply: WireBody {
@@ -96,17 +114,30 @@ struct InvitationReply: WireBody {
     let connection: WirePendingConnection
 }
 
+struct ConnectionReply: WireBody {
+    static let tags: Set = ["connectionIncognitoUpdated"]
+    let toConnection: WirePendingConnection
+}
+
 struct AddressReply: WireBody {
-    static let tags: Set = ["userContactLink"]
+    static let tags: Set = ["userContactLink", "userContactLinkUpdated"]
     struct Link: Decodable {
         let connLinkContact: InviteLink
+        let shortLinkDataSet: Bool
+        let addressSettings: JSONValue
     }
     let contactLink: Link
+
+    var address: ContactAddress {
+        let settings = AddressSettings(raw: contactLink.addressSettings)
+        return ContactAddress(
+            link: contactLink.connLinkContact, settings: settings,
+            allowsIncognito: !contactLink.shortLinkDataSet && !settings.isBusiness)
+    }
 }
 
 struct AddressCreatedReply: WireBody {
     static let tags: Set = ["userContactLinkCreated"]
-    let connLinkContact: InviteLink
 }
 
 struct MembersReply: WireBody {
@@ -142,24 +173,22 @@ struct PlanReply: WireBody {
         _ link: InviteLink, _ plan: (tag: String, fields: WireFields), isAddress: Bool
     ) throws -> Result<ConnectOffer, ChatFailure> {
         let fields = plan.fields
+        let audience: IdentityAudience = isAddress ? .request : .contact
         switch plan.tag {
         case "ok":
             guard let data: JSONValue = try fields.optional("contactSLinkData_") else {
                 return .success(
                     ConnectOffer(
                         title: isAddress ? "Contact address" : "One-time invitation",
-                        detail: "The link does not say who it belongs to.", step: .connect(link)))
+                        detail: "The link does not say who it belongs to.", audience: audience,
+                        step: .connect(link)))
             }
             let profile = try fields.nestedContainer(
                 keyedBy: WireKey.self, forKey: "contactSLinkData_"
             ).value("profile", as: WireProfile.self)
             return .success(
                 ConnectOffer(
-                    title: profile.name,
-                    detail: isAddress
-                        ? "They get a request with your profile name."
-                        : "They see your profile name as soon as you connect.",
-                    step: .prepareContact(link, data)))
+                    title: profile.name, audience: audience, step: .prepareContact(link, data)))
         case "known", "connectingProhibit", "contactViaAddress", "connecting":
             guard
                 let contact: WireContact = try fields.optional(
@@ -173,17 +202,18 @@ struct PlanReply: WireBody {
             }
             return .success(
                 ConnectOffer(
-                    title: chat.name, detail: "They get a request with your profile name.",
-                    step: .reconnect(contactID: id)))
+                    title: chat.name, audience: .request, step: .reconnect(contactID: id)))
         case "connectingConfirmReconnect":
             return .success(
                 ConnectOffer(
                     title: "Request already sent", detail: "You can send it again.",
+                    audience: audience,
                     step: .connect(link)))
         case "ownLink":
             return .success(
                 ConnectOffer(
                     title: "Your own link", detail: "This connects you to yourself.",
+                    audience: audience,
                     step: .connect(link)))
         default:
             return .failure(.unsupportedLink)
@@ -199,8 +229,7 @@ struct PlanReply: WireBody {
             guard let data: JSONValue = try fields.optional("groupSLinkData_") else {
                 return .success(
                     ConnectOffer(
-                        title: "Group link", detail: "The group sees your profile name.",
-                        step: .connect(link)))
+                        title: "Group link", audience: .group, step: .connect(link)))
             }
             let profile = try fields.nestedContainer(
                 keyedBy: WireKey.self, forKey: "groupSLinkData_"
@@ -211,7 +240,7 @@ struct PlanReply: WireBody {
                     .value("direct", as: Bool.self) : true
             return .success(
                 ConnectOffer(
-                    title: profile.name, detail: "The group sees your profile name.",
+                    title: profile.name, audience: .group,
                     step: .prepareGroup(link, data, direct: isDirect)))
         case "known", "ownLink", "connectingProhibit":
             guard
@@ -226,6 +255,7 @@ struct PlanReply: WireBody {
             return .success(
                 ConnectOffer(
                     title: "Request already sent", detail: "You can send it again.",
+                    audience: .group,
                     step: .connect(link)))
         case "noRelays": return .failure(.incompatibleGroupLink)
         default: return .failure(.unsupportedLink)

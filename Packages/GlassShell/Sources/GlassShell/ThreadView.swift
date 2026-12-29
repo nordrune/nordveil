@@ -4,14 +4,16 @@
     import SwiftUI
 
     struct ThreadView: View {
+        @Environment(\.layoutMetrics) private var metrics
         let model: ShellModel
 
         var body: some View {
             if let conversation = model.selected {
                 Group {
-                    if case .invite(let link) = conversation.status {
+                    if case .invite = conversation.status {
                         ScrollView {
-                            LinkCard(link: link, caption: "Works once. Share it with one person.")
+                            InviteLinkView(model: model, conversation: conversation)
+                                .padding(.horizontal, metrics.gutter)
                         }
                     } else {
                         MessageList(model: model)
@@ -25,10 +27,10 @@
                 .shellSoftTopEdge()
                 .inlineTitle(conversation.name)
                 .toolbar {
-                    if case .group(let id) = conversation.ref, conversation.group != nil {
+                    if let info {
                         ToolbarItem(placement: .primaryAction) {
-                            Button("Members", systemImage: "person.2") { model.sheet = .group(id) }
-                                .accessibilityIdentifier("thread.members")
+                            Button("Info", systemImage: "info.circle") { model.sheet = info }
+                                .accessibilityIdentifier("thread.info")
                         }
                     }
                 }
@@ -37,6 +39,15 @@
                 ContentUnavailableView("Select a chat", systemImage: "bubble")
             } else {
                 Color.black
+            }
+        }
+
+        private var info: ShellModel.Sheet? {
+            guard let chat = model.selected, chat.pendingRequest == nil else { return nil }
+            return switch chat.ref {
+            case .contact(let id): .contact(id)
+            case .group(let id): .group(id)
+            case .pending, .request: nil
             }
         }
     }

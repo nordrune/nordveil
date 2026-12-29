@@ -3,13 +3,19 @@ import Foundation
 
 /// The running core as this package sees it: text in, JSON out.
 public protocol CoreLink: Sendable {
-    var events: AsyncStream<ChatEvent> { get }
+    var events: AsyncStream<CoreEvent> { get }
     /// Opens the database once. Later calls return the same paths, and repeat a failed reopen.
     func open() async throws -> CorePaths
     /// Releases the database files until `reopenStore`, whatever state the core is in.
     func closeStore() async throws
     func reopenStore() async throws
     func exchange(_ command: String) async throws -> Data
+
+    /// An empty place for one backup, with every folder the core reads for it.
+    func prepareArchive() async throws -> URL
+    func removeArchive() async
+    /// Only for showing it to the owner beside a backup.
+    func databasePassphrase() async throws -> String
 }
 
 /// `ChatBackend` on the real core. Holds the user ID and nothing else.
@@ -18,11 +24,15 @@ public actor ChatClient: ChatBackend {
     /// Upstream's app gives sends and receipts the same time to finish.
     static let suspendGraceMicroseconds = 15_000_000
 
-    public nonisolated let events: AsyncStream<ChatEvent>
-    private let link: any CoreLink
+    public nonisolated let events: AsyncStream<CoreEvent>
+    let link: any CoreLink
     private var userID: Int64?
     private var isConfigured = false
+    private var isNetworkRestored = false
+    /// The core is started. A stopped core must not be suspended, or it never starts again.
+    private var isRunning = false
     private var starting: Task<Void, any Error>?
+    private var exporting: Task<ArchiveExport, any Error>?
     private var mustActivate = false
 
     public init(link: any CoreLink) {
@@ -57,10 +67,29 @@ public actor ChatClient: ChatBackend {
         return profile
     }
 
+    public func switchProfile(to id: Int64) async throws -> ChatProfile {
+        let profile = try await ask(.activateUser(id), ActiveUserReply.self).profile
+        userID = profile.userID
+        return profile
+    }
+
+    /// After the last one the core stops, so the next profile starts it like the first did.
+    public func deleteProfile(_ id: Int64) async throws {
+        try await run(.deleteUser(id))
+        guard id == userID else { return }
+        userID = nil
+        isRunning = false
+        try await run(.stop)
+    }
+
     /// The ID is kept only after the start, because a core that never started reports no suspension.
     private func activateUser(_ profile: ChatProfile) async throws {
+        // The core refuses to export while it runs, so a start in between would break the backup.
+        _ = try? await exporting?.value
         let start = Task {
+            try await restoreNetwork()
             try await run(.start)
+            isRunning = true
             userID = profile.userID
         }
         starting = start
@@ -69,11 +98,56 @@ public actor ChatClient: ChatBackend {
         try await activateIfNeeded()
     }
 
+    /// Applies the saved network settings before anything connects. A failure stops the start,
+    /// because connecting without the user's proxy would show their IP address.
+    private func restoreNetwork() async throws {
+        guard !isNetworkRestored else { return }
+        let current = try await ask(.network, NetworkReply.self).networkConfig
+        let saved = try await ask(.networkSettings(default: current), AppSettingsReply.self)
+            .appSettings.networkConfig
+        if saved != current { try await run(.setNetwork(saved)) }
+        isNetworkRestored = true
+    }
+
+    /// Stops the core for the export, and starts it again whatever happens. Suspending waits for
+    /// this. If iOS closes the database first, the next `start` finds a stopped core and starts it.
+    public func exportArchive() async throws -> ArchiveExport {
+        if let exporting { return try await exporting.value }
+        let export = Task {
+            let file = try await link.prepareArchive()
+            let passphrase = try await link.databasePassphrase()
+            isRunning = false
+            let result: Result<ArchiveReply, any Error>
+            do {
+                try await run(.stop)
+                let command = WireCommand.exportArchive(path: file.path(percentEncoded: false))
+                result = .success(try await ask(command, ArchiveReply.self))
+            } catch {
+                result = .failure(error)
+            }
+            do {
+                try await run(.start)
+                isRunning = true
+                let skipped = try result.get().archiveErrors.count
+                return ArchiveExport(file: file, passphrase: passphrase, skippedFiles: skipped)
+            } catch {
+                await link.removeArchive()
+                throw error
+            }
+        }
+        exporting = export
+        defer { exporting = nil }
+        return try await export.value
+    }
+
+    public func removeArchive() async { await link.removeArchive() }
+
     /// True when the core accepted the command and will report `.suspended`.
     public func suspend() async -> Bool {
         // A start that loses its database halfway leaves the core running without connections.
         try? await starting?.value
-        guard userID != nil else { return false }
+        _ = try? await exporting?.value
+        guard isRunning else { return false }
         do {
             try await run(.suspend(microseconds: Self.suspendGraceMicroseconds))
             return true
@@ -85,7 +159,7 @@ public actor ChatClient: ChatBackend {
     /// Stops at once and closes the database. The core reports no `.suspended` for this.
     public func stopNow() async {
         if starting != nil { mustActivate = true }
-        if userID != nil { try? await run(.suspend(microseconds: 0)) }
+        if isRunning { try? await run(.suspend(microseconds: 0)) }
         await closeStore()
     }
 
@@ -96,14 +170,14 @@ public actor ChatClient: ChatBackend {
 
     /// Opens the database, then wakes the core. After a failure, `start` tries both again.
     public func resume() async throws {
-        if userID != nil { mustActivate = true }
+        if isRunning { mustActivate = true }
         try await link.reopenStore()
         try await activateIfNeeded()
     }
 
-    /// Does nothing before a profile exists, because the core refuses it then.
+    /// Does nothing before a profile exists or while the core is stopped, because it refuses then.
     private func activateIfNeeded() async throws {
-        guard mustActivate, userID != nil else { return }
+        guard mustActivate, isRunning, userID != nil else { return }
         try await run(.activate)
         mustActivate = false
     }
@@ -158,19 +232,29 @@ public actor ChatClient: ChatBackend {
         try await run(.deleteChat(conversation.ref))
     }
 
-    public func accept(_ conversation: Conversation) async throws -> Conversation {
+    public func clear(_ ref: ConversationRef) async throws { try await run(.clearChat(ref)) }
+
+    public func set(_ settings: ChatSettings, for ref: ConversationRef) async throws {
+        try await run(.setChatSettings(ref, settings.raw))
+    }
+
+    public func accept(
+        _ conversation: Conversation, incognito: Bool
+    ) async throws -> Conversation {
         switch (conversation.status, conversation.ref) {
         case (.request(.contact(let request)), _):
-            return try await contact(.acceptContact(request: request))
+            return try await contact(.acceptContact(request: request, incognito: incognito))
         case (.request(.member), .contact(let id)):
             return try await contact(.acceptMemberContact(id))
         case (.request(.group), .group(let id)):
             return try await ask(.joinGroup(id), GroupReply.self).groupInfo.conversation
+        case (.unsentInvite, .contact(let id)):
+            return try await contact(.inviteMemberContact(id))
         case (.prepared, .contact):
-            return try await contact(.connectPrepared(conversation.ref))
+            return try await contact(.connectPrepared(conversation.ref, incognito: incognito))
         case (.prepared, .group):
-            return try await ask(.connectPrepared(conversation.ref), GroupReply.self).groupInfo
-                .conversation
+            let command = WireCommand.connectPrepared(conversation.ref, incognito: incognito)
+            return try await ask(command, GroupReply.self).groupInfo.conversation
         default:
             return conversation
         }
@@ -178,95 +262,71 @@ public actor ChatClient: ChatBackend {
 
     // MARK: Links
 
-    public func address() async throws -> InviteLink? {
-        do {
-            return try await ask(.showAddress(user: user()), AddressReply.self)
-                .contactLink.connLinkContact
-        } catch ChatFailure.noAddress {
-            return nil
-        }
+    public func createInvitation(incognito: Bool) async throws -> Conversation {
+        let command = WireCommand.createInvitation(user: try user(), incognito: incognito)
+        return try await ask(command, InvitationReply.self).connection.conversation
     }
 
-    public func createAddress() async throws -> InviteLink {
-        try await ask(.createAddress(user: user()), AddressCreatedReply.self).connLinkContact
-    }
-
-    public func deleteAddress() async throws {
-        try await run(.deleteAddress(user: user()))
-    }
-
-    public func createInvitation() async throws -> Conversation {
-        try await ask(.createInvitation(user: user()), InvitationReply.self).connection.conversation
+    public func setIncognito(_ incognito: Bool, connection: Int64) async throws -> Conversation {
+        let command = WireCommand.setConnectionIncognito(
+            connection: connection, incognito: incognito)
+        return try await ask(command, ConnectionReply.self).toConnection.conversation
     }
 
     public func offer(for link: ConnectLink) async throws -> ConnectOffer {
         try await ask(.plan(user: user(), link), PlanReply.self).offer.get()
     }
 
-    public func connect(_ offer: ConnectOffer) async throws -> Conversation {
+    public func connect(_ offer: ConnectOffer, incognito: Bool) async throws -> Conversation {
         let user = try user()
         switch offer.step {
         case .open(let conversation):
             return conversation
         case .reconnect(let id):
-            return try await contact(.reconnect(user: user, contact: id))
+            return try await contact(
+                .reconnect(user: user, contact: id, incognito: incognito))
         case .connect(let link):
-            let reply = try await ask(.connect(user: user, link), ConnectReply.self)
+            let command = WireCommand.connect(user: user, link, incognito: incognito)
+            let reply = try await ask(command, ConnectReply.self)
             guard let chat = reply.connection?.conversation ?? reply.contact?.conversation else {
                 throw ChatFailure.unreadableReply
             }
             return chat
         case .prepareContact(let link, let data):
-            return try await startPrepared(.prepareContact(user: user, link, data))
+            return try await startPrepared(
+                .prepareContact(user: user, link, data), incognito: incognito)
         case .prepareGroup(let link, let data, let direct):
             return try await startPrepared(
-                .prepareGroup(user: user, link, direct: direct, data))
+                .prepareGroup(user: user, link, direct: direct, data), incognito: incognito)
         }
     }
 
     /// Upstream's two steps: the chat exists first, so a failed connection can be retried from it.
-    private func startPrepared(_ command: WireCommand) async throws -> Conversation {
+    private func startPrepared(
+        _ command: WireCommand, incognito: Bool
+    ) async throws -> Conversation {
         guard let chat = try await ask(command, ChatReply.self).chat.conversation else {
             throw ChatFailure.unreadableReply
         }
-        return try await accept(chat)
-    }
-
-    // MARK: Groups
-
-    public func createGroup(name: String) async throws -> Conversation {
-        try await ask(.createGroup(user: user(), name: name), GroupReply.self)
-            .groupInfo.conversation
-    }
-
-    public func members(of group: Int64) async throws -> [GroupMember] {
-        try await ask(.members(group: group), MembersReply.self).group.members.map(\.member)
-    }
-
-    public func invite(contact: Int64, to group: Int64) async throws {
-        try await run(.addMember(group: group, contact: contact))
-    }
-
-    public func leave(group: Int64) async throws {
-        try await run(.leaveGroup(group))
+        return try await accept(chat, incognito: incognito)
     }
 
     // MARK: Transport
 
-    private func user() throws -> Int64 {
+    func user() throws -> Int64 {
         guard let userID else { throw ChatFailure.noActiveUser }
         return userID
     }
 
-    private func contact(_ command: WireCommand) async throws -> Conversation {
+    func contact(_ command: WireCommand) async throws -> Conversation {
         try await ask(command, ContactReply.self).contact.conversation
     }
 
-    private func run(_ command: WireCommand) async throws {
+    func run(_ command: WireCommand) async throws {
         _ = try await ask(command, DoneReply.self)
     }
 
-    private func ask<Body: WireBody>(
+    func ask<Body: WireBody>(
         _ command: WireCommand, _ body: Body.Type
     ) async throws -> Body {
         try WireReply.decode(body, from: await link.exchange(command.text))

@@ -31,6 +31,24 @@ public struct ShellAlert: Equatable, Sendable {
     public let message: String
 }
 
+/// What the open sheet shows. Closing the sheet or purging replaces all of it at once.
+public struct SheetContent: Equatable, Sendable {
+    /// The one-time link made in this sheet. Its chat is in the list.
+    public internal(set) var invitationID: Conversation.ID?
+    public internal(set) var offer: ConnectOffer?
+    public internal(set) var address: ContactAddress?
+    public internal(set) var profiles: [ChatProfile] = []
+    public internal(set) var contact: ContactDetails?
+    public internal(set) var securityCode: SecurityCode?
+    public internal(set) var group: GroupDetails?
+    public internal(set) var groupLink: GroupLink?
+    public internal(set) var members: [GroupMember] = []
+    public internal(set) var network: NetworkConfig?
+    public internal(set) var operators: [ServerOperator] = []
+    public internal(set) var servers: ServerList?
+    public internal(set) var archive: ArchiveExport?
+}
+
 /// Root state of the shell. Decrypted content lives only here and only while the gate allows it.
 @MainActor
 @Observable
@@ -48,21 +66,22 @@ public final class ShellModel {
         case connect
         case newGroup
         case settings
+        case contact(Int64)
         case group(Int64)
 
         public var id: Self { self }
     }
 
-    public private(set) var stage = Stage.starting
-    public private(set) var profile: ChatProfile?
-    public private(set) var conversations: [Conversation] = [] {
+    public internal(set) var stage = Stage.starting
+    public internal(set) var profile: ChatProfile?
+    public internal(set) var conversations: [Conversation] = [] {
         didSet { filter() }
     }
     public private(set) var sections = ChatList.Sections(requests: [], chats: [])
-    public private(set) var thread: ChatThread?
-    public private(set) var selection: Conversation.ID?
+    public internal(set) var thread: ChatThread?
+    public internal(set) var selection: Conversation.ID?
     public private(set) var busy: Set<Conversation.ID> = []
-    public private(set) var gate: PrivacyGate
+    public internal(set) var gate: PrivacyGate
     public var query = "" {
         didSet { filter() }
     }
@@ -73,20 +92,19 @@ public final class ShellModel {
     /// The message the composer answers.
     public var replyTarget: Message?
 
-    // Content of the open sheet.
-    public private(set) var address: InviteLink?
-    public private(set) var invitation: InviteLink?
-    public private(set) var offer: ConnectOffer?
-    public private(set) var members: [GroupMember] = []
+    public internal(set) var content = SheetContent()
     public private(set) var isWorking = false
     public let isCoreLinked: Bool
+
+    /// First choice wherever the user picks a name for a new chat.
+    public var incognitoByDefault: Bool
 
     /// Text the user typed and has not sent, by conversation. Kept in memory only, until
     /// an explicit lock.
     @ObservationIgnored public var drafts: [Conversation.ID: String] = [:]
 
-    private let backend: any ChatBackend
-    private let authenticate: Authenticate
+    let backend: any ChatBackend
+    let authenticate: Authenticate
     private let waitForCore: @MainActor () async -> Void
     private var contentGeneration = 0
     /// Events that arrive while the list is being read. Nil when they can be applied at once.
@@ -99,12 +117,15 @@ public final class ShellModel {
     public init(
         isCoreLinked: Bool,
         requiresAuthentication: Bool,
+        lockDelay: LockDelay = .standard,
+        incognitoByDefault: Bool = false,
         backend: any ChatBackend,
         authenticate: @escaping Authenticate,
         waitForCore: @escaping @MainActor () async -> Void = {}
     ) {
         self.isCoreLinked = isCoreLinked
-        gate = PrivacyGate(requiresAuthentication: requiresAuthentication)
+        self.incognitoByDefault = incognitoByDefault
+        gate = PrivacyGate(requiresAuthentication: requiresAuthentication, lockDelay: lockDelay)
         self.backend = backend
         self.authenticate = authenticate
         self.waitForCore = waitForCore
@@ -114,9 +135,11 @@ public final class ShellModel {
         conversations.first { $0.id == selection }
     }
 
+    /// Contacts that can be invited to a group. The core refuses the ones who know us by a random
+    /// name, because the group would show them another.
     public var contacts: [Conversation] {
         conversations.filter {
-            if case .contact = $0.ref { $0.status == .ready } else { false }
+            if case .contact = $0.ref { $0.status == .ready && !$0.isIncognito } else { false }
         }
     }
 
@@ -149,28 +172,32 @@ public final class ShellModel {
 
     /// Drops everything decrypted. `selection` is only a row ID, so the same chat reopens later.
     private func purge() {
+        forgetChats()
+        profile = nil
+        sheet = nil
+        alert = nil
+        clearSheetContent()
+    }
+
+    /// Drops the chats of the current profile, and every answer that is still on its way.
+    private func forgetChats() {
         contentGeneration += 1
         isLoaded = false
         backlog = nil
         mustReadAgain = false
         isMarkingRead = false
+        isWorking = false
         conversations = []
         thread = nil
-        profile = nil
         query = ""
-        sheet = nil
-        alert = nil
         replyTarget = nil
         busy = []
-        clearSheetContent()
         stage = .starting
     }
 
     private func clearSheetContent() {
-        address = nil
-        invitation = nil
-        offer = nil
-        members = []
+        if content.archive != nil { Task { [backend] in await backend.removeArchive() } }
+        content = SheetContent()
         isWorking = false
     }
 
@@ -192,6 +219,23 @@ public final class ShellModel {
                 return
             }
             self.profile = profile
+            try await readList()
+        } catch is CancellationError {
+        } catch {
+            stage = .failed(Self.describe(error))
+        }
+    }
+
+    /// Shows the chats of another profile. Nil means that none is left.
+    func adopt(_ next: ChatProfile?) async {
+        forgetChats()
+        selection = nil
+        profile = next
+        guard next != nil else {
+            stage = .needsProfile
+            return
+        }
+        do {
             try await readList()
         } catch is CancellationError {
         } catch {
@@ -245,11 +289,17 @@ public final class ShellModel {
     private func listen() {
         guard listener == nil else { return }
         listener = Task { [weak self, events = backend.events] in
-            for await event in events { self?.receive(event) }
+            for await update in events { self?.receive(update) }
         }
     }
 
     // MARK: Events
+
+    /// The core reports on all profiles. The others keep their news until someone switches to them.
+    func receive(_ update: CoreEvent) {
+        if let owner = update.userID, owner != profile?.userID { return }
+        receive(update.event)
+    }
 
     /// Drops events while the content is purged. The core has them on disk for the next load.
     func receive(_ event: ChatEvent) {
@@ -322,7 +372,7 @@ public final class ShellModel {
         conversations.first { $0.id == info.id }?.updated(from: info) ?? info
     }
 
-    private func upsert(_ info: Conversation, replacing replaced: ConversationRef? = nil) {
+    func upsert(_ info: Conversation, replacing replaced: ConversationRef? = nil) {
         store(upserted(info))
         guard let replaced, replaced != info.ref else { return }
         conversations.removeAll { $0.id == replaced.id }
@@ -374,6 +424,14 @@ public final class ShellModel {
             }
             if thread?.id == id { thread?.isLoading = false }
         }
+    }
+
+    /// Reads the open chat again from nothing, after its messages were deleted.
+    func forgetMessages(of id: Conversation.ID) {
+        guard thread?.id == id else { return }
+        thread = nil
+        replyTarget = nil
+        openThread(id)
     }
 
     @discardableResult
@@ -460,9 +518,11 @@ public final class ShellModel {
 
     /// Accepts a request or invitation, or retries a prepared chat.
     @discardableResult
-    public func accept(_ chat: Conversation) -> Task<Void, Never> {
+    public func accept(_ chat: Conversation, incognito: Bool = false) -> Task<Void, Never> {
         act(on: chat, "Could not connect") {
-            let accepted = try await self.current { try await self.backend.accept(chat) }
+            let accepted = try await self.current {
+                try await self.backend.accept(chat, incognito: incognito)
+            }
             self.upsert(accepted, replacing: chat.ref)
         }
     }
@@ -478,7 +538,7 @@ public final class ShellModel {
         }
     }
 
-    private func act(
+    func act(
         on chat: Conversation, _ title: String, _ work: @escaping () async throws -> Void
     ) -> Task<Void, Never> {
         guard busy.insert(chat.id).inserted else { return Task {} }
@@ -488,132 +548,11 @@ public final class ShellModel {
         }
     }
 
-    // MARK: Profile, links, and groups
-
-    /// Throws `ChatFailure`, which onboarding shows beside the field.
-    public func createProfile(displayName: String, fullName: String) async throws {
-        profile = try await current {
-            try await self.backend.createProfile(displayName: displayName, fullName: fullName)
-        }
-        try await readList()
-    }
-
-    public func version() async -> String? { try? await backend.version() }
-
-    public func loadAddress() async {
-        await work("Could not read your address") {
-            self.address = try await self.current { try await self.backend.address() }
-        }
-    }
-
-    public func createAddress() async {
-        await work("Could not create an address") {
-            self.address = try await self.current { try await self.backend.createAddress() }
-        }
-    }
-
-    /// The old address stops working at once, even if the new one cannot be created.
-    public func replaceAddress() async {
-        await work("Could not replace the address") {
-            try await self.current { try await self.backend.deleteAddress() }
-            self.address = nil
-            self.address = try await self.current { try await self.backend.createAddress() }
-        }
-    }
-
-    public func deleteAddress() async {
-        await work("Could not delete the address") {
-            try await self.current { try await self.backend.deleteAddress() }
-            self.address = nil
-        }
-    }
-
-    public func createInvitation() async {
-        await work("Could not create a link") {
-            let chat = try await self.current { try await self.backend.createInvitation() }
-            self.upsert(chat)
-            if case .invite(let link) = chat.status { self.invitation = link }
-        }
-    }
-
-    /// Finds out what a pasted or scanned link leads to. Tells the other side nothing.
-    public func lookUp(_ text: String) async {
-        offer = nil
-        await work("Could not open the link") {
-            guard let link = ConnectLink(text) else { throw ChatFailure.invalidLink }
-            self.offer = try await self.current { try await self.backend.offer(for: link) }
-        }
-    }
-
-    public func discardOffer() { offer = nil }
-
-    /// Connects and opens the chat. A failed start can leave a prepared chat to retry from.
-    public func connect() async {
-        guard let offer else { return }
-        let succeeded = await work("Could not connect") {
-            let chat = try await self.current { try await self.backend.connect(offer) }
-            self.upsert(chat)
-            self.sheet = nil
-            self.select(chat.id)
-        }
-        if !succeeded { await refresh() }
-    }
-
-    public func createGroup(name: String, inviting contacts: Set<Conversation.ID>) async {
-        await work("Could not create the group") {
-            let group = try await self.current { try await self.backend.createGroup(name: name) }
-            self.upsert(group)
-            if case .group(let id) = group.ref { try await self.sendInvites(contacts, to: id) }
-            self.sheet = nil
-            self.select(group.id)
-        }
-    }
-
-    public func loadMembers(of group: Int64) async {
-        await work("Could not read the members") {
-            self.members = try await self.current { try await self.backend.members(of: group) }
-        }
-    }
-
-    public func invite(_ contacts: Set<Conversation.ID>, to group: Int64) async {
-        await work("Could not invite") {
-            try await self.sendInvites(contacts, to: group)
-            self.members = try await self.current { try await self.backend.members(of: group) }
-        }
-    }
-
-    /// One contact that cannot be invited does not stop the others.
-    private func sendInvites(_ ids: Set<Conversation.ID>, to group: Int64) async throws {
-        var failed: [String] = []
-        for contact in contacts where ids.contains(contact.id) {
-            guard case .contact(let id) = contact.ref else { continue }
-            do {
-                try await current { try await self.backend.invite(contact: id, to: group) }
-            } catch is ChatFailure {
-                failed.append(contact.name)
-            }
-        }
-        if !failed.isEmpty {
-            alert = ShellAlert(
-                title: "Not everyone was invited",
-                message: "Try again later: \(failed.formatted()).")
-        }
-    }
-
-    @discardableResult
-    public func leave(_ chat: Conversation) -> Task<Void, Never>? {
-        guard case .group(let id) = chat.ref else { return nil }
-        return act(on: chat, "Could not leave the group") {
-            try await self.current { try await self.backend.leave(group: id) }
-            await self.refresh()
-        }
-    }
-
     // MARK: Work
 
     /// `perform` for a sheet, one operation at a time.
     @discardableResult
-    private func work(_ title: String, _ operation: () async throws -> Void) async -> Bool {
+    func work(_ title: String, _ operation: () async throws -> Void) async -> Bool {
         guard !isWorking else { return false }
         let generation = contentGeneration
         isWorking = true
@@ -624,7 +563,7 @@ public final class ShellModel {
 
     /// Runs `work` and throws `CancellationError` when the content was purged meanwhile, so a late
     /// answer never puts plaintext back.
-    private func current<Value: Sendable>(
+    func current<Value: Sendable>(
         _ work: @escaping () async throws -> Value
     ) async throws -> Value {
         let generation = contentGeneration
@@ -640,7 +579,7 @@ public final class ShellModel {
 
     /// Reports failures under `title`. Nil keeps them quiet.
     @discardableResult
-    private func perform(_ title: String?, _ work: () async throws -> Void) async -> Bool {
+    func perform(_ title: String?, _ work: () async throws -> Void) async -> Bool {
         do {
             try await work()
             return true

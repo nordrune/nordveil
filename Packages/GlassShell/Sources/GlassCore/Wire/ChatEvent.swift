@@ -19,7 +19,24 @@ public enum ChatEvent: Equatable, Sendable {
     }
 }
 
+/// An event with the profile it belongs to. The core reports on all profiles at once.
+public struct CoreEvent: Equatable, Sendable {
+    public let userID: Int64?
+    public let event: ChatEvent
+
+    public init(userID: Int64?, event: ChatEvent) {
+        self.userID = userID
+        self.event = event
+    }
+
+    public init(json: Data) {
+        let reply = try? WireReply.decode(EventReply.self, from: json)
+        self.init(userID: reply?.userID, event: reply?.event ?? .other)
+    }
+}
+
 private struct EventReply: WireBody {
+    let userID: Int64?
     let event: ChatEvent
 
     private enum Shape {
@@ -63,6 +80,7 @@ private struct EventReply: WireBody {
         "leftMember": .group("groupInfo", connection: nil),
         "groupDeleted": .group("groupInfo", connection: nil),
         "groupUpdated": .group("toGroup", connection: nil),
+        "memberBlockedForAll": .group("groupInfo", connection: nil),
         "groupLinkDataUpdated": .group("groupInfo", connection: nil),
         "chatSuspended": .suspended,
     ]
@@ -76,6 +94,7 @@ private struct EventReply: WireBody {
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: WireKey.self)
+        userID = try? fields.nestedContainer(keyedBy: WireKey.self, forKey: "user").value("userId")
         guard let tag = decoder.codingPath.last?.stringValue, let shape = Self.shapes[tag] else {
             event = .other
             return

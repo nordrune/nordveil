@@ -24,7 +24,8 @@ private func started(_ replies: [(String, Data)]) async throws -> (ChatClient, S
     let verbs = await link.sent.map { $0.split(separator: " ").prefix(2).joined(separator: " ") }
     #expect(
         verbs == [
-            "/set file", "/_files_encrypt on", "/u", "/_start main=on", "/u", "/_start main=on",
+            "/set file", "/_files_encrypt on", "/u", "/network", "/_get app", "/_start main=on",
+            "/u", "/_start main=on",
         ])
 }
 
@@ -47,7 +48,7 @@ private func started(_ replies: [(String, Data)]) async throws -> (ChatClient, S
         ("/_connect contact", Fixture.reply("/_connect contact", who: "B")),
     ])
     let offer = try await client.offer(for: ConnectLink("https://smp11.simplex.im/a#x")!)
-    let chat = try await client.connect(offer)
+    let chat = try await client.connect(offer, incognito: false)
     #expect(chat.ref == .contact(3) && chat.status == .connecting)
     #expect(await link.sent.last == "/_connect contact @3 incognito=off")
 }
@@ -57,7 +58,7 @@ private func started(_ replies: [(String, Data)]) async throws -> (ChatClient, S
         ("/_leave", Fixture.reply("/_leave", who: "B")),
         ("/_delete", Fixture.reply("/_delete #1", who: "B", last: true)),
     ])
-    let access = GroupAccess(canInvite: false, mustLeaveBeforeDelete: true, memberCount: 2)
+    let access = GroupAccess(role: .member, mustLeaveBeforeDelete: true, memberCount: 2)
     try await client.remove(Conversation(ref: .group(1), name: "team", group: access))
     #expect(await link.sent.suffix(2) == ["/_leave #1", "/_delete #1 full notify=on"])
 }

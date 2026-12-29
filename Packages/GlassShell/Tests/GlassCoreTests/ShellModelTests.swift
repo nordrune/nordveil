@@ -267,7 +267,7 @@ private func loaded(_ backend: FakeBackend) async -> ShellModel {
         let second = model.accept(request)
         await first.value
         await second.value
-        #expect(await backend.calls.filter { $0 == .accept("@1") }.count == 1)
+        #expect(await backend.calls.filter { $0 == .accept("@1", incognito: false) }.count == 1)
         #expect(model.sections.requests.isEmpty)
         await model.remove(conversation(2)).value
         #expect(model.conversations.map(\.id) == ["@1"])
@@ -291,21 +291,21 @@ private func loaded(_ backend: FakeBackend) async -> ShellModel {
         await model.lookUp("no link here")
         #expect(model.alert?.message == ChatFailure.invalidLink.message)
         await model.lookUp("https://smp.example/a#k")
-        #expect(model.offer?.title == "Ann")
-        #expect(await !backend.calls.contains(.connect))
-        await model.connect()
-        #expect(model.sheet == nil && model.offer == nil && model.selection == "@1")
+        #expect(model.content.offer?.title == "Ann")
+        #expect(await !backend.calls.contains(.connect(incognito: false)))
+        await model.connect(incognito: false)
+        #expect(model.sheet == nil && model.content.offer == nil && model.selection == "@1")
     }
 
     @Test func sheetContentIsPurgedToo() async {
         let model = await loaded(FakeBackend(conversations: [conversation(1)]))
         model.sheet = .connect
-        await model.createInvitation()
+        await model.createInvitation(incognito: false)
         await model.createAddress()
-        #expect(model.invitation != nil && model.address != nil)
+        #expect(model.invitation != nil && model.content.address != nil)
         model.replyTarget = message(1)
         model.send(.phase(.background, at: now))
-        #expect(model.invitation == nil && model.address == nil && model.replyTarget == nil)
+        #expect(model.content == SheetContent() && model.replyTarget == nil)
         #expect(!model.isWorking)
     }
 

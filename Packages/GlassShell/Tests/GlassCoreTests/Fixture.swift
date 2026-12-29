@@ -13,9 +13,13 @@ enum Fixture {
         let tag: String
     }
 
-    static let lines: [Line] = {
+    static let lines = load("core-v7.1.10")
+    /// Profiles, settings, servers, and the info screens.
+    static let settingsLines = load("settings-v7.1.10")
+
+    private static func load(_ name: String) -> [Line] {
         let url = Bundle.module.url(
-            forResource: "core-v7.1.10", withExtension: "jsonl", subdirectory: "Fixtures")!
+            forResource: name, withExtension: "jsonl", subdirectory: "Fixtures")!
         let text = try! String(contentsOf: url, encoding: .utf8)
         return text.split(separator: "\n").map { line in
             let fields =
@@ -29,11 +33,22 @@ enum Fixture {
                 tag: result.keys.first { $0 != "_owsf" }!
             )
         }
-    }()
+    }
 
     static func reply(_ prefix: String, who: String? = nil, last: Bool = false) -> Data {
         let matches = lines.filter {
             $0.command?.hasPrefix(prefix) == true && (who == nil || $0.who == who)
+        }
+        return (last ? matches.last : matches.first)!.json
+    }
+
+    /// Profile L is alone, and A, B, and C know each other. `failed` picks a refused attempt.
+    static func setting(
+        _ prefix: String, who: String = "A", failed: Bool = false, last: Bool = false
+    ) -> Data {
+        let matches = settingsLines.filter {
+            $0.command?.hasPrefix(prefix) == true && $0.who == who
+                && $0.json.starts(with: Data(#"{"error""#.utf8)) == failed
         }
         return (last ? matches.last : matches.first)!.json
     }

@@ -39,6 +39,29 @@ func relocksAfterTheGracePeriod(away: Duration, locks: Bool) {
     #expect(gate.isLocked == locks)
 }
 
+@Test(arguments: LockDelay.allCases)
+func relocksAfterTheChosenDelay(delay: LockDelay) {
+    var gate = PrivacyGate(requiresAuthentication: true)
+    _ = gate.reduce(.phase(.active, at: start))
+    _ = gate.reduce(.authenticated(true))
+    #expect(gate.reduce(.lockDelayChanged(delay)) == [])
+    let limit = Duration.seconds(delay.rawValue)
+    if delay != .immediately {
+        _ = gate.reduce(.phase(.background, at: start))
+        _ = gate.reduce(.phase(.active, at: start.advanced(by: limit - .seconds(1))))
+        #expect(!gate.isLocked)
+    }
+    _ = gate.reduce(.phase(.background, at: start))
+    _ = gate.reduce(.phase(.active, at: start.advanced(by: limit)))
+    #expect(gate.isLocked)
+}
+
+@Test func lockedAppKeepsItsDelay() {
+    var gate = PrivacyGate(requiresAuthentication: true, lockDelay: .minute)
+    _ = gate.reduce(.lockDelayChanged(.quarterHour))
+    #expect(gate.lockDelay == .minute)
+}
+
 @Test func lateScanCannotUnlockInTheBackground() {
     var gate = PrivacyGate(requiresAuthentication: true)
     _ = gate.reduce(.phase(.active, at: start))

@@ -13,6 +13,7 @@ extension InviteLink: Decodable {
 }
 
 struct WireProfile: Decodable {
+    let profileId: Int64?
     let displayName: String
     let fullName: String
     let shortDescr: String?
@@ -28,6 +29,33 @@ struct WireProfile: Decodable {
     }
 }
 
+/// `User`. `profile` stays raw as well, because an edit sends the whole record back.
+struct WireUser: Decodable {
+    let profile: ChatProfile
+    let record: JSONValue
+    let isHidden: Bool
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        record = try fields.value("profile")
+        isHidden = fields.has("viewPwdHash")
+        let names: WireProfile = try fields.value("profile")
+        let isActive: Bool = try fields.value("activeUser")
+        let options: [(ChatProfile.Option, WireKey)] = [
+            (.contactReceipts, "sendRcptsContacts"), (.groupReceipts, "sendRcptsSmallGroups"),
+            (.memberContacts, "autoAcceptMemberContacts"),
+            (.groupInvitations, "autoAcceptGroupInvitations"),
+        ]
+        profile = ChatProfile(
+            userID: try fields.value("userId"), displayName: names.displayName,
+            fullName: names.fullName, bio: names.shortDescr ?? "", isActive: isActive,
+            isMuted: try !fields.value("showNtfs", as: Bool.self),
+            preferences: ChatPreferences(raw: try fields.value("fullPreferences")),
+            options: Set(
+                try options.filter { try fields.value($0.1, as: Bool.self) }.map(\.0)))
+    }
+}
+
 struct WireConnection: Decodable {
     static let authErrorLimit = 10
 
@@ -36,6 +64,8 @@ struct WireConnection: Decodable {
     let level: Int
     let viaGroupLink: Bool
     let isDisabled: Bool
+    let isIncognito: Bool
+    let isVerified: Bool
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: WireKey.self)
@@ -45,6 +75,8 @@ struct WireConnection: Decodable {
         viaGroupLink = try fields.value("viaGroupLink")
         let authErrors: Int = try fields.value("authErrCounter")
         isDisabled = authErrors >= Self.authErrorLimit
+        isIncognito = fields.has("customUserProfileId")
+        isVerified = fields.has("connectionCode")
     }
 
     var ref: ConversationRef { .pending(id) }
@@ -53,6 +85,9 @@ struct WireConnection: Decodable {
 struct WireContact: Decodable {
     let conversation: Conversation
     let connection: WireConnection?
+    let profile: WireProfile
+    let settings: ChatSettings
+    let preferences: ChatPreferences
     /// False for people we only share a group with, deleted chats, and preset contact cards.
     let isListed: Bool
 
@@ -67,6 +102,9 @@ struct WireContact: Decodable {
         let isDeleted: Bool = try fields.value("chatDeleted")
         let isPrepared = fields.has("preparedContact")
         let hasMemberInvite = fields.has("groupDirectInv")
+        let isUnsent =
+            try fields.has("contactGroupMemberId")
+            && !fields.value("contactGrpInvSent", as: Bool.self)
         let isActive = contactStatus == "active"
         let notStarted = connection == nil || connection?.status == "prepared"
         let undecided = notStarted || connection?.status == "new"
@@ -78,6 +116,8 @@ struct WireContact: Decodable {
                 .request(.contact(request))
             } else if undecided, hasMemberInvite {
                 .request(.member)
+            } else if undecided, isUnsent {
+                .unsentInvite
             } else if notStarted, isPrepared {
                 .prepared
             } else if let connection {
@@ -98,10 +138,14 @@ struct WireContact: Decodable {
         let isDirect = connection.map { $0.level == 0 && !$0.viaGroupLink } ?? true
         isListed = !isCard && !isDeleted && (isDirect || isUsed)
         self.connection = connection
+        self.profile = profile
+        settings = ChatSettings(raw: try fields.value("chatSettings"))
+        preferences = ChatPreferences(raw: try fields.value("userPreferences"))
         conversation = Conversation(
             ref: .contact(id), name: profile.name, detail: profile.detail, status: status,
             lastActivity: fields.has("chatTs")
-                ? try fields.date("chatTs") : try fields.date("updatedAt"))
+                ? try fields.date("chatTs") : try fields.date("updatedAt"),
+            isIncognito: connection?.isIncognito ?? false, isMuted: settings.alerts == .none)
     }
 }
 
@@ -114,6 +158,8 @@ struct WireMember: Decodable {
 
     let groupMemberId: Int64
     let memberRole: String
+    let blockedByAdmin: Bool
+    let memberContactProfileId: Int64
     let memberStatus: String
     let memberProfile: WireProfile
     let memberContactId: Int64?
@@ -121,14 +167,26 @@ struct WireMember: Decodable {
 
     var member: GroupMember {
         GroupMember(
-            id: groupMemberId, name: memberProfile.name, role: memberRole,
+            id: groupMemberId, name: memberProfile.name, role: role,
             contactID: memberContactId, isCurrent: Self.current.contains(memberStatus),
-            isInvited: memberStatus == "invited")
+            isInvited: memberStatus == "invited", isBlocked: blockedByAdmin)
     }
+
+    /// A role newer than this app gets no rights here.
+    var role: GroupRole { GroupRole(rawValue: memberRole) ?? .observer }
+
+    /// The core gives an incognito member a profile of its own.
+    var isIncognito: Bool { memberProfile.profileId != memberContactProfileId }
 }
 
 struct WireGroup: Decodable {
     let conversation: Conversation
+    let access: GroupAccess
+    let membership: WireMember
+    let settings: ChatSettings
+    let preferences: GroupPreferences
+    /// `groupProfile` as it came, because an edit sends the whole record back.
+    let record: JSONValue
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: WireKey.self)
@@ -164,7 +222,16 @@ struct WireGroup: Decodable {
                 }
             }
 
-        let isOwner = membership.memberRole == "owner"
+        access = GroupAccess(
+            role: membership.role, isActive: WireMember.active.contains(memberStatus),
+            isIncognito: membership.isIncognito, usesRelays: useRelays,
+            mustLeaveBeforeDelete: membership.role != .owner
+                && WireMember.current.union(WireMember.pending).contains(memberStatus),
+            memberCount: try summary.value("currentMembers"))
+        self.membership = membership
+        settings = ChatSettings(raw: try fields.value("chatSettings"))
+        preferences = GroupPreferences(raw: try fields.value("fullGroupPreferences"))
+        record = try fields.value("groupProfile")
         conversation = Conversation(
             ref: .group(id),
             name: alias.isEmpty ? profile.displayName : alias,
@@ -172,13 +239,7 @@ struct WireGroup: Decodable {
             status: status,
             lastActivity: fields.has("chatTs")
                 ? try fields.date("chatTs") : try fields.date("updatedAt"),
-            group: GroupAccess(
-                canInvite: (isOwner || membership.memberRole == "admin") && status == .ready
-                    && !useRelays,
-                mustLeaveBeforeDelete: !isOwner
-                    && WireMember.current.union(WireMember.pending).contains(memberStatus),
-                memberCount: try summary.value("currentMembers"))
-        )
+            group: access, isIncognito: access.isIncognito, isMuted: settings.alerts == .none)
     }
 }
 
@@ -202,7 +263,8 @@ struct WirePendingConnection: Decodable {
             status: connStatus == "failed"
                 ? .closed("Connection failed")
                 : isOurs ? link.map(Conversation.Status.invite) ?? .connecting : .connecting,
-            lastActivity: try fields.date("updatedAt")
+            lastActivity: try fields.date("updatedAt"),
+            isIncognito: fields.has("customUserProfileId")
         )
     }
 }

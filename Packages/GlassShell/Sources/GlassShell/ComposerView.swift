@@ -28,16 +28,35 @@
                     RequestButtons(model: model, conversation: conversation)
                 }
             case .prepared:
-                Button("Connect") { model.accept(conversation) }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Space.md) { connectButtons }
+                    VStack(spacing: Space.sm) { connectButtons }
+                }
+            case .unsentInvite:
+                Button("Send invitation") { model.accept(conversation) }
                     .controlSize(.large)
                     .shellGlassButton(prominent: true)
                     .disabled(model.busy.contains(conversation.id))
-                    .accessibilityIdentifier("thread.connect")
+                    .accessibilityIdentifier("thread.sendInvite")
             case .connecting: status("Connecting. You can write once they are online.")
             case .readOnly: status("You can read this group but not write.")
             case .closed(let reason): status(reason)
             case .invite: EmptyView()
             }
+        }
+
+        @ViewBuilder
+        private var connectButtons: some View {
+            connect("Connect", incognito: false, id: "thread.connect")
+            connect("Connect incognito", incognito: true, id: "thread.connectIncognito")
+        }
+
+        private func connect(_ title: String, incognito: Bool, id: String) -> some View {
+            Button(title) { model.accept(conversation, incognito: incognito) }
+                .controlSize(.large)
+                .shellGlassButton(prominent: incognito == model.incognitoByDefault)
+                .disabled(model.busy.contains(conversation.id))
+                .accessibilityIdentifier(id)
         }
 
         private func status(_ text: String) -> some View {

@@ -14,7 +14,18 @@ public enum ChatFailure: Error, Equatable, Sendable {
     case linkGone
     case alreadyConnected
     case noAddress
+    case noGroupLink
     case notFound
+    /// The address shows the user's profile, so an answer cannot hide it.
+    case incognitoNotAllowed
+    /// A one-time link that someone has opened, or a chat that has started.
+    case identityIsFixed
+    case incognitoCannotInvite
+    case roleTooLow
+    /// The connection is not in a state where the core does this.
+    case notPossibleNow
+    case invalidServers(String)
+    case invalidServer
     case network
     case incompatibleGroupLink
     case other(String)
@@ -34,7 +45,18 @@ public enum ChatFailure: Error, Equatable, Sendable {
         case .linkGone: "This link was removed, or it was a one-time link that is already used."
         case .alreadyConnected: "You are already connected through this link."
         case .noAddress: "You have no address yet."
+        case .noGroupLink: "This group has no link yet."
         case .notFound: "This chat no longer exists."
+        case .incognitoNotAllowed:
+            "Your address already shows your profile, so you cannot answer incognito. "
+                + "To stay unknown, share an incognito one-time link instead."
+        case .identityIsFixed: "Someone already used this link, so the name cannot change."
+        case .incognitoCannotInvite:
+            "Contacts who know your name cannot be invited where you are incognito."
+        case .roleTooLow: "Your role in this group does not allow this."
+        case .notPossibleNow: "This is not possible right now. Try again when you are connected."
+        case .invalidServers(let problems): problems
+        case .invalidServer: "This is not a valid server address."
         case .network: "The server did not answer. Check your connection and try again."
         case .incompatibleGroupLink: "This group cannot be joined right now."
         case .other(let path): "The core reported an error (\(path))."
@@ -70,13 +92,26 @@ extension ChatFailure: Decodable {
             .invalidName(suggestion: (try? detail.value("validName")) ?? "")
         case "invalidConnReq": .invalidLink
         case "unsupportedConnReq": .unsupportedLink
+        case "groupUserRole": .roleTooLow
+        case "connectionIncognitoChangeProhibited": .identityIsFixed
+        case "contactIncognitoCantInvite", "groupIncognitoCantInvite": .incognitoCannotInvite
+        case "contactNotActive", "groupMemberNotActive": .notPossibleNow
+        case "commandError" where isIncognitoRefusal(detail): .incognitoNotAllowed
         default: .other(tag)
         }
+    }
+
+    /// The core has no case for this one, only text. The text is compared and never shown.
+    private static func isIncognitoRefusal(_ detail: WireFields) -> Bool {
+        let message: String = (try? detail.value("message")) ?? ""
+        return message.hasPrefix("incognito not allowed")
+            || message.hasSuffix("cannot be accepted incognito")
     }
 
     private static func store(_ tag: String) -> ChatFailure {
         switch tag {
         case "userContactLinkNotFound": .noAddress
+        case "groupLinkNotFound": .noGroupLink
         case "contactNotFound", "groupNotFound", "pendingConnectionNotFound",
             "contactRequestNotFound":
             .notFound
@@ -84,7 +119,7 @@ extension ChatFailure: Decodable {
         }
     }
 
-    private static func agent(_ tag: String, _ detail: WireFields) -> ChatFailure {
+    static func agent(_ tag: String, _ detail: WireFields) -> ChatFailure {
         switch tag {
         case "BROKER": return .network
         case "SMP":
@@ -94,6 +129,9 @@ extension ChatFailure: Decodable {
             case let inner: return .other("SMP \(inner ?? "")")
             }
         case "PROXY": return .network
+        case "CMD":
+            let inner = try? detail.sum("cmdErr").tag
+            return inner == "PROHIBITED" ? .notPossibleNow : .other("CMD \(inner ?? "")")
         case "CONN":
             let inner = try? detail.sum("connErr").tag
             return inner == "DUPLICATE" ? .alreadyConnected : .other("CONN \(inner ?? "")")

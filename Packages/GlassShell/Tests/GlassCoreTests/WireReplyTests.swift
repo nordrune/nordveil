@@ -16,7 +16,8 @@ private func failure(_ json: Data) -> ChatFailure? {
 @Test func profileAndVersionReplies() throws {
     let user = try WireReply.decode(
         ActiveUserReply.self, from: Fixture.reply("/_create user", who: "B"))
-    #expect(user.profile == ChatProfile(userID: 1, displayName: "bob", fullName: "Bob Test"))
+    #expect(user.profile.userID == 1 && user.profile.isActive)
+    #expect(user.profile.names == ProfileNames(displayName: "bob", fullName: "Bob Test"))
     let version = try WireReply.decode(VersionReply.self, from: Fixture.reply("/version"))
     #expect(version.versionInfo.version == "7.1.7.0")
 }
@@ -96,7 +97,7 @@ private func failure(_ json: Data) -> ChatFailure? {
     let bob = try #require(members.first { $0.name == "bob" })
     #expect(bob.isCurrent && !bob.isInvited && bob.contactID == 3)
     let carol = try #require(members.first { $0.name == "carol" })
-    #expect(!carol.isCurrent && carol.role == "member")
+    #expect(!carol.isCurrent && carol.role == .member)
 }
 
 @Test func coreErrorsBecomeReasons() {
@@ -111,7 +112,7 @@ private func failure(_ json: Data) -> ChatFailure? {
     #expect(failure(Fixture.reply("/_connect plan 1 garbage")) == .invalidLink)
     #expect(failure(Fixture.reply("/_get chat @999")) == .notFound)
     #expect(failure(Fixture.reply("/_bogus")) == .other("commandError"))
-    #expect(failure(Fixture.reply("/_delete #1", who: "B")) == .other("groupUserRole"))
+    #expect(failure(Fixture.reply("/_delete #1", who: "B")) == .roleTooLow)
 }
 
 /// Shapes from `AgentErrorType`, `ProtocolErrorType`, and `ConnectionErrorType` in the pinned

@@ -9,49 +9,48 @@
 
         var body: some View {
             NavigationStack {
-                List {
-                    Group {
-                        if let profile = model.profile {
-                            Section {
-                                LabeledContent("Name", value: profile.displayName)
-                                if !profile.fullName.isEmpty {
-                                    LabeledContent("Full name", value: profile.fullName)
+                ScreenList(title: "Settings") {
+                    if let profile = model.profile {
+                        Section {
+                            NavigationLink {
+                                NamesForm(title: "Edit profile", original: profile.names) {
+                                    try await model.rename($0)
                                 }
-                            } header: {
-                                Text("Profile")
+                            } label: {
+                                ProfileCard(profile: profile)
                             }
-                            .privacySensitive()
+                            .accessibilityIdentifier("settings.editProfile")
+                            NavigationLink("Profiles") { ProfilesScreen(model: model) }
+                                .accessibilityIdentifier("settings.profiles")
+                            NavigationLink("My address") { AddressScreen(model: model) }
+                                .accessibilityIdentifier("settings.address")
+                        } header: {
+                            Text("Profile")
                         }
                         Section {
-                            Toggle("Require unlock", isOn: requiresAuthentication)
-                                .accessibilityIdentifier("shell.requireUnlock")
-                            if model.gate.requiresAuthentication {
-                                Button("Lock now", systemImage: "lock.fill") {
-                                    model.send(.lockTapped)
-                                }
-                                .accessibilityIdentifier("shell.lockNow")
+                            NavigationLink("Chat preferences") {
+                                ChatPreferencesScreen(model: model)
                             }
-                        } header: {
-                            Text("Privacy")
-                        }
-                        Section {
-                            LabeledContent("Version", value: appVersion)
-                            LabeledContent(
-                                "Core", value: model.isCoreLinked ? coreVersion ?? "" : "Not linked"
-                            )
-                            LabeledContent("License", value: "AGPL-3.0-only")
-                        } header: {
-                            Text("About")
-                        } footer: {
-                            Text(
-                                "Independent third-party iOS client compatible with the SimpleX network"
-                            )
+                            .accessibilityIdentifier("settings.preferences")
+                            NavigationLink("Privacy and security") { PrivacyScreen(model: model) }
+                                .accessibilityIdentifier("settings.privacy")
+                            NavigationLink("Network and servers") { NetworkScreen(model: model) }
+                                .accessibilityIdentifier("settings.network")
                         }
                     }
-                    .listRowBackground(Color.clear)
+                    Section {
+                        LabeledContent("Version", value: appVersion)
+                        LabeledContent(
+                            "Core", value: model.isCoreLinked ? coreVersion ?? "" : "Not linked")
+                        LabeledContent("License", value: "AGPL-3.0-only")
+                    } header: {
+                        Text("About")
+                    } footer: {
+                        Text(
+                            "Independent third-party iOS client compatible with the SimpleX network. "
+                                + "The core is upstream release v7.1.10, unchanged.")
+                    }
                 }
-                .oledList()
-                .inlineTitle("Settings")
                 .toolbar { SheetCloseButton() }
                 .task { coreVersion = await model.version() }
             }
@@ -64,12 +63,113 @@
             let build = info?["CFBundleVersion"] as? String ?? ""
             return "\(version) (\(build))"
         }
+    }
 
-        private var requiresAuthentication: Binding<Bool> {
+    private struct ProfileCard: View {
+        let profile: ChatProfile
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                Text(profile.displayName).font(.headline)
+                if !detail.isEmpty {
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            .privacySensitive()
+        }
+
+        private var detail: String { profile.bio.isEmpty ? profile.fullName : profile.bio }
+    }
+
+    /// All profiles on this device. Tapping one makes it the active one.
+    private struct ProfilesScreen: View {
+        let model: ShellModel
+        /// Only the ID, so no name outlives a purge.
+        @State private var deletionID: Int64?
+
+        var body: some View {
+            ScreenList(title: "Profiles") {
+                Section {
+                    ForEach(model.content.profiles) { row($0) }
+                } footer: {
+                    Text(
+                        "Every profile has its own chats and connections, and all of them receive.")
+                }
+                .disabled(model.isWorking)
+                NavigationLink("New profile") {
+                    NamesForm(title: "New profile", bioLabel: nil) {
+                        try await model.createProfile(
+                            displayName: $0.displayName, fullName: $0.fullName)
+                    }
+                }
+                .accessibilityIdentifier("profiles.new")
+            }
+            .overlay { if model.isWorking { ProgressView() } }
+            .task { await model.loadProfiles() }
+            .question(deletionTitle, isPresented: isDeleting, model: model) {
+                Button("Delete profile", role: .destructive) {
+                    guard let id = deletionID else { return }
+                    Task { await model.deleteProfile(id) }
+                }
+            }
+        }
+
+        private func row(_ profile: ChatProfile) -> some View {
+            HStack(spacing: Space.md) {
+                Button {
+                    Task { await model.switchProfile(to: profile.userID) }
+                } label: {
+                    HStack(spacing: Space.md) {
+                        ProfileCard(profile: profile)
+                        if profile.isMuted {
+                            Image(systemName: "bell.slash")
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("Muted")
+                        }
+                        Spacer(minLength: Space.sm)
+                        if profile.isActive {
+                            Image(systemName: "checkmark").foregroundStyle(.tint)
+                        } else if profile.unread > 0 {
+                            Text(profile.unread, format: .number)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("\(profile.unread) unread")
+                        }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(profile.isActive ? .isSelected : [])
+                .accessibilityIdentifier("profile.\(profile.userID)")
+                Menu("Actions for \(profile.displayName)", systemImage: "ellipsis") {
+                    Button(
+                        profile.isMuted ? "Unmute" : "Mute",
+                        systemImage: profile.isMuted ? "bell" : "bell.slash"
+                    ) {
+                        Task { await model.muteProfile(profile.userID, !profile.isMuted) }
+                    }
+                    Button("Delete", systemImage: "trash", role: .destructive) {
+                        deletionID = profile.userID
+                    }
+                }
+                .labelStyle(.iconOnly)
+                .accessibilityIdentifier("profile.actions.\(profile.userID)")
+            }
+        }
+
+        private var deletionTitle: String {
+            guard let profile = model.content.profiles.first(where: { $0.userID == deletionID })
+            else { return "" }
+            let loss = "Delete \(profile.displayName) with all its chats, contacts, and address?"
+            return model.content.profiles.count == 1
+                ? loss + " It is your last profile, so you start over with a new one." : loss
+        }
+
+        private var isDeleting: Binding<Bool> {
             Binding {
-                model.gate.requiresAuthentication
-            } set: { required in
-                model.setRequiresAuthentication(required)
+                deletionID != nil
+            } set: { shown in
+                if !shown { deletionID = nil }
             }
         }
     }

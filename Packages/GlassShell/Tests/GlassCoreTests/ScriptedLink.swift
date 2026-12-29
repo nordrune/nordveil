@@ -10,7 +10,7 @@ actor ScriptedLink: CoreLink {
     static let close = "store close"
     static let reopen = "store reopen"
 
-    nonisolated let events = AsyncStream<ChatEvent> { $0.finish() }
+    nonisolated let events = AsyncStream<CoreEvent> { $0.finish() }
     private(set) var sent: [String] = []
     private var replies: [(String, Data)]
     private var holds: [(prefix: String, hold: Hold)] = []
@@ -19,7 +19,22 @@ actor ScriptedLink: CoreLink {
     private var failingReopens = 0
 
     init(_ replies: [(String, Data)] = []) {
-        self.replies = replies
+        let network = [
+            ("/network", Fixture.setting("/network", who: "L")),
+            ("/_get app settings", Self.settings(saved: Fixture.setting("/network", who: "L"))),
+        ]
+        self.replies = replies + network
+    }
+
+    /// An `appSettings` reply that holds the settings of a `networkConfig` reply.
+    static func settings(saved network: Data) -> Data {
+        let config = try! WireReply.decode(NetworkReply.self, from: network).networkConfig
+        let reply = JSONValue.object([
+            "result": .object([
+                "appSettings": .object(["appSettings": .object(["networkConfig": config])])
+            ])
+        ])
+        return try! JSONEncoder().encode(reply)
     }
 
     func open() async throws -> CorePaths {
@@ -49,6 +64,14 @@ actor ScriptedLink: CoreLink {
         holds.append((prefix, hold))
         return hold
     }
+
+    func prepareArchive() async throws -> URL {
+        await log("archive prepare")
+        return URL(filePath: "/tmp/backup.zip")
+    }
+
+    func removeArchive() async { await log("archive remove") }
+    func databasePassphrase() async throws -> String { "00ff" }
 
     func answer(_ prefix: String, with reply: Data) { replies.insert((prefix, reply), at: 0) }
 

@@ -48,7 +48,7 @@
 
         var body: some View {
             VStack(spacing: Space.lg) {
-                if let offer = model.offer {
+                if let offer = model.content.offer {
                     OfferCard(model: model, offer: offer)
                 } else {
                     TextField("Paste a link", text: $text, axis: .vertical)
@@ -99,27 +99,41 @@
     private struct OfferCard: View {
         let model: ShellModel
         let offer: ConnectOffer
+        @State private var incognito: Bool
+
+        init(model: ShellModel, offer: ConnectOffer) {
+            self.model = model
+            self.offer = offer
+            _incognito = State(initialValue: model.incognitoByDefault)
+        }
 
         var body: some View {
             VStack(spacing: Space.lg) {
                 VStack(spacing: Space.xs) {
                     Text(offer.title).font(.title2.bold()).multilineTextAlignment(.center)
-                    Text(offer.detail)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                    if let detail = offer.detail {
+                        Text(detail)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(Space.xl)
                 .background(.quaternary, in: .rect(cornerRadius: Radius.card))
                 .privacySensitive()
+                if let audience = offer.audience {
+                    IdentityPicker(model: model, audience: audience, incognito: $incognito)
+                }
                 HStack(spacing: Space.md) {
                     Button("Cancel") { model.discardOffer() }
                         .shellGlassButton()
                         .accessibilityIdentifier("connect.cancel")
-                    Button(opensChat ? "Open chat" : "Connect") { Task { await model.connect() } }
-                        .shellGlassButton(prominent: true)
-                        .accessibilityIdentifier("connect.confirm")
+                    Button(opensChat ? "Open chat" : "Connect") {
+                        Task { await model.connect(incognito: incognito) }
+                    }
+                    .shellGlassButton(prominent: true)
+                    .accessibilityIdentifier("connect.confirm")
                 }
                 .disabled(model.isWorking)
                 if model.isWorking { ProgressView() }
@@ -133,23 +147,69 @@
 
     private struct InviteView: View {
         let model: ShellModel
+        @State private var incognito: Bool
+
+        init(model: ShellModel) {
+            self.model = model
+            _incognito = State(initialValue: model.incognitoByDefault)
+        }
 
         var body: some View {
-            if let link = model.invitation {
-                LinkCard(link: link, caption: "Works once. Share it with one person.")
+            if let invitation = model.invitation {
+                InviteLinkView(model: model, conversation: invitation)
             } else {
                 VStack(spacing: Space.lg) {
                     Text("A one-time link connects one person to you.")
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    Button("Create link") { Task { await model.createInvitation() } }
-                        .controlSize(.large)
-                        .shellGlassButton(prominent: true)
-                        .disabled(model.isWorking)
-                        .accessibilityIdentifier("connect.createInvitation")
+                    IdentityPicker(model: model, audience: .invitation, incognito: $incognito)
+                    Button("Create link") {
+                        Task { await model.createInvitation(incognito: incognito) }
+                    }
+                    .controlSize(.large)
+                    .shellGlassButton(prominent: true)
+                    .disabled(model.isWorking)
+                    .accessibilityIdentifier("connect.createInvitation")
                     if model.isWorking { ProgressView() }
                 }
             }
+        }
+    }
+
+    /// Our own one-time link while nobody has used it.
+    struct InviteLinkView: View {
+        let model: ShellModel
+        let conversation: Conversation
+
+        var body: some View {
+            if case .invite(let link) = conversation.status {
+                VStack(spacing: Space.lg) {
+                    LinkCard(link: link, caption: "Works once. Share it with one person.")
+                    IdentityPicker(model: model, audience: .invitation, incognito: incognito)
+                        .disabled(model.busy.contains(conversation.id))
+                }
+            }
+        }
+
+        private var incognito: Binding<Bool> {
+            Binding {
+                conversation.isIncognito
+            } set: { next in
+                model.setIncognito(next, for: conversation)
+            }
+        }
+    }
+
+    struct AddressScreen: View {
+        let model: ShellModel
+
+        var body: some View {
+            ScrollView {
+                AddressView(model: model).padding(Space.lg)
+            }
+            .background(.black)
+            .shellSoftTopEdge()
+            .inlineTitle("My address")
         }
     }
 
@@ -161,15 +221,15 @@
         }
 
         let model: ShellModel
+        @State private var isLoaded = false
+        @State private var isRotating = false
         @State private var removal: Removal?
 
         var body: some View {
             VStack(spacing: Space.lg) {
-                if let address = model.address {
-                    LinkCard(
-                        link: address,
-                        caption: "Anyone with this address can ask to connect. You decide who does."
-                    )
+                if let address = model.content.address {
+                    LinkCard(link: address.link, caption: caption(address.settings))
+                    settings(address)
                     HStack(spacing: Space.md) {
                         Button("Replace") { removal = .replace }
                             .shellGlassButton()
@@ -179,7 +239,7 @@
                             .accessibilityIdentifier("address.delete")
                     }
                     .disabled(model.isWorking)
-                } else if !model.isWorking {
+                } else if isLoaded, !model.isWorking {
                     Text("A permanent address that you can give to many people.")
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -188,9 +248,18 @@
                         .shellGlassButton(prominent: true)
                         .accessibilityIdentifier("address.create")
                 }
-                if model.isWorking { ProgressView() }
+                if model.isWorking || !isLoaded { ProgressView() }
             }
-            .task { await model.loadAddress() }
+            .task {
+                await model.loadAddress()
+                isLoaded = true
+            }
+            .question(
+                "New requests get fresh encryption keys. The address and your contacts stay.",
+                isPresented: $isRotating, model: model
+            ) {
+                Button("Rotate keys") { Task { await model.rotateAddressKeys() } }
+            }
             .onChange(of: model.gate.showsContent) { _, shown in
                 if !shown { removal = nil }
             }
@@ -208,6 +277,50 @@
                         Task { await model.deleteAddress() }
                     }
                 }
+            }
+        }
+
+        private func caption(_ settings: AddressSettings) -> String {
+            settings.acceptsAutomatically
+                ? "Anyone with this address is connected to you at once."
+                : "Anyone with this address can ask to connect. You decide who does."
+        }
+
+        private func settings(_ address: ContactAddress) -> some View {
+            VStack(alignment: .leading, spacing: Space.md) {
+                Toggle("Accept automatically", isOn: setting(\.acceptsAutomatically, of: address))
+                    .accessibilityIdentifier("address.autoAccept")
+                if address.settings.acceptsAutomatically {
+                    Toggle("Accept incognito", isOn: setting(\.acceptsIncognito, of: address))
+                        .disabled(!address.allowsIncognito)
+                        .accessibilityIdentifier("address.autoAcceptIncognito")
+                    if !address.allowsIncognito {
+                        Text(
+                            "This address already shows your profile, so it cannot answer incognito."
+                        )
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+                Button("Rotate encryption keys", systemImage: "key") { isRotating = true }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .accessibilityIdentifier("address.rotate")
+            }
+            .padding(Space.lg)
+            .background(.quaternary, in: .rect(cornerRadius: Radius.card))
+            .disabled(model.isWorking)
+        }
+
+        private func setting(
+            _ path: WritableKeyPath<AddressSettings, Bool>, of address: ContactAddress
+        ) -> Binding<Bool> {
+            Binding {
+                address.settings[keyPath: path]
+            } set: { isOn in
+                var settings = address.settings
+                settings[keyPath: path] = isOn
+                Task { await model.set(settings) }
             }
         }
 

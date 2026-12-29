@@ -2,6 +2,7 @@
 #if canImport(SwiftUI)
     import GlassCore
     import SwiftUI
+    import UniformTypeIdentifiers
 
     #if canImport(UIKit)
         import UIKit
@@ -15,6 +16,18 @@
             #else
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
+            #endif
+        }
+
+        /// Stays on this device and is gone after a minute.
+        @MainActor
+        static func copySecret(_ text: String) {
+            #if canImport(UIKit)
+                UIPasteboard.general.setItems(
+                    [[UTType.utf8PlainText.identifier: text]],
+                    options: [.localOnly: true, .expirationDate: Date.now.addingTimeInterval(60)])
+            #else
+                copy(text)
             #endif
         }
     }
@@ -50,6 +63,154 @@
 
         func oledList() -> some View {
             listStyle(.plain).scrollContentBackground(.hidden).background(.black)
+        }
+
+        /// For content rows, where glass does not belong.
+        @ViewBuilder
+        func rowButton(prominent: Bool) -> some View {
+            if prominent {
+                buttonStyle(.borderedProminent)
+            } else {
+                buttonStyle(.bordered)
+            }
+        }
+
+        /// A question that goes away with the content, because dialogs sit above the privacy cover.
+        func question(
+            _ title: String, isPresented: Binding<Bool>, model: ShellModel,
+            @ViewBuilder actions: () -> some View
+        ) -> some View {
+            confirmationDialog(
+                title,
+                isPresented: Binding {
+                    isPresented.wrappedValue && model.gate.showsContent
+                } set: { shown in
+                    isPresented.wrappedValue = shown
+                },
+                titleVisibility: .visible, actions: actions
+            )
+            .onChange(of: model.gate.showsContent) { _, shown in
+                if !shown { isPresented.wrappedValue = false }
+            }
+        }
+    }
+
+    /// One settings or info screen: sections on black.
+    struct ScreenList<Content: View>: View {
+        let title: String
+        @ViewBuilder let content: Content
+
+        var body: some View {
+            List {
+                Group { content }.listRowBackground(Color.clear)
+            }
+            #if os(iOS)
+                // Headers scroll away with their rows. In a plain list they stick and cover them.
+                .listStyle(.grouped)
+            #endif
+            .scrollContentBackground(.hidden)
+            .background(.black)
+            .shellSoftTopEdge()
+            .inlineTitle(title)
+        }
+    }
+
+    /// Fits the toolbar: a spinner while the model works, otherwise a check mark.
+    struct SaveButton: ToolbarContent {
+        let model: ShellModel
+        var title = "Save"
+        let isEnabled: Bool
+        let save: () -> Void
+
+        var body: some ToolbarContent {
+            ToolbarItem(placement: .confirmationAction) {
+                if model.isWorking {
+                    ProgressView()
+                } else {
+                    Button(title, systemImage: "checkmark", action: save)
+                        .disabled(!isEnabled)
+                        .accessibilityIdentifier("screen.save")
+                }
+            }
+        }
+    }
+
+    /// Edits the names of a profile or group, and shows a refusal beside the fields.
+    struct NamesForm: View {
+        @Environment(\.dismiss) private var dismiss
+        let title: String
+        let nameLabel: String
+        let bioLabel: String?
+        let hasFullName: Bool
+        let original: ProfileNames
+        let save: (ProfileNames) async throws -> Void
+        @State private var names: ProfileNames
+        @State private var problem: String?
+        @State private var isSaving = false
+
+        init(
+            title: String, nameLabel: String = "Display name", bioLabel: String? = "Short bio",
+            hasFullName: Bool = true, original: ProfileNames = ProfileNames(displayName: ""),
+            save: @escaping (ProfileNames) async throws -> Void
+        ) {
+            self.title = title
+            self.nameLabel = nameLabel
+            self.bioLabel = bioLabel
+            self.hasFullName = hasFullName
+            self.original = original
+            self.save = save
+            _names = State(initialValue: original)
+        }
+
+        var body: some View {
+            ScreenList(title: title) {
+                Section {
+                    TextField(nameLabel, text: $names.displayName)
+                        .accessibilityIdentifier("names.displayName")
+                    if hasFullName {
+                        TextField("Full name (optional)", text: $names.fullName)
+                            .accessibilityIdentifier("names.fullName")
+                    }
+                    if let bioLabel {
+                        TextField("\(bioLabel) (optional)", text: $names.bio, axis: .vertical)
+                            .lineLimit(1...4)
+                            .accessibilityIdentifier("names.bio")
+                    }
+                } footer: {
+                    if let problem {
+                        Text(problem).foregroundStyle(.red)
+                            .accessibilityIdentifier("names.problem")
+                    }
+                }
+                .autocorrectionDisabled()
+                .privacySensitive()
+            }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    if isSaving {
+                        ProgressView()
+                    } else {
+                        Button("Save", systemImage: "checkmark", action: submit)
+                            .disabled(!names.isValid || names.trimmed == original)
+                            .accessibilityIdentifier("screen.save")
+                    }
+                }
+            }
+        }
+
+        private func submit() {
+            isSaving = true
+            problem = nil
+            Task {
+                do {
+                    try await save(names.trimmed)
+                    dismiss()
+                } catch is CancellationError {
+                } catch {
+                    problem = ShellModel.describe(error)
+                }
+                isSaving = false
+            }
         }
     }
 

@@ -7,9 +7,9 @@ import OSLog
 
 /// Owns the one open core session: its store, its event pump, and its network status.
 actor CoreHost: CoreLink {
-    nonisolated let events: AsyncStream<ChatEvent>
+    nonisolated let events: AsyncStream<CoreEvent>
     nonisolated let suspension = SuspensionLatch()
-    private let output: AsyncStream<ChatEvent>.Continuation
+    private let output: AsyncStream<CoreEvent>.Continuation
     private let session: CoreSession
     private var opening: Task<CorePaths, any Error>?
     /// Network status the core has not accepted yet, because the store was closed.
@@ -59,7 +59,28 @@ actor CoreHost: CoreLink {
         try await session.send(command).json
     }
 
+    func prepareArchive() throws -> URL {
+        removeArchive()
+        try CoreStorage.prepare().createArchiveFolders()
+        let folder = CoreStorage.archiveFolder
+        try FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.complete])
+        let day = Date.now.formatted(.iso8601.year().month().day())
+        return folder.appending(path: "Nordveil \(day).zip")
+    }
+
+    func removeArchive() {
+        try? FileManager.default.removeItem(at: CoreStorage.archiveFolder)
+    }
+
+    func databasePassphrase() throws -> String {
+        try DatabaseKeychain.key(for: CoreStorage.prepare()).rawValue
+    }
+
     private func openStore() async throws -> CorePaths {
+        // A backup that was still being shared when the app ended.
+        removeArchive()
         let storage = try CoreStorage.prepare()
         let key = try DatabaseKeychain.key(for: storage)
         try await session.open(
@@ -75,9 +96,9 @@ actor CoreHost: CoreLink {
         while true {
             do {
                 guard let reply = try await session.nextEvent() else { continue }
-                let event = ChatEvent(json: reply.json)
-                if event == .suspended { await suspension.didSuspend() }
-                if event != .other { output.yield(event) }
+                let update = CoreEvent(json: reply.json)
+                if update.event == .suspended { await suspension.didSuspend() }
+                if update.event != .other { output.yield(update) }
             } catch {
                 return
             }

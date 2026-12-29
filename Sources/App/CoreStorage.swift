@@ -100,6 +100,18 @@ struct CoreStorage {
         }
     }
 
+    /// One backup at a time, outside the App Group.
+    static let archiveFolder = URL.temporaryDirectory.appending(path: "backup")
+
+    /// The core fails an export when its folder for wallpapers is missing, and this app has none.
+    func createArchiveFolders() throws {
+        for folder in ["files", "assets/wallpapers"] {
+            try FileManager.default.createDirectory(
+                at: root.appending(path: folder), withIntermediateDirectories: true,
+                attributes: Self.protection)
+        }
+    }
+
     private func path(_ name: String) -> String {
         root.appending(path: name).path(percentEncoded: false)
     }

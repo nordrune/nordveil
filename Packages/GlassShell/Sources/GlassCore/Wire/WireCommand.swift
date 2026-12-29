@@ -13,6 +13,17 @@ public enum WireCommand: Equatable, Sendable {
     case activate
     case networkInfo(NetworkInfo)
     case version
+    /// Ends the core's work until the next start. While it is stopped, the core must not be
+    /// suspended: the next start would never return.
+    case stop
+    case exportArchive(path: String)
+
+    case users
+    case activateUser(Int64)
+    case updateProfile(user: Int64, JSONValue)
+    case setUserOption(user: Int64, ChatProfile.Option, Bool)
+    case muteUser(Int64, Bool)
+    case deleteUser(Int64)
 
     case chats(user: Int64)
     case chat(ConversationRef, before: Int64?, count: Int)
@@ -20,27 +31,64 @@ public enum WireCommand: Equatable, Sendable {
     case deleteMessages(ConversationRef, ids: [Int64], forEveryone: Bool)
     case markRead(ConversationRef)
     case deleteChat(ConversationRef)
+    case clearChat(ConversationRef)
+    case setChatSettings(ConversationRef, JSONValue)
 
-    case acceptContact(request: Int64)
+    case acceptContact(request: Int64, incognito: Bool)
     case rejectContact(request: Int64)
     case acceptMemberContact(Int64)
 
     case showAddress(user: Int64)
     case createAddress(user: Int64)
     case deleteAddress(user: Int64)
-    case createInvitation(user: Int64)
+    case setAddressSettings(user: Int64, JSONValue)
+    case rotateAddressKeys(user: Int64)
+    case createInvitation(user: Int64, incognito: Bool)
+    case setConnectionIncognito(connection: Int64, incognito: Bool)
     case plan(user: Int64, ConnectLink)
-    case connect(user: Int64, InviteLink)
+    case connect(user: Int64, InviteLink, incognito: Bool)
     case prepareContact(user: Int64, InviteLink, JSONValue)
     case prepareGroup(user: Int64, InviteLink, direct: Bool, JSONValue)
-    case connectPrepared(ConversationRef)
-    case reconnect(user: Int64, contact: Int64)
+    case connectPrepared(ConversationRef, incognito: Bool)
+    case reconnect(user: Int64, contact: Int64, incognito: Bool)
 
-    case createGroup(user: Int64, name: String)
+    case contactInfo(Int64)
+    case setContactAlias(Int64, String)
+    case setContactPreferences(Int64, JSONValue)
+    case securityCode(contact: Int64)
+    case verify(contact: Int64, code: String?)
+    case switchContact(Int64)
+    case syncContact(Int64, force: Bool)
+
+    case createGroup(user: Int64, name: String, incognito: Bool)
+    case groupInfo(Int64)
+    case updateGroup(Int64, JSONValue)
+    case groupLink(Int64)
+    case createGroupLink(Int64, GroupRole)
+    case setGroupLinkRole(Int64, GroupRole)
+    case deleteGroupLink(Int64)
     case addMember(group: Int64, contact: Int64)
     case members(group: Int64)
     case joinGroup(Int64)
     case leaveGroup(Int64)
+    case setRole(group: Int64, member: Int64, GroupRole)
+    case block(group: Int64, member: Int64, Bool)
+    case removeMember(group: Int64, member: Int64)
+    case createMemberContact(group: Int64, member: Int64)
+    case inviteMemberContact(Int64)
+
+    case network
+    case setNetwork(JSONValue)
+    /// The saved settings, or these where nothing was saved.
+    case networkSettings(default: JSONValue)
+    case saveNetworkSettings(JSONValue)
+    case reconnectServers
+    case operators
+    case setOperators(JSONValue)
+    case servers(user: Int64)
+    case setServers(user: Int64, JSONValue)
+    case validateServers(user: Int64, JSONValue)
+    case testServer(user: Int64, ServerAddress)
 
     public var text: String {
         switch self {
@@ -56,6 +104,22 @@ public enum WireCommand: Equatable, Sendable {
         case .activate: "/_app activate restore=on"
         case .networkInfo(let info): "/_network info " + Self.json(info)
         case .version: "/version"
+        case .stop: "/_stop"
+        case .exportArchive(let path): "/_db export " + Self.json(ArchiveConfig(archivePath: path))
+
+        case .users: "/users"
+        case .activateUser(let user): "/_user \(user)"
+        case .updateProfile(let user, let profile): "/_profile \(user) \(Self.json(profile))"
+        case .setUserOption(let user, .contactReceipts, let on):
+            "/_set receipts contacts \(user) \(Self.onOff(on)) clear_overrides=off"
+        case .setUserOption(let user, .groupReceipts, let on):
+            "/_set receipts groups \(user) \(Self.onOff(on)) clear_overrides=off"
+        case .setUserOption(let user, .memberContacts, let on):
+            "/_set accept member contacts \(user) \(Self.onOff(on))"
+        case .setUserOption(let user, .groupInvitations, let on):
+            "/_set accept group invitations \(user) \(Self.onOff(on))"
+        case .muteUser(let user, let muted): "/_\(muted ? "mute" : "unmute") user \(user)"
+        case .deleteUser(let user): "/_delete user \(user) del_smp=on"
 
         case .chats(let user): "/_get chats \(user) pcc=on"
         case .chat(let ref, nil, let count): "/_get chat \(ref.id) count=\(count)"
@@ -69,36 +133,93 @@ public enum WireCommand: Equatable, Sendable {
                 + (forEveryone ? "broadcast" : "internal")
         case .markRead(let ref): "/_read chat \(ref.id)"
         case .deleteChat(let ref): "/_delete \(ref.id) full notify=on"
+        case .clearChat(let ref): "/_clear chat \(ref.id)"
+        case .setChatSettings(let ref, let settings):
+            "/_settings \(ref.id) \(Self.json(settings))"
 
-        case .acceptContact(let request): "/_accept incognito=off \(request)"
+        case .acceptContact(let request, let incognito):
+            "/_accept \(Self.incognito(incognito)) \(request)"
         case .rejectContact(let request): "/_reject \(request)"
         case .acceptMemberContact(let contact): "/_accept member contact @\(contact)"
 
         case .showAddress(let user): "/_show_address \(user)"
         case .createAddress(let user): "/_address \(user)"
         case .deleteAddress(let user): "/_delete_address \(user)"
-        case .createInvitation(let user): "/_connect \(user) incognito=off"
+        case .setAddressSettings(let user, let settings):
+            "/_address_settings \(user) \(Self.json(settings))"
+        case .rotateAddressKeys(let user): "/_rotate_address_keys \(user)"
+        case .createInvitation(let user, let incognito):
+            "/_connect \(user) \(Self.incognito(incognito))"
+        case .setConnectionIncognito(let connection, let incognito):
+            "/_set incognito :\(connection) \(Self.onOff(incognito))"
         case .plan(let user, let link): "/_connect plan \(user) \(link.value)"
-        case .connect(let user, let link):
-            "/_connect \(user) incognito=off \(Self.argument(link))"
+        case .connect(let user, let link, let incognito):
+            "/_connect \(user) \(Self.incognito(incognito)) \(Self.argument(link))"
         case .prepareContact(let user, let link, let data):
             "/_prepare contact \(user) \(Self.argument(link)) \(Self.json(data))"
         case .prepareGroup(let user, let link, let direct, let data):
-            "/_prepare group \(user) \(Self.argument(link)) direct=\(direct ? "on" : "off") "
+            "/_prepare group \(user) \(Self.argument(link)) direct=\(Self.onOff(direct)) "
                 + Self.json(data)
-        case .connectPrepared(.group(let id)): "/_connect group #\(id) incognito=off"
-        case .connectPrepared(let ref): "/_connect contact \(ref.id) incognito=off"
-        case .reconnect(let user, let contact):
-            "/_connect contact \(user) incognito=off \(contact)"
+        case .connectPrepared(.group(let id), let incognito):
+            "/_connect group #\(id) \(Self.incognito(incognito))"
+        case .connectPrepared(let ref, let incognito):
+            "/_connect contact \(ref.id) \(Self.incognito(incognito))"
+        case .reconnect(let user, let contact, let incognito):
+            "/_connect contact \(user) \(Self.incognito(incognito)) \(contact)"
 
-        case .createGroup(let user, let name):
-            "/_group \(user) incognito=off " + Self.json(GroupProfile(displayName: name))
+        case .contactInfo(let id): "/_info @\(id)"
+        case .setContactAlias(let id, let alias):
+            alias.isEmpty ? "/_set alias @\(id)" : "/_set alias @\(id) \(alias)"
+        case .setContactPreferences(let id, let preferences):
+            "/_set prefs @\(id) \(Self.json(preferences))"
+        case .securityCode(let id): "/_get code @\(id)"
+        case .verify(let id, let code?): "/_verify code @\(id) \(code)"
+        case .verify(let id, nil): "/_verify code @\(id)"
+        case .switchContact(let id): "/_switch @\(id)"
+        case .syncContact(let id, let force): "/_sync @\(id)\(force ? " force=on" : "")"
+
+        case .createGroup(let user, let name, let incognito):
+            "/_group \(user) \(Self.incognito(incognito)) "
+                + Self.json(GroupProfile(displayName: name))
+        case .groupInfo(let id): "/_info #\(id)"
+        case .updateGroup(let id, let profile): "/_group_profile #\(id) \(Self.json(profile))"
+        case .groupLink(let id): "/_get link #\(id)"
+        case .createGroupLink(let id, let role): "/_create link #\(id) \(role.rawValue)"
+        case .setGroupLinkRole(let id, let role): "/_set link role #\(id) \(role.rawValue)"
+        case .deleteGroupLink(let id): "/_delete link #\(id)"
         case .addMember(let group, let contact): "/_add #\(group) \(contact) member"
         case .members(let group): "/_members #\(group)"
         case .joinGroup(let group): "/_join #\(group)"
         case .leaveGroup(let group): "/_leave #\(group)"
+        case .setRole(let group, let member, let role):
+            "/_member role #\(group) \(member) \(role.rawValue)"
+        case .block(let group, let member, let on):
+            "/_block #\(group) \(member) blocked=\(Self.onOff(on))"
+        case .removeMember(let group, let member): "/_remove #\(group) \(member) messages=off"
+        case .createMemberContact(let group, let member):
+            "/_create member contact #\(group) \(member)"
+        case .inviteMemberContact(let contact): "/_invite member contact @\(contact)"
+
+        case .network: "/network"
+        case .setNetwork(let config): "/_network \(Self.json(config))"
+        case .networkSettings(let config):
+            "/_get app settings \(Self.json(JSONValue.object(["networkConfig": config])))"
+        case .saveNetworkSettings(let config):
+            "/_save app settings \(Self.json(JSONValue.object(["networkConfig": config])))"
+        case .reconnectServers: "/reconnect"
+        case .operators: "/_operators"
+        case .setOperators(let operators): "/_operators \(Self.json(operators))"
+        case .servers(let user): "/_servers \(user)"
+        case .setServers(let user, let servers): "/_servers \(user) \(Self.json(servers))"
+        case .validateServers(let user, let servers):
+            "/_validate_servers \(user) \(Self.json(servers))"
+        case .testServer(let user, let server): "/_server test \(user) \(server.text)"
         }
     }
+
+    private static func onOff(_ on: Bool) -> String { on ? "on" : "off" }
+
+    private static func incognito(_ on: Bool) -> String { "incognito=\(onOff(on))" }
 
     private static func argument(_ link: InviteLink) -> String {
         [link.full, link.short].compactMap(\.self).joined(separator: " ")
@@ -143,6 +264,10 @@ public struct NetworkInfo: Encodable, Equatable, Sendable {
         networkType = kind
         online = isOnline
     }
+}
+
+private struct ArchiveConfig: Encodable {
+    let archivePath: String
 }
 
 private struct Profile: Encodable {

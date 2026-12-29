@@ -1,6 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import Foundation
 
+/// How long the app may be away before it asks for Face ID again. Raw values are seconds.
+public enum LockDelay: Int, CaseIterable, Sendable {
+    case immediately = 0
+    case halfMinute = 30
+    case minute = 60
+    case fiveMinutes = 300
+    case quarterHour = 900
+
+    public static let standard = LockDelay.halfMinute
+
+    public var label: String {
+        self == .immediately ? "Immediately" : MessageTimer.label(rawValue)
+    }
+
+    var duration: Duration { .seconds(rawValue) }
+}
+
 /// Decides when content is covered, locked, or dropped from memory. Pure state, no I/O.
 public struct PrivacyGate: Equatable, Sendable {
     public enum Phase: Sendable {
@@ -15,6 +32,7 @@ public struct PrivacyGate: Equatable, Sendable {
         case authenticated(Bool)
         case lockTapped
         case requirementChanged(Bool)
+        case lockDelayChanged(LockDelay)
     }
 
     public enum Effect: Equatable, Sendable {
@@ -24,7 +42,7 @@ public struct PrivacyGate: Equatable, Sendable {
         case load
     }
 
-    public let gracePeriod: Duration
+    public private(set) var lockDelay: LockDelay
     public private(set) var requiresAuthentication: Bool
     public private(set) var isLocked: Bool
     /// Hides content from the app switcher snapshot.
@@ -37,9 +55,9 @@ public struct PrivacyGate: Equatable, Sendable {
     private var mayPrompt = true
     private var backgroundedAt: ContinuousClock.Instant?
 
-    public init(requiresAuthentication: Bool, gracePeriod: Duration = .seconds(30)) {
+    public init(requiresAuthentication: Bool, lockDelay: LockDelay = .standard) {
         self.requiresAuthentication = requiresAuthentication
-        self.gracePeriod = gracePeriod
+        self.lockDelay = lockDelay
         isLocked = requiresAuthentication
     }
 
@@ -58,7 +76,7 @@ public struct PrivacyGate: Equatable, Sendable {
             return [.purgePlaintext]
         case .phase(.active, let now):
             if requiresAuthentication, let since = backgroundedAt,
-                since.duration(to: now) >= gracePeriod
+                since.duration(to: now) >= lockDelay.duration
             {
                 isLocked = true
             }
@@ -83,6 +101,10 @@ public struct PrivacyGate: Equatable, Sendable {
         case .requirementChanged(let required):
             guard !isLocked else { return [] }
             requiresAuthentication = required
+            return []
+        case .lockDelayChanged(let delay):
+            guard !isLocked else { return [] }
+            lockDelay = delay
             return []
         }
     }

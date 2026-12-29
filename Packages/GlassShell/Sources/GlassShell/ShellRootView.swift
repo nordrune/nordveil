@@ -49,6 +49,7 @@
             case .connect: ConnectSheet(model: model)
             case .newGroup: NewGroupSheet(model: model)
             case .settings: SettingsSheet(model: model)
+            case .contact(let id): ContactSheet(model: model, contactID: id)
             case .group(let id): GroupSheet(model: model, groupID: id)
             }
         }

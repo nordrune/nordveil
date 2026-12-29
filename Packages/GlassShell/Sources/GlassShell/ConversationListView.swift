@@ -156,6 +156,18 @@
                             .lineLimit(1)
                             .foregroundStyle(
                                 isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                        if conversation.isIncognito {
+                            Image(systemName: Symbols.incognito)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("Incognito")
+                        }
+                        if conversation.isMuted {
+                            Image(systemName: "bell.slash")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("Muted")
+                        }
                         Spacer(minLength: Space.sm)
                         ActivityTime(date: conversation.lastActivity)
                     }
@@ -227,21 +239,35 @@
         let conversation: Conversation
 
         var body: some View {
-            HStack(spacing: Space.sm) {
-                Button("Reject", role: .destructive) { model.remove(conversation) }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("request.reject.\(conversation.id)")
-                Button(isGroup ? "Join" : "Accept") { model.accept(conversation) }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("request.accept.\(conversation.id)")
-                if model.busy.contains(conversation.id) {
-                    ProgressView().controlSize(.small)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Space.sm) { buttons }
+                VStack(alignment: .leading, spacing: Space.sm) { buttons }
             }
             .buttonBorderShape(.capsule)
             .disabled(model.busy.contains(conversation.id))
         }
 
+        @ViewBuilder
+        private var buttons: some View {
+            Button("Reject", role: .destructive) { model.remove(conversation) }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("request.reject.\(conversation.id)")
+            Button(isGroup ? "Join" : "Accept") { model.accept(conversation) }
+                .rowButton(prominent: !prefersIncognito)
+                .accessibilityIdentifier("request.accept.\(conversation.id)")
+            if conversation.canChooseIdentity {
+                Button("Accept incognito") { model.accept(conversation, incognito: true) }
+                    .rowButton(prominent: prefersIncognito)
+                    .accessibilityIdentifier("request.acceptIncognito.\(conversation.id)")
+            }
+            if model.busy.contains(conversation.id) {
+                ProgressView().controlSize(.small)
+            }
+        }
+
         private var isGroup: Bool { conversation.pendingRequest == .group }
+        private var prefersIncognito: Bool {
+            conversation.canChooseIdentity && model.incognitoByDefault
+        }
     }
 #endif

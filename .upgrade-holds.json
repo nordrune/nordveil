@@ -7,6 +7,13 @@
       "reason": "the Mac compiles GHC 9.6.3 with GHC's fix for #23385, because 9.6.3 does not build with --disable-large-address-space; drop the --patch once UPSTREAM.json pins a GHC that contains the fix",
       "added": "2026-12-29",
       "review_after": "2027-03-01"
+    },
+    {
+      "id": "core-export-needs-wallpapers-folder",
+      "where": "Sources/App/CoreStorage.swift",
+      "reason": "/_db export in v7.1.10 fails when assets/wallpapers is missing, so createArchiveFolders makes an empty one; drop it once exportArchive in Archive.hs skips a missing folder",
+      "added": "2026-12-29",
+      "review_after": "2027-03-01"
     }
   ]
 }

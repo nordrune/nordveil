@@ -32,12 +32,17 @@ public struct ConnectOffer: Equatable, Sendable {
     }
 
     public let title: String
-    public let detail: String
+    public let detail: String?
+    /// Who learns our name when we connect. Nil when nothing is sent.
+    public let audience: IdentityAudience?
     public let step: Step
 
-    public init(title: String, detail: String, step: Step) {
+    public init(
+        title: String, detail: String? = nil, audience: IdentityAudience? = nil, step: Step
+    ) {
         self.title = title
         self.detail = detail
+        self.audience = audience
         self.step = step
     }
 }

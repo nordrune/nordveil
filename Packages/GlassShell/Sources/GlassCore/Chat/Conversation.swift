@@ -54,6 +54,8 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         case invite(InviteLink)
         /// Opened from a link, but the connection has not started.
         case prepared
+        /// A direct chat with a group member who has not been told about it yet.
+        case unsentInvite
         /// We can read but not write.
         case readOnly
         case closed(String)
@@ -69,6 +71,9 @@ public struct Conversation: Identifiable, Equatable, Sendable {
     /// Newest item the core reported for this chat, visible or not. Items up to it are counted.
     public var lastItemID: Int64
     public var group: GroupAccess?
+    /// The other side knows us by a random name.
+    public var isIncognito: Bool
+    public var isMuted: Bool
 
     public init(
         ref: ConversationRef,
@@ -79,7 +84,9 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         unread: Int = 0,
         preview: Message? = nil,
         lastItemID: Int64 = 0,
-        group: GroupAccess? = nil
+        group: GroupAccess? = nil,
+        isIncognito: Bool = false,
+        isMuted: Bool = false
     ) {
         self.ref = ref
         self.name = name
@@ -90,6 +97,8 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         self.preview = preview
         self.lastItemID = lastItemID
         self.group = group
+        self.isIncognito = isIncognito
+        self.isMuted = isMuted
     }
 
     public var id: String { ref.id }
@@ -99,6 +108,14 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         if case .request(let request) = status { request } else { nil }
     }
 
+    /// True while the user can still choose which name the other side gets.
+    public var canChooseIdentity: Bool {
+        switch status {
+        case .request(.contact), .prepared: true
+        default: false
+        }
+    }
+
     /// One line for the list: the last message, or what the chat is waiting for.
     public var summary: String {
         switch status {
@@ -106,7 +123,7 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         case .request(.member): "Wants a direct chat"
         case .request(.group): "Group invitation"
         case .invite: "One-time link, not used yet"
-        case .prepared: "Not connected yet"
+        case .prepared, .unsentInvite: "Not connected yet"
         case .connecting: preview?.summary ?? "Connecting"
         case .closed(let reason): preview?.summary ?? reason
         case .ready, .readOnly: preview?.summary ?? "No messages yet"
@@ -124,31 +141,70 @@ public struct Conversation: Identifiable, Equatable, Sendable {
     }
 }
 
-/// What the local user may do in a group.
+/// What the local user may do in a group. The core has the final say on all of it.
 public struct GroupAccess: Equatable, Sendable {
-    public let canInvite: Bool
+    public let role: GroupRole
+    /// We are a member now, and not waiting for approval.
+    public let isActive: Bool
+    public let isIncognito: Bool
+    /// A channel, where servers pass on the messages and only its owner manages members.
+    public let usesRelays: Bool
     /// The core refuses to delete a group while we are an ordinary member of it.
     public let mustLeaveBeforeDelete: Bool
     public let memberCount: Int
 
-    public init(canInvite: Bool, mustLeaveBeforeDelete: Bool, memberCount: Int) {
-        self.canInvite = canInvite
+    public init(
+        role: GroupRole, isActive: Bool = true, isIncognito: Bool = false, usesRelays: Bool = false,
+        mustLeaveBeforeDelete: Bool, memberCount: Int
+    ) {
+        self.role = role
+        self.isActive = isActive
+        self.isIncognito = isIncognito
+        self.usesRelays = usesRelays
         self.mustLeaveBeforeDelete = mustLeaveBeforeDelete
         self.memberCount = memberCount
     }
+
+    private var isAdmin: Bool { isActive && role >= .admin }
+
+    /// Name, description, and preferences. An admin is not enough.
+    public var canEdit: Bool { isActive && role == .owner }
+    public var canManageLink: Bool { isAdmin && !usesRelays }
+    /// Contacts know our real name, so the core refuses to bring them where we are incognito.
+    public var canInvite: Bool { isAdmin && !usesRelays && !isIncognito }
+
+    public func canRemove(_ member: GroupMember) -> Bool {
+        isAdmin && role >= member.role && member.role != .relay && managesMembers
+            && (member.isCurrent || member.isInvited)
+    }
+
+    public func assignableRoles(for member: GroupMember) -> [GroupRole] {
+        guard canRemove(member) else { return [] }
+        return usesRelays
+            ? [.observer, .member, .moderator] : GroupRole.assignable.filter { $0 <= role }
+    }
+
+    public func canBlock(_ member: GroupMember) -> Bool {
+        isActive && role >= .moderator && member.role < .moderator && member.role != .relay
+            && member.isCurrent
+    }
+
+    private var managesMembers: Bool { !usesRelays || role == .owner }
 }
 
 public struct GroupMember: Identifiable, Equatable, Sendable {
     public let id: Int64
     public let name: String
-    public let role: String
+    public let role: GroupRole
     public let contactID: Int64?
     public let isCurrent: Bool
     public let isInvited: Bool
+    /// Blocked for everyone by an admin or moderator.
+    public let isBlocked: Bool
 
     public init(
-        id: Int64, name: String, role: String, contactID: Int64?, isCurrent: Bool,
-        isInvited: Bool
+        id: Int64, name: String, role: GroupRole, contactID: Int64?, isCurrent: Bool,
+        isInvited: Bool, isBlocked: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -156,18 +212,7 @@ public struct GroupMember: Identifiable, Equatable, Sendable {
         self.contactID = contactID
         self.isCurrent = isCurrent
         self.isInvited = isInvited
-    }
-}
-
-public struct ChatProfile: Equatable, Sendable {
-    public let userID: Int64
-    public let displayName: String
-    public let fullName: String
-
-    public init(userID: Int64, displayName: String, fullName: String = "") {
-        self.userID = userID
-        self.displayName = displayName
-        self.fullName = fullName
+        self.isBlocked = isBlocked
     }
 }
 

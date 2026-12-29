@@ -37,20 +37,24 @@ private let link = InviteLink(full: "simplex:/contact#/?v=6", short: "https://sm
     (.deleteMessages(.group(7), ids: [4], forEveryone: false), "/_delete item #7 4 internal"),
     (.markRead(.group(7)), "/_read chat #7"),
     (.deleteChat(.pending(4)), "/_delete :4 full notify=on"),
-    (.acceptContact(request: 2), "/_accept incognito=off 2"),
+    (.acceptContact(request: 2, incognito: false), "/_accept incognito=off 2"),
+    (.acceptContact(request: 2, incognito: true), "/_accept incognito=on 2"),
     (.rejectContact(request: 2), "/_reject 2"),
     (.acceptMemberContact(6), "/_accept member contact @6"),
     (.showAddress(user: 1), "/_show_address 1"),
     (.createAddress(user: 1), "/_address 1"),
     (.deleteAddress(user: 1), "/_delete_address 1"),
-    (.createInvitation(user: 1), "/_connect 1 incognito=off"),
+    (.createInvitation(user: 1, incognito: false), "/_connect 1 incognito=off"),
+    (.createInvitation(user: 1, incognito: true), "/_connect 1 incognito=on"),
+    (.setConnectionIncognito(connection: 4, incognito: true), "/_set incognito :4 on"),
+    (.setConnectionIncognito(connection: 4, incognito: false), "/_set incognito :4 off"),
     (
         .plan(user: 1, ConnectLink("https://smp.example/a#k")!),
         "/_connect plan 1 https://smp.example/a#k"
     ),
     (
-        .connect(user: 1, link),
-        "/_connect 1 incognito=off simplex:/contact#/?v=6 https://smp.example/a#k"
+        .connect(user: 1, link, incognito: true),
+        "/_connect 1 incognito=on simplex:/contact#/?v=6 https://smp.example/a#k"
     ),
     (
         .prepareContact(user: 1, link, .object(["business": .bool(false)])),
@@ -61,11 +65,12 @@ private let link = InviteLink(full: "simplex:/contact#/?v=6", short: "https://sm
             user: 1, InviteLink(full: "simplex:/g#x", short: nil), direct: false, .object([:])),
         "/_prepare group 1 simplex:/g#x direct=off {}"
     ),
-    (.connectPrepared(.contact(3)), "/_connect contact @3 incognito=off"),
-    (.connectPrepared(.group(3)), "/_connect group #3 incognito=off"),
-    (.reconnect(user: 1, contact: 3), "/_connect contact 1 incognito=off 3"),
+    (.connectPrepared(.contact(3), incognito: false), "/_connect contact @3 incognito=off"),
+    (.connectPrepared(.contact(3), incognito: true), "/_connect contact @3 incognito=on"),
+    (.connectPrepared(.group(3), incognito: true), "/_connect group #3 incognito=on"),
+    (.reconnect(user: 1, contact: 3, incognito: true), "/_connect contact 1 incognito=on 3"),
     (
-        .createGroup(user: 1, name: "team"),
+        .createGroup(user: 1, name: "team", incognito: false),
         #"/_group 1 incognito=off {"displayName":"team","fullName":"","#
             + #""groupPreferences":{"history":{"enable":"on"}}}"#
     ),
@@ -75,6 +80,83 @@ private let link = InviteLink(full: "simplex:/contact#/?v=6", short: "https://sm
     (.leaveGroup(7), "/_leave #7"),
 ])
 func commandsFollowTheCoreGrammar(command: WireCommand, text: String) {
+    #expect(command.text == text)
+}
+
+private let server = ServerAddress("smp://key=@relay.example.org")!
+
+/// Each of these was accepted by the pinned core in this form. See `Fixtures/README.md`.
+@Test(arguments: [
+    (WireCommand.stop, "/_stop"),
+    (.exportArchive(path: "/t/a b.zip"), #"/_db export {"archivePath":"/t/a b.zip"}"#),
+    (.users, "/users"),
+    (.activateUser(2), "/_user 2"),
+    (
+        .updateProfile(user: 1, .object(["displayName": .string("a"), "fullName": .string("")])),
+        #"/_profile 1 {"displayName":"a","fullName":""}"#
+    ),
+    (
+        .setUserOption(user: 1, .contactReceipts, true),
+        "/_set receipts contacts 1 on clear_overrides=off"
+    ),
+    (
+        .setUserOption(user: 1, .groupReceipts, false),
+        "/_set receipts groups 1 off clear_overrides=off"
+    ),
+    (.setUserOption(user: 1, .memberContacts, true), "/_set accept member contacts 1 on"),
+    (.setUserOption(user: 1, .groupInvitations, false), "/_set accept group invitations 1 off"),
+    (.muteUser(2, true), "/_mute user 2"),
+    (.muteUser(2, false), "/_unmute user 2"),
+    (.deleteUser(2), "/_delete user 2 del_smp=on"),
+    (.clearChat(.group(7)), "/_clear chat #7"),
+    (
+        .setChatSettings(.contact(3), .object(["enableNtfs": .string("none")])),
+        #"/_settings @3 {"enableNtfs":"none"}"#
+    ),
+    (
+        .setAddressSettings(user: 1, .object(["businessAddress": .bool(false)])),
+        #"/_address_settings 1 {"businessAddress":false}"#
+    ),
+    (.rotateAddressKeys(user: 1), "/_rotate_address_keys 1"),
+    (.contactInfo(3), "/_info @3"),
+    (.setContactAlias(3, "Bobby B"), "/_set alias @3 Bobby B"),
+    (.setContactAlias(3, ""), "/_set alias @3"),
+    (.setContactPreferences(3, .object([:])), "/_set prefs @3 {}"),
+    (.securityCode(contact: 3), "/_get code @3"),
+    (.verify(contact: 3, code: "123 456"), "/_verify code @3 123 456"),
+    (.verify(contact: 3, code: nil), "/_verify code @3"),
+    (.switchContact(3), "/_switch @3"),
+    (.syncContact(3, force: false), "/_sync @3"),
+    (.syncContact(3, force: true), "/_sync @3 force=on"),
+    (.groupInfo(7), "/_info #7"),
+    (
+        .updateGroup(7, .object(["displayName": .string("t")])),
+        ##"/_group_profile #7 {"displayName":"t"}"##
+    ),
+    (.groupLink(7), "/_get link #7"),
+    (.createGroupLink(7, .member), "/_create link #7 member"),
+    (.setGroupLinkRole(7, .observer), "/_set link role #7 observer"),
+    (.deleteGroupLink(7), "/_delete link #7"),
+    (.setRole(group: 7, member: 2, .admin), "/_member role #7 2 admin"),
+    (.block(group: 7, member: 2, true), "/_block #7 2 blocked=on"),
+    (.removeMember(group: 7, member: 2), "/_remove #7 2 messages=off"),
+    (.createMemberContact(group: 7, member: 2), "/_create member contact #7 2"),
+    (.inviteMemberContact(4), "/_invite member contact @4"),
+    (.network, "/network"),
+    (.setNetwork(.object(["smpPingCount": .integer(3)])), #"/_network {"smpPingCount":3}"#),
+    (
+        .networkSettings(default: .object([:])), #"/_get app settings {"networkConfig":{}}"#
+    ),
+    (.saveNetworkSettings(.object([:])), #"/_save app settings {"networkConfig":{}}"#),
+    (.reconnectServers, "/reconnect"),
+    (.operators, "/_operators"),
+    (.setOperators(.array([])), "/_operators []"),
+    (.servers(user: 1), "/_servers 1"),
+    (.setServers(user: 1, .array([])), "/_servers 1 []"),
+    (.validateServers(user: 1, .array([])), "/_validate_servers 1 []"),
+    (.testServer(user: 1, server), "/_server test 1 smp://key=@relay.example.org"),
+])
+func settingsCommandsFollowTheCoreGrammar(command: WireCommand, text: String) {
     #expect(command.text == text)
 }
 

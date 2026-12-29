@@ -27,15 +27,24 @@ actor FakeBackend: ChatBackend {
         case send(String, String, Int64?)
         case markRead(String)
         case remove(String)
-        case accept(String)
-        case connect
+        case accept(String, incognito: Bool)
+        case connect(incognito: Bool)
         case invite(Int64)
+        case createGroup(incognito: Bool)
+        case switchProfile(Int64)
+        case deleteProfile(Int64)
+        case exportArchive
+        case removeArchive
+        /// Anything else, named after its command.
+        case change(String)
     }
 
-    nonisolated let events: AsyncStream<ChatEvent>
-    nonisolated let emit: AsyncStream<ChatEvent>.Continuation
+    nonisolated let events: AsyncStream<CoreEvent>
+    nonisolated let emit: AsyncStream<CoreEvent>.Continuation
     private(set) var calls: [Call] = []
-    private var profile: ChatProfile?
+    private var users: [ChatProfile]
+    private var activeID: Int64?
+    private var details = FakeBackend.friend
     private var list: [Conversation]
     private var pages: [Int64?: MessagePage] = [:]
     private var failures: [Call: ChatFailure] = [:]
@@ -49,7 +58,8 @@ actor FakeBackend: ChatBackend {
     ) {
         (events, emit) = AsyncStream.makeStream()
         list = conversations
-        self.profile = profile
+        users = profile.map { [$0] } ?? []
+        activeID = profile?.userID
     }
 
     func hold(_ call: Call) -> Hold {
@@ -63,6 +73,8 @@ actor FakeBackend: ChatBackend {
     func set(page: MessagePage, before cursor: Int64? = nil) { pages[cursor] = page }
     func set(sent: [ChatEntry]) { self.sent = sent }
     func set(accepted: Conversation) { self.accepted = accepted }
+    func add(profile: ChatProfile) { users.append(profile) }
+    func set(contact: ContactDetails) { details = contact }
 
     private func record(_ call: Call) async throws {
         calls.append(call)
@@ -72,13 +84,15 @@ actor FakeBackend: ChatBackend {
 
     func start() async throws -> ChatProfile? {
         try await record(.start)
-        return profile
+        return users.first { $0.userID == activeID }
     }
 
     func createProfile(displayName: String, fullName: String) async throws -> ChatProfile {
         guard displayName != "taken" else { throw ChatFailure.nameTaken }
-        let created = ChatProfile(userID: 1, displayName: displayName, fullName: fullName)
-        profile = created
+        let id = (users.map(\.userID).max() ?? 0) + 1
+        let created = ChatProfile(userID: id, displayName: displayName, fullName: fullName)
+        users.append(created)
+        activeID = id
         return created
     }
 
@@ -119,33 +133,165 @@ actor FakeBackend: ChatBackend {
         list.removeAll { $0.id == conversation.id }
     }
 
-    func accept(_ conversation: Conversation) async throws -> Conversation {
-        try await record(.accept(conversation.id))
+    func clear(_ ref: ConversationRef) async throws { try await record(.change("clear \(ref.id)")) }
+    func set(_ settings: ChatSettings, for ref: ConversationRef) async throws {
+        try await record(.change("settings \(ref.id) \(settings.alerts)"))
+    }
+
+    func accept(_ conversation: Conversation, incognito: Bool) async throws -> Conversation {
+        try await record(.accept(conversation.id, incognito: incognito))
         return accepted ?? conversation
     }
 
-    func address() async throws -> InviteLink? { nil }
-    func createAddress() async throws -> InviteLink { InviteLink(full: "f", short: "s") }
-    func deleteAddress() async throws {}
-    func createInvitation() async throws -> Conversation {
+    func createInvitation(incognito: Bool) async throws -> Conversation {
+        invite(incognito: incognito)
+    }
+    func setIncognito(_ incognito: Bool, connection: Int64) async throws -> Conversation {
+        try await record(.change("incognito \(connection) \(incognito)"))
+        return invite(incognito: incognito)
+    }
+    private func invite(incognito: Bool) -> Conversation {
         Conversation(
             ref: .pending(9), name: "Invite link",
-            status: .invite(InviteLink(full: "f", short: "s")))
+            status: .invite(InviteLink(full: "f", short: "s")), isIncognito: incognito)
     }
     func offer(for link: ConnectLink) async throws -> ConnectOffer {
-        ConnectOffer(title: "Ann", detail: "", step: .open(GlassCoreTests.conversation(1)))
+        ConnectOffer(title: "Ann", step: .open(GlassCoreTests.conversation(1)))
     }
-    func connect(_ offer: ConnectOffer) async throws -> Conversation {
-        try await record(.connect)
+    func connect(_ offer: ConnectOffer, incognito: Bool) async throws -> Conversation {
+        try await record(.connect(incognito: incognito))
         return accepted ?? GlassCoreTests.conversation(1)
     }
+}
 
-    func createGroup(name: String) async throws -> Conversation {
-        Conversation(ref: .group(5), name: name)
+extension FakeBackend {
+    func profiles() async throws -> [ChatProfile] { users }
+    func switchProfile(to id: Int64) async throws -> ChatProfile {
+        try await record(.switchProfile(id))
+        guard let next = users.first(where: { $0.userID == id }) else { throw ChatFailure.notFound }
+        activeID = id
+        return next
     }
-    func members(of group: Int64) async throws -> [GroupMember] { [] }
+    func deleteProfile(_ id: Int64) async throws {
+        try await record(.deleteProfile(id))
+        if id == activeID, users.count > 1 { throw ChatFailure.other("cantDeleteActiveUser") }
+        users.removeAll { $0.userID == id }
+        if id == activeID { activeID = nil }
+    }
+    func muteProfile(_ id: Int64, _ isMuted: Bool) async throws {
+        try await record(.change("mute \(id) \(isMuted)"))
+    }
+    func rename(_ names: ProfileNames) async throws {
+        try await record(.change("rename"))
+        users = users.map {
+            $0.userID == activeID
+                ? ChatProfile(userID: $0.userID, displayName: names.displayName, bio: names.bio)
+                : $0
+        }
+    }
+    func set(_ preferences: ChatPreferences) async throws {
+        try await record(.change("preferences"))
+    }
+    func set(_ option: ChatProfile.Option, _ isOn: Bool) async throws {
+        try await record(.change("\(option) \(isOn)"))
+    }
+
+    private static let address = ContactAddress(
+        link: InviteLink(full: "f", short: "s"), settings: AddressSettings(), allowsIncognito: false
+    )
+
+    func address() async throws -> ContactAddress? { nil }
+    func createAddress() async throws -> ContactAddress { Self.address }
+    func deleteAddress() async throws {}
+    func set(_ settings: AddressSettings) async throws -> ContactAddress {
+        ContactAddress(link: Self.address.link, settings: settings, allowsIncognito: false)
+    }
+    func rotateAddressKeys() async throws -> ContactAddress { Self.address }
+
+    func exportArchive() async throws -> ArchiveExport {
+        try await record(.exportArchive)
+        return ArchiveExport(file: URL(filePath: "/tmp/backup.zip"), passphrase: "00ff")
+    }
+    func removeArchive() async { try? await record(.removeArchive) }
+}
+
+extension FakeBackend {
+    static let friend = ContactDetails(name: "Ann", identity: .profile("me"))
+
+    func contact(_ id: Int64) async throws -> ContactDetails { details }
+    func setAlias(_ alias: String, contact: Int64) async throws -> Conversation {
+        GlassCoreTests.conversation(contact, alias)
+    }
+    func set(_ preferences: ChatPreferences, contact: Int64) async throws {
+        try await record(.change("preferences @\(contact)"))
+    }
+    func securityCode(contact: Int64) async throws -> SecurityCode { SecurityCode("11 22") }
+    func verify(_ code: SecurityCode?, contact: Int64) async throws -> Bool {
+        try await record(.change("verify \(code?.text ?? "")"))
+        return code?.text == "11 22"
+    }
+    func switchServer(contact: Int64) async throws { try await record(.change("switch")) }
+    func syncEncryption(contact: Int64, force: Bool) async throws {
+        try await record(.change("sync \(force)"))
+    }
+}
+
+extension FakeBackend {
+    private static let owned = GroupAccess(
+        role: .owner, mustLeaveBeforeDelete: false, memberCount: 2)
+
+    func createGroup(name: String, incognito: Bool) async throws -> Conversation {
+        try await record(.createGroup(incognito: incognito))
+        return Conversation(ref: .group(5), name: name)
+    }
+    func group(_ id: Int64) async throws -> GroupDetails {
+        GroupDetails(
+            names: ProfileNames(displayName: "Crew"), identity: .profile("me"), access: Self.owned)
+    }
+    func members(of group: Int64) async throws -> [GroupMember] {
+        [
+            GroupMember(
+                id: 3, name: "Bo", role: .member, contactID: nil, isCurrent: true, isInvited: false)
+        ]
+    }
     func invite(contact: Int64, to group: Int64) async throws { try await record(.invite(contact)) }
     func leave(group: Int64) async throws {}
+    func rename(group: Int64, _ names: ProfileNames) async throws -> Conversation {
+        Conversation(ref: .group(group), name: names.displayName)
+    }
+    func set(_ preferences: GroupPreferences, group: Int64) async throws {}
+
+    private static func link(_ role: GroupRole) -> GroupLink {
+        GroupLink(link: InviteLink(full: "f", short: "s"), role: role)
+    }
+
+    func link(of group: Int64) async throws -> GroupLink? { nil }
+    func createLink(for group: Int64, role: GroupRole) async throws -> GroupLink { Self.link(role) }
+    func setLinkRole(_ role: GroupRole, group: Int64) async throws -> GroupLink { Self.link(role) }
+    func deleteLink(of group: Int64) async throws {}
+    func setRole(_ role: GroupRole, member: Int64, group: Int64) async throws {
+        try await record(.change("role \(member) \(role)"))
+    }
+    func block(_ isBlocked: Bool, member: Int64, group: Int64) async throws {
+        try await record(.change("block \(member) \(isBlocked)"))
+    }
+    func remove(member: Int64, group: Int64) async throws {
+        try await record(.change("remove \(member)"))
+    }
+    func message(member: Int64, group: Int64) async throws -> Conversation {
+        GlassCoreTests.conversation(7, "Bo")
+    }
+}
+
+extension FakeBackend {
+    func network() async throws -> NetworkConfig { NetworkConfig() }
+    func set(_ network: NetworkConfig) async throws { try await record(.change("network")) }
+    func reconnect() async throws { try await record(.change("reconnect")) }
+    func operators() async throws -> [ServerOperator] { [] }
+    func set(_ operators: [ServerOperator]) async throws {}
+    func servers() async throws -> ServerList { ServerList() }
+    func set(_ servers: ServerList) async throws { try await record(.change("servers")) }
+    func test(_ server: ServerAddress) async throws -> ServerTest { .passed }
 }
 
 extension ShellModel {

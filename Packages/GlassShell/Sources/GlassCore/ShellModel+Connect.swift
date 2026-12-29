@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
+
+// Links, the address, and one-time invitations.
+
+extension ShellModel {
+    /// The one-time link made in the open sheet, until someone uses it.
+    public var invitation: Conversation? {
+        conversations.first { $0.id == content.invitationID }
+    }
+
+    public func createInvitation(incognito: Bool) async {
+        await work("Could not create a link") {
+            let chat = try await self.current {
+                try await self.backend.createInvitation(incognito: incognito)
+            }
+            self.upsert(chat)
+            self.content.invitationID = chat.id
+        }
+    }
+
+    /// Changes the name behind an unused one-time link.
+    @discardableResult
+    public func setIncognito(_ incognito: Bool, for chat: Conversation) -> Task<Void, Never>? {
+        guard case .pending(let id) = chat.ref else { return nil }
+        return act(on: chat, "Could not change the name") {
+            let updated = try await self.current {
+                try await self.backend.setIncognito(incognito, connection: id)
+            }
+            self.upsert(updated)
+        }
+    }
+
+    /// Finds out what a pasted or scanned link leads to. Tells the other side nothing.
+    public func lookUp(_ text: String) async {
+        content.offer = nil
+        await work("Could not open the link") {
+            guard let link = ConnectLink(text) else { throw ChatFailure.invalidLink }
+            self.content.offer = try await self.current { try await self.backend.offer(for: link) }
+        }
+    }
+
+    public func discardOffer() { content.offer = nil }
+
+    /// Connects and opens the chat. A failed start can leave a prepared chat to retry from.
+    public func connect(incognito: Bool) async {
+        guard let offer = content.offer else { return }
+        let succeeded = await work("Could not connect") {
+            let chat = try await self.current {
+                try await self.backend.connect(offer, incognito: incognito)
+            }
+            self.upsert(chat)
+            self.sheet = nil
+            self.select(chat.id)
+        }
+        if !succeeded { await refresh() }
+    }
+
+    // MARK: Address
+
+    public func loadAddress() async {
+        await perform("Could not read your address") {
+            self.content.address = try await self.current { try await self.backend.address() }
+        }
+    }
+
+    public func createAddress() async {
+        await work("Could not create an address") {
+            self.content.address = try await self.current {
+                try await self.backend.createAddress()
+            }
+        }
+    }
+
+    /// The old address stops working at once, even if the new one cannot be created.
+    public func replaceAddress() async {
+        await work("Could not replace the address") {
+            try await self.current { try await self.backend.deleteAddress() }
+            self.content.address = nil
+            self.content.address = try await self.current {
+                try await self.backend.createAddress()
+            }
+        }
+    }
+
+    public func deleteAddress() async {
+        await work("Could not delete the address") {
+            try await self.current { try await self.backend.deleteAddress() }
+            self.content.address = nil
+        }
+    }
+
+    public func set(_ settings: AddressSettings) async {
+        await work("Could not change the address") {
+            self.content.address = try await self.current { try await self.backend.set(settings) }
+        }
+    }
+
+    public func rotateAddressKeys() async {
+        await work("Could not change the keys") {
+            self.content.address = try await self.current {
+                try await self.backend.rotateAddressKeys()
+            }
+        }
+    }
+}
