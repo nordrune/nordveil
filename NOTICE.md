@@ -1,6 +1,6 @@
 # Notice
 
-This project is an independent, unofficial iOS client that is compatible with the SimpleX network. It is not made, endorsed, or supported by SimpleX Chat Ltd.
+Nordveil is an independent third-party iOS client compatible with the SimpleX network. It is unofficial. It is not made, endorsed, or supported by SimpleX Chat Ltd.
 
 ## Upstream core
 

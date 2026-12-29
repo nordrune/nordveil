@@ -1,4 +1,4 @@
-name: GlassClient
+name: Nordveil
 include:
   # `make gen` sets WITH_CORE=YES once `make core` has built Vendor/UpstreamCore.xcframework.
   - path: project.core.yml
@@ -40,7 +40,7 @@ settings:
       DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
 
 targets:
-  GlassClient:
+  Nordveil:
     type: application
     platform: iOS
     sources:
@@ -78,7 +78,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
 
 schemes:
-  GlassClient:
+  Nordveil:
     build:
       targets:
-        GlassClient: all
+        Nordveil: all

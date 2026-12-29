@@ -1,5 +1,5 @@
 targets:
-  GlassClient:
+  Nordveil:
     dependencies:
       - framework: Vendor/UpstreamCore.xcframework
         embed: false

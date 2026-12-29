@@ -1,13 +1,13 @@
 # Agent guide
 
-Unofficial AGPL-3.0 iOS client on the untouched upstream SimpleX core. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing the bridge, the pin, or notifications.
+Nordveil: independent third-party AGPL-3.0 iOS client on the untouched upstream SimpleX core. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing the bridge, the pin, or notifications.
 
 ## Hard boundaries
 
 - No custom crypto and no protocol changes. The core does both. Fix core problems upstream, then move the pin.
 - Never patch, vendor, or commit core source or binaries. `Vendor/` is build output.
 - Only `CoreBridge/Live/UpstreamCoreTransport.swift` calls the C interface.
-- "SimpleX" never appears in the app name, icon, or target names. Use it only to state compatibility.
+- "SimpleX" never appears in the app name, bundle ID, icon, scheme, or target names. Use it only to state compatibility.
 - Never copy upstream artwork or screenshots. They are not AGPL. Upstream Swift code is AGPL, so keep its copyright notice if you adapt any.
 - Decrypted content lives in `ShellModel` only. Do not log it, write it to `UserDefaults`, or cache it on disk.
 

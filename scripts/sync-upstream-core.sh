@@ -94,7 +94,7 @@ pack_slice() {
 build() {
   require_toolchain
   local work source home package stage
-  work="${CORE_WORK_DIR:-$HOME/Library/Caches/glass-client-core}/$commit"
+  work="${CORE_WORK_DIR:-$HOME/Library/Caches/nordveil-core}/$commit"
   source="$work/source"
   home="$work/home"
   package="$home/Downloads/$(pin linkage.package)"

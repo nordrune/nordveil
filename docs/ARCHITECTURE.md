@@ -119,7 +119,7 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 
 ## Before the App Store
 
-- [ ] Final name and bundle ID without "SimpleX". The placeholder bundle ID contains it, and it cannot change after the first upload. `make release-gate` fails until then.
+- [x] Final name and bundle ID without "SimpleX": Nordveil, `com.berserkresults.nordveil`. The bundle ID cannot change after the first upload. `make release-gate` rejects the old placeholders.
 - [ ] Written permission from SimpleX Chat Ltd for App Store distribution.
 - [ ] Original icon and artwork.
 - [ ] Public source repository, linked in the app and the listing, with a tag for each build.

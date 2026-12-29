@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 SHELL        := /usr/bin/env bash
-PROJECT      := GlassClient.xcodeproj
-SCHEME       := GlassClient
+PROJECT      := Nordveil.xcodeproj
+SCHEME       := Nordveil
 SIM_DEVICE   ?= iPhone 18 Pro Max
 PYTHON       ?= python3
 OS           := $(shell uname -s)

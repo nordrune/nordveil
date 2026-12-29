@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Single source of truth for app identity. Override in Config/Local.xcconfig (gitignored).
 
-// PLACEHOLDER: rename before the first App Store Connect upload. The bundle ID cannot change after
-// that, and upstream's trademark policy bars "SimpleX" from a fork's name and branding.
-PRODUCT_BUNDLE_IDENTIFIER = com.example.placeholder
+// The bundle ID cannot change after the first App Store Connect upload.
+PRODUCT_BUNDLE_IDENTIFIER = com.berserkresults.nordveil
+APP_DISPLAY_NAME = Nordveil
 
-// PLACEHOLDER: the final name must not contain "SimpleX". `make preflight` enforces this.
-APP_DISPLAY_NAME = Glass Placeholder
-
+// Keep blank here. Set the team in Config/Local.xcconfig.
 APP_DEVELOPMENT_TEAM =
 DEVELOPMENT_TEAM = $(APP_DEVELOPMENT_TEAM)
 

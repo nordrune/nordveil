@@ -1,6 +1,6 @@
-# Glass Placeholder
+# Nordveil
 
-An unofficial iOS client compatible with the SimpleX network. It puts a new SwiftUI shell with Liquid Glass and iPhone Duo layouts on top of the unmodified upstream core. The name is a placeholder.
+Independent third-party iOS client compatible with the SimpleX network. It is unofficial and not affiliated with SimpleX Chat Ltd. It puts a new SwiftUI shell with Liquid Glass and iPhone Duo layouts on top of the unmodified upstream core.
 
 **Status: scaffold.** The shell shows sample data in Debug builds. It does not send or receive messages yet, and nothing here has been built with Xcode.
 
@@ -31,7 +31,7 @@ make build        # the same app with the core linked
 | `CoreBridge/` | Session, transport protocol, and reply envelope. `Live/` is the only code that calls the core |
 | `Packages/GlassShell/` | `GlassCore` (layout, privacy, and notification rules) and `GlassShell` (SwiftUI) |
 | `Sources/App/` | App entry point |
-| `Config/Base.xcconfig` | App name, bundle ID, and team |
+| `Config/Base.xcconfig` | App name and bundle ID. Set your signing team in the gitignored `Config/Local.xcconfig` |
 
 ## License
 

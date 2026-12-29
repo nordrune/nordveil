@@ -5,14 +5,14 @@ import LocalAuthentication
 import SwiftUI
 
 @main
-struct GlassClientApp: App {
+struct NordveilApp: App {
     private static let requiresUnlockKey = "requiresUnlock"
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = ShellModel(
         isCoreLinked: UpstreamCore.makeTransport() != nil,
         requiresAuthentication: UserDefaults.standard.bool(
-            forKey: GlassClientApp.requiresUnlockKey),
+            forKey: NordveilApp.requiresUnlockKey),
         load: SampleData.load,
         authenticate: DeviceOwner.authenticate
     )
