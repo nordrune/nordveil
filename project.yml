@@ -1,0 +1,84 @@
+name: GlassClient
+include:
+  # `make gen` sets WITH_CORE=YES once `make core` has built Vendor/UpstreamCore.xcframework.
+  - path: project.core.yml
+    enable: ${WITH_CORE}
+
+options:
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "27.2"
+  createIntermediateGroups: true
+  defaultConfig: Debug
+
+configs:
+  Debug: debug
+  Release: release
+
+packages:
+  CoreBridge:
+    path: CoreBridge
+  GlassShell:
+    path: Packages/GlassShell
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    ENABLE_STRICT_OBJC_MSGSEND: YES
+    GCC_NO_COMMON_BLOCKS: YES
+  configs:
+    Release:
+      SWIFT_COMPILATION_MODE: wholemodule
+      SWIFT_OPTIMIZATION_LEVEL: -Osize
+      DEAD_CODE_STRIPPING: YES
+      VALIDATE_PRODUCT: YES
+      DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+
+targets:
+  GlassClient:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/App
+      - path: CoreBridge/Live
+    dependencies:
+      - package: CoreBridge
+      - package: GlassShell
+    configFiles:
+      Debug: Config/Base.xcconfig
+      Release: Config/Base.xcconfig
+    info:
+      path: Sources/App/Info.plist
+      properties:
+        CFBundleDisplayName: "$(APP_DISPLAY_NAME)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CADisableMinimumFrameDurationOnPhone: true
+        NSFaceIDUsageDescription: Unlocks your conversations on this device.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: false
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations: {}
+        UILaunchScreen: {}
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+
+schemes:
+  GlassClient:
+    build:
+      targets:
+        GlassClient: all

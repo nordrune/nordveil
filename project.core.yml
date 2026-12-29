@@ -1,0 +1,11 @@
+targets:
+  GlassClient:
+    dependencies:
+      - framework: Vendor/UpstreamCore.xcframework
+        embed: false
+      - sdk: libiconv.tbd
+      - sdk: libz.tbd
+    settings:
+      base:
+        # Upstream's app target uses the same 16 MB main-thread stack.
+        OTHER_LDFLAGS: "$(inherited) -Wl,-stack_size,0x1000000"

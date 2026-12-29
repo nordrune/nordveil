@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Static guard for the fork's hard boundaries. Runs in under a second on Linux and macOS."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LIVE_ADAPTER = "CoreBridge/Live/UpstreamCoreTransport.swift"
+SKIP_DIRS = {".git", ".build", "build", "Vendor", "DerivedData"}
+SPDX = "SPDX-License-Identifier: AGPL-3.0-only"
+
+CRYPTO = re.compile(
+    r"^\s*(?:@\w+\s+)*import\s+(?:CryptoKit|Crypto|CommonCrypto|CryptoSwift|Sodium|OpenSSL)\b"
+    r"|\b(?:CCCrypt|CCHmac|CC_SHA\d+|SecKey[A-Z]\w*|Curve25519|ChaChaPoly|AES\.GCM|HKDF|HMAC"
+    r"|SHA(?:256|384|512)|SymmetricKey|EVP_\w+)\b",
+    re.M,
+)
+CORE_FFI = re.compile(r"\bimport\s+CUpstreamCore\b|\bchat_[a-z_]+\s*\(|\bhaskell_init")
+VIEW_RULES = (
+    (
+        re.compile(r"\.padding\((?:[^()]*,\s*)?\d|cornerRadius:\s*\d|\bspacing:\s*[1-9]"),
+        "use Space or Radius tokens",
+    ),
+    (
+        re.compile(r"\bUIScreen\b|\b(?:horizontal|vertical)SizeClass\b|userInterfaceIdiom"),
+        "drive layout from LayoutMetrics",
+    ),
+    (re.compile(r"\.toolbarBackground\b"), "keep bars clear and use shellSoftTopEdge"),
+    (re.compile(r"\.glassEffect\(|\bglassEffect\("), "use shellGlassSurface"),
+)
+CORE_SOURCE_SUFFIXES = {".hs", ".cabal", ".patch", ".diff", ".a", ".xcframework"}
+PLACEHOLDERS = ("com.example.placeholder", "Glass Placeholder")
+
+
+def strip_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"(?<!:)//[^\n]*", "", text)
+
+
+def check_swift(path: str, text: str) -> list[str]:
+    problems = []
+    if SPDX not in text:
+        problems.append(f"{path}: missing '{SPDX}'")
+    code = strip_comments(text)
+    if match := CRYPTO.search(code):
+        problems.append(f"{path}: custom crypto is banned: {match.group(0).strip()}")
+    if path != LIVE_ADAPTER and CORE_FFI.search(code):
+        problems.append(f"{path}: only {LIVE_ADAPTER} may call the core")
+    if "/GlassShell/Sources/GlassShell/" in f"/{path}" or path.startswith("Sources/"):
+        for rule, fix in VIEW_RULES:
+            if path.endswith("/Glass.swift") and "shellGlassSurface" in fix:
+                continue
+            if match := rule.search(code):
+                problems.append(f"{path}: {match.group(0).strip()}: {fix}")
+    return problems
+
+
+def parse_xcconfig(text: str) -> dict[str, str]:
+    pairs = re.findall(r"^\s*(\w+)\s*=[ \t]*(.*?)[ \t]*$", strip_comments(text), re.M)
+    return dict(pairs)
+
+
+def check_identity(config: dict[str, str], release: bool) -> tuple[list[str], list[str]]:
+    problems, warnings = [], []
+    name = config.get("APP_DISPLAY_NAME", "")
+    bundle = config.get("PRODUCT_BUNDLE_IDENTIFIER", "")
+    if not name or not bundle:
+        problems.append("Config/Base.xcconfig: APP_DISPLAY_NAME and bundle ID are required")
+    if "simplex" in name.lower():
+        problems.append("Config/Base.xcconfig: APP_DISPLAY_NAME must not use the SimpleX mark")
+    if "simplex" in bundle.lower() or bundle in PLACEHOLDERS or name in PLACEHOLDERS:
+        sink = problems if release else warnings
+        sink.append("Config/Base.xcconfig: rename the placeholder app name and bundle ID")
+    return problems, warnings
+
+
+def check_pin(pin: dict, license_bytes: bytes) -> list[str]:
+    problems = []
+    if not re.fullmatch(r"[0-9a-f]{40}", pin.get("commit", "")):
+        problems.append("UPSTREAM.json: commit must be a full SHA")
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", pin.get("tag", "")):
+        problems.append("UPSTREAM.json: tag must be a stable release")
+    if hashlib.sha256(license_bytes).hexdigest() != pin.get("sha256", {}).get("LICENSE"):
+        problems.append("LICENSE: differs from upstream's license at the pin")
+    return problems
+
+
+def load_yaml(path: Path) -> dict | None:
+    try:
+        import yaml
+
+        return yaml.safe_load(path.read_text())
+    except ImportError:
+        pass
+    if shutil.which("yq"):
+        for args in (["yq", "-o=json", ".", str(path)], ["yq", ".", str(path)]):
+            result = subprocess.run(args, capture_output=True, text=True)
+            if result.returncode == 0:
+                try:
+                    return json.loads(result.stdout)
+                except json.JSONDecodeError:
+                    continue
+        raise ValueError(result.stderr.strip() or "yq could not read the file")
+    return None
+
+
+def check_project(spec: dict, root: Path) -> list[str]:
+    problems = []
+    base = spec.get("settings", {}).get("base", {})
+    if base.get("SWIFT_VERSION") != "6.0" or base.get("SWIFT_STRICT_CONCURRENCY") != "complete":
+        problems.append("project.yml: Swift 6 with complete concurrency checking is required")
+    for package in spec.get("packages", {}).values():
+        if not (root / package["path"] / "Package.swift").is_file():
+            problems.append(f"project.yml: no package at {package['path']}")
+    for name, target in spec.get("targets", {}).items():
+        if "simplex" in name.lower():
+            problems.append(f"project.yml: target {name} uses the SimpleX mark")
+        for source in target.get("sources", []):
+            if not (root / source["path"]).exists():
+                problems.append(f"project.yml: no sources at {source['path']}")
+        for config in target.get("configFiles", {}).values():
+            if not (root / config).is_file():
+                problems.append(f"project.yml: no config at {config}")
+        for dependency in target.get("dependencies", []):
+            if "package" in dependency and dependency["package"] not in spec.get("packages", {}):
+                problems.append(f"project.yml: unknown package {dependency['package']}")
+        info = target.get("info", {}).get("properties", {})
+        if info.get("UIRequiresFullScreen"):
+            problems.append("project.yml: UIRequiresFullScreen breaks Duo postures")
+        if len(info.get("UISupportedInterfaceOrientations", [])) < 3:
+            problems.append(f"project.yml: {name} must support portrait and both landscapes")
+        text = json.dumps(target)
+        if "PRODUCT_BUNDLE_IDENTIFIER" in text or "DEVELOPMENT_TEAM" in text:
+            problems.append("project.yml: identity belongs in Config/Base.xcconfig")
+    return problems
+
+
+def repo_files(root: Path) -> list[Path]:
+    return [
+        path
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+        and not any(
+            part in SKIP_DIRS or part.endswith(".xcodeproj")
+            for part in path.relative_to(root).parts
+        )
+    ]
+
+
+def run(root: Path, release: bool = False) -> tuple[list[str], list[str]]:
+    problems, warnings = [], []
+    for path in repo_files(root):
+        relative = path.relative_to(root).as_posix()
+        if path.suffix in CORE_SOURCE_SUFFIXES:
+            problems.append(f"{relative}: core source, patches, and binaries stay out of this repo")
+        elif path.suffix == ".swift":
+            problems += check_swift(relative, path.read_text())
+        elif path.suffix in {".py", ".sh"} and SPDX not in path.read_text():
+            problems.append(f"{relative}: missing '{SPDX}'")
+    problems += check_pin(
+        json.loads((root / "UPSTREAM.json").read_text()), (root / "LICENSE").read_bytes()
+    )
+    identity, identity_warnings = check_identity(
+        parse_xcconfig((root / "Config/Base.xcconfig").read_text()), release
+    )
+    problems += identity
+    warnings += identity_warnings
+    try:
+        spec = load_yaml(root / "project.yml")
+        overlay = load_yaml(root / "project.core.yml")
+    except ValueError as error:
+        problems.append(f"project.yml: {error}")
+    else:
+        if spec is None or overlay is None:
+            warnings.append("project.yml: not parsed, install PyYAML or yq (XcodeGen still checks)")
+        else:
+            problems += check_project(spec, root)
+            if unknown := set(overlay["targets"]) - set(spec["targets"]):
+                problems.append(f"project.core.yml: unknown targets {sorted(unknown)}")
+    return problems, warnings
+
+
+def main() -> int:
+    problems, warnings = run(ROOT, release="--release" in sys.argv[1:])
+    for warning in warnings:
+        print(f"warn  {warning}")
+    for problem in problems:
+        print(f"FAIL  {problem}")
+    print(f"preflight: {len(problems)} problems, {len(warnings)} warnings")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

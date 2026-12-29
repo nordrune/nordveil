@@ -1,0 +1,2 @@
+// Copy to Config/Local.xcconfig (gitignored). Simulator builds need nothing here.
+// APP_DEVELOPMENT_TEAM = YOURTEAMID

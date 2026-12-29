@@ -1,0 +1,36 @@
+{
+  "repo": "https://github.com/simplex-chat/simplex-chat.git",
+  "tag": "v7.1.10",
+  "commit": "3d1abbbb916dc742f3fec82fe2901d813be73a40",
+  "released": "2026-12-18",
+  "core_version": "7.1.7.0",
+  "license": "AGPL-3.0-only",
+  "linkage": {
+    "kind": "static archives built from source at the pinned commit",
+    "ghc": "9.6.3",
+    "cabal": "3.10.2.0",
+    "build_script": "scripts/ci/ios-sim/build-core.sh",
+    "retag_script": "scripts/ci/ios-sim/prepare-libs.sh",
+    "package": "pkg-ios-aarch64-swift-json.zip",
+    "archives": [
+      "libHSsimplex-chat-<version>-<unit>-ghc9.6.3.a",
+      "libHSsimplex-chat-<version>-<unit>.a",
+      "libffi.a",
+      "libgmp.a",
+      "libgmpxx.a"
+    ],
+    "system_libraries": ["iconv", "z"],
+    "prebuilt_ios_core_in_release": false,
+    "local_output": "Vendor/UpstreamCore.xcframework"
+  },
+  "sha256": {
+    "LICENSE": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
+    "apps/ios/SimpleXChat/SimpleX.h": "a0edb44a09af70de8eb819673719ecce3df64b632b1d48fa72c852d6218f2c83",
+    "apps/ios/SimpleXChat/hs_init.h": "1e9c24e0810d58a1de94ef8011afb6b549760beb7c6df8d49219fe8bb8c25f3e",
+    "apps/ios/SimpleXChat/hs_init.c": "8ce5e5ed2095979c7cbdeb469df8eca618d7cfe67cab6693f6dc071640ef9dae",
+    "apps/ios/SimpleXChat/objc.h": "42342270ba8142098ca0e179e3de4bdf83dd247a34df98798f36e7537b0e441b",
+    "apps/ios/SimpleXChat/objc.m": "5168ca447b81a2b9a8334d2877327c0aef4b4ca5c0fd55d7ebe9dc6771ac2d67",
+    "scripts/ci/ios-sim/build-core.sh": "dc960968859f910dfa181c672aec44bfff99a0c222f6e936a2d8cba344b1eb88",
+    "scripts/ci/ios-sim/prepare-libs.sh": "2a3374f528e047c28e052b271171b3be342340d444167f9ee812530fb4470c05"
+  }
+}
