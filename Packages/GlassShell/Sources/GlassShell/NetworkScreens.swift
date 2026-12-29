@@ -260,7 +260,7 @@
         let model: ShellModel
 
         var body: some View {
-            Group {
+            ZStack {
                 if let network = model.content.network {
                     AdvancedNetworkScreen(model: model, network: network)
                 } else {

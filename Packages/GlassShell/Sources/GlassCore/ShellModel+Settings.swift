@@ -26,7 +26,13 @@ extension ShellModel {
 
     /// The active profile is updated even when the sheet that changed it is gone.
     private func readProfiles(for generation: Int) async throws {
-        let profiles = try await current { try await self.backend.profiles() }
+        let profiles: [ChatProfile]
+        do {
+            profiles = try await current { try await self.backend.profiles() }
+        } catch {
+            try requireSheet(generation)
+            throw error
+        }
         if let active = profiles.first(where: { $0.userID == profile?.userID }) {
             profile = active
         }

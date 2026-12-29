@@ -76,7 +76,6 @@ extension ShellModel {
 
     /// Records that the user compared the shown code, or forgets it.
     public func setVerified(_ isVerified: Bool, contact id: Int64) async {
-        let shown = sheetGeneration
         await work("Could not verify the code") { generation in
             let code = isVerified ? self.content.securityCode : nil
             let accepted = try await self.currentSheet {
@@ -84,14 +83,16 @@ extension ShellModel {
             }
             try await self.readInfo(.contact(id), for: generation)
             if isVerified, !accepted {
-                self.content.securityCode = nil
+                let fresh = try? await self.currentSheet {
+                    try await self.backend.securityCode(contact: id)
+                }
+                try self.requireSheet(generation)
+                self.content.securityCode = fresh
                 self.alert = ShellAlert(
                     title: "The code has changed",
                     message: "Compare the new code before you verify.")
             }
         }
-        guard shown == sheetGeneration, content.securityCode == nil else { return }
-        await loadSecurityCode(id)
     }
 
     public func switchServer(contact id: Int64) async {
