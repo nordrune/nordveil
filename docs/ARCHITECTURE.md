@@ -94,11 +94,12 @@ ghcup compile ghc -v 9.6.3 -b 9.6.3 --hadrian -f perf --docs none \
   -o 9.6.3-ios -- \
   --disable-large-address-space --with-system-libffi \
   --with-ffi-includes="$SDK/usr/include/ffi" --with-ffi-libraries="$SDK/usr/lib" \
-  --with-intree-gmp
+  --with-intree-gmp ac_cv_prog_cc_c23=
 ghcup set ghc 9.6.3-ios
 ```
 
 - This needs `autoconf`, `automake`, `gnumake`, `alex`, and `happy` on the `PATH`. Homebrew has no `alex` or `happy`.
+- `ac_cv_prog_cc_c23=` stops autoconf 2.72 from appending `-std=gnu23` to `CC`, which breaks the bindist `./configure` C++ check (it quotes `"$CC"`). If `compile` finishes the bindist tarball in `~/.ghcup/cache/` and fails only on install, install the cached archive directly with `ghcup install ghc -u "file://$HOME/.ghcup/cache/ghc-9.6.3-*.tar.xz" --set 9.6.3-ios -- ac_cv_prog_cc_c23=`.
 - The patch is GHC's own fix for [#23385](https://gitlab.haskell.org/ghc/ghc/-/issues/23385). Without it, 9.6.3 does not compile with `--disable-large-address-space`. It moves `ACQUIRE_ALLOC_BLOCK_SPIN_LOCK` from `Storage.h` to `HeapAlloc.h`.
 - The flag and the patch change the compiler on the Mac. The core source stays untouched.
 - `make device` and `make ota` check the library in `Vendor/` again before they build, so an old core from the stock GHC stops them. `SKIP_BUILD=1` uploads the last export without this check.
