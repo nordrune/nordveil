@@ -20,14 +20,33 @@ Sources/App            entry point, scene phase, Face ID, Keychain, storage, cor
 - Replies are read into `Conversation` and `Message` at once. Readers name only the fields they use, and one unreadable item never hides the rest of a chat.
 - `Tests/GlassCoreTests/Fixtures` holds JSON recorded from the pinned core. Record it again when the pin moves.
 - `CoreHost` owns the session and runs the only event loop. Events reach `ShellModel` through one stream.
+- The core reports on all profiles at once. `CoreEvent` carries the profile, and `ShellModel` drops events of the ones that are not active.
+- An edited record (profile, group profile, preferences, servers, network) goes back as the JSON that came, with only the known fields changed. `JSONValue` holds it, so fields of a newer core survive.
 - The core reports errors with whole contacts and groups inside. `ChatFailure` keeps only the case names.
+
+### What the pinned core does that its grammar does not show
+
+Found by running v7.1.10. Check these again when the pin moves.
+
+- `/u` keeps answering with the old receipt and auto-accept settings after a change. `/users` reads the database.
+- `/network` reads the network settings and `/_network <json>` sets them. The core forgets them when the app ends (see step 4 below), and its own default never routes privately.
+- `/_get app settings` falls back to its defaults without an error when it cannot read what was saved. After a pin move, check that a saved proxy still comes back.
+- A SOCKS proxy must be an IP address. `localhost` is refused.
+- Only an owner can change a group's name or preferences (`/_group_profile`). An admin cannot.
+- An address made by this core shows the profile in its link, so accepting a request to it incognito is always refused, by hand and automatically. An incognito one-time link works.
+- `/_create member contact` only makes the chat. `/_invite member contact` tells the member, and `/_create` works once for each member. `Conversation.Status.unsentInvite` is the state in between.
+- `/_db export` needs a stopped core and an `assets/wallpapers` folder.
+- `/_app suspend` on a stopped core makes the next `/_start` hang forever. `ChatClient.isRunning` prevents that.
+- The active profile can be deleted only when it is the last one. The core then has to be stopped, like in upstream's app.
 
 ### Startup and background
 
 1. `CoreStorage` creates `Nordveil` in the App Group container: readable after first unlock, excluded from backups. See [Storage](#storage).
 2. `DatabaseKeychain` reads the passphrase, or creates 32 random bytes on first launch. A database without its passphrase is an error, never a reason to make a new one.
 3. The store opens with `yesUp`, so newer cores migrate it forward.
-4. File folders and file encryption are set, then `/u` finds the profile, then `/_start` connects. Without a profile the shell shows onboarding.
+4. File folders and file encryption are set, then `/u` finds the profile. The saved network settings are applied next, and `/_start` connects last. Without a profile the shell shows onboarding.
+   - The settings are saved in the core's encrypted database (`/_save app settings`), because they can hold proxy credentials.
+   - If they cannot be applied, the core does not start. Connecting without the user's proxy would show their IP address.
 5. In the background, `/_app suspend` gives sends 15 seconds to finish, and then `chat_close_store` closes both databases. Without a profile there is nothing to suspend, but an open store is still closed.
 6. If iOS ends the background time first, grants none, or terminates the app, `/_app suspend 0` stops the core at once and the store closes right after.
 7. On return, `chat_reopen_store` runs before `/_app activate`, and the reload (`/u`, `/_start`, the chat list) waits for both. If the store does not reopen, the shell shows the error, and its retry repeats both steps.
@@ -151,7 +170,10 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 ## Privacy rules
 
 - `PrivacyGate` covers content as soon as the scene is not active, and drops decrypted content from memory in the background.
-- With the lock on, returning after 30 seconds needs Face ID or the passcode. A failed scan never prompts again on its own.
+- With the lock on, returning after the chosen delay (30 seconds by default) needs Face ID or the passcode. A failed scan never prompts again on its own.
+- `UserDefaults` holds three settings and nothing else: the lock, its delay in seconds, and incognito by default.
+- Switching or deleting a profile drops its chats and every late answer, like a purge.
+- A backup needs Face ID or the passcode each time. The core writes it to the temporary folder, encrypted with the database passphrase from the Keychain, which the shell shows beside it. The file is deleted when the screen closes, on a purge, and at launch.
 - A load that finishes after a purge is discarded. Events that arrive while content is purged are dropped, because the core has them on disk.
 - Unsent drafts are the exception: `ShellModel` keeps them in memory through a purge, so switching apps does not lose text. An explicit **Lock now** discards them.
 - `AlertContent` limits what message text reaches the system's notification store, outside the app's own memory.
@@ -179,7 +201,9 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 
 - Notifications, and any delivery while the app is closed.
 - Sending or opening photos, files, and voice messages. They show as a label.
-- Calls, reactions, editing, disappearing message settings, private notes, and more than one profile.
+- Calls, reactions, editing, and private notes. The preferences for calls and reactions can be set, because they tell contacts what to expect.
+- Restoring a backup, and choosing the database passphrase.
+- Hidden profiles, profile pictures, and verifying group members.
 - A screen for the server operators' conditions of use, which upstream's app shows during onboarding. The core does not enforce them.
 
 ## Before the App Store

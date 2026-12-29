@@ -2,7 +2,7 @@
 
 Independent third-party iOS client compatible with the SimpleX network. It is unofficial and not affiliated with SimpleX Chat Ltd. It puts a new SwiftUI shell with Liquid Glass and iPhone Duo layouts on top of the unmodified upstream core.
 
-**Status: early.** Direct chats, groups, contact requests, addresses, and one-time links work on the real core. There are no notifications, media, or calls yet. See [what is missing](docs/ARCHITECTURE.md#not-built-yet). It needs iOS 27.
+**Status: early.** Direct chats, groups, contact requests, addresses, one-time links, incognito, several profiles, and server settings work on the real core. There are no notifications, media, or calls yet. See [what is missing](docs/ARCHITECTURE.md#not-built-yet). It needs iOS 27.
 
 ## Start
 
