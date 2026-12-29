@@ -29,7 +29,7 @@ Sources/App            entry point, scene phase, Face ID, Keychain, storage, cor
 Found by running v7.1.10. Check these again when the pin moves.
 
 - `/u` keeps answering with the old receipt and auto-accept settings after a change. `/users` reads the database.
-- `/network` reads the network settings and `/_network <json>` sets them. The core forgets them when the app ends (see step 4 below), and its own default never routes privately.
+- `/network` reads the network settings and `/_network <json>` sets them. The core forgets them when the app ends (see step 4 below). Its own defaults never route privately, and use onion hosts as soon as there is a proxy (`onionViaSocks`), so this app never runs on them.
 - `/_get app settings` falls back to its defaults without an error when it cannot read what was saved. After a pin move, check that a saved proxy still comes back.
 - A SOCKS proxy must be an IP address. `localhost` is refused.
 - Only an owner can change a group's name or preferences (`/_group_profile`). An admin cannot.
@@ -44,7 +44,8 @@ Found by running v7.1.10. Check these again when the pin moves.
 1. `CoreStorage` creates `Nordveil` in the App Group container: readable after first unlock, excluded from backups. See [Storage](#storage).
 2. `DatabaseKeychain` reads the passphrase, or creates 32 random bytes on first launch. A database without its passphrase is an error, never a reason to make a new one.
 3. The store opens with `yesUp`, so newer cores migrate it forward.
-4. File folders and file encryption are set, then `/u` finds the profile. The saved network settings are applied next, and `/_start` connects last. Without a profile the shell shows onboarding.
+4. File folders and file encryption are set, then `/u` finds the profile. The network settings are applied next, and `/_start` connects last. Without a profile the shell shows onboarding.
+   - Until the user saves other settings, these are the defaults of upstream's app (`NetworkConfig.reset`): private routing always, sending directly only when the IP address is hidden, and public hosts.
    - The settings are saved in the core's encrypted database (`/_save app settings`), because they can hold proxy credentials.
    - If they cannot be applied, the core does not start. Connecting without the user's proxy would show their IP address.
 5. In the background, `/_app suspend` gives sends 15 seconds to finish, and then `chat_close_store` closes both databases. Without a profile there is nothing to suspend, but an open store is still closed.
@@ -172,8 +173,9 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 - `PrivacyGate` covers content as soon as the scene is not active, and drops decrypted content from memory in the background.
 - With the lock on, returning after the chosen delay (30 seconds by default) needs Face ID or the passcode. A failed scan never prompts again on its own.
 - `UserDefaults` holds three settings and nothing else: the lock, its delay in seconds, and incognito by default.
-- Switching or deleting a profile drops its chats and every late answer, like a purge.
-- A backup needs Face ID or the passcode each time. The core writes it to the temporary folder, encrypted with the database passphrase from the Keychain, which the shell shows beside it. The file is deleted when the screen closes, on a purge, and at launch.
+- Switching or deleting a profile drops its chats and every late answer, like a purge. It also drops unsent drafts, which a purge keeps.
+- Closing or changing a sheet outdates what it was still reading (`sheetGeneration`). A change it already sent still reaches the chat list.
+- A backup needs Face ID or the passcode each time. The core writes it to the temporary folder, encrypted with the database passphrase from the Keychain, which the shell shows beside it. The file is deleted when the screen closes, on a purge, and at launch. Leaving while the prompt or the export is still running abandons it, and the finished file is deleted at once.
 - A load that finishes after a purge is discarded. Events that arrive while content is purged are dropped, because the core has them on disk.
 - Unsent drafts are the exception: `ShellModel` keeps them in memory through a purge, so switching apps does not lose text. An explicit **Lock now** discards them.
 - `AlertContent` limits what message text reaches the system's notification store, outside the app's own memory.

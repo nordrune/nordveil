@@ -31,24 +31,15 @@
                     Text("Servers of this profile")
                 }
                 Section {
-                    NavigationLink("Advanced") {
-                        if let network = model.content.network {
-                            AdvancedNetworkScreen(model: model, network: network)
-                        } else {
-                            ProgressView()
-                        }
-                    }
-                    .accessibilityIdentifier("network.advanced")
+                    NavigationLink("Advanced") { AdvancedScreen(model: model) }
+                        .accessibilityIdentifier("network.advanced")
                     Button("Reconnect all servers") { Task { await model.reconnect() } }
                         .disabled(model.isWorking)
                         .buttonStyle(.borderless)
                         .accessibilityIdentifier("network.reconnect")
                 }
             }
-            .task {
-                await model.loadServers()
-                await model.loadNetwork()
-            }
+            .task { await model.loadServers() }
         }
     }
 
@@ -130,8 +121,13 @@
                         }
                     }
                 }
-                NavigationLink("Add a server") { NewServerScreen(model: model, kind: kind) }
-                    .accessibilityIdentifier("servers.add")
+                if model.content.servers != nil {
+                    NavigationLink("Add a server") { NewServerScreen(model: model, kind: kind) }
+                        .accessibilityIdentifier("servers.add")
+                }
+            }
+            .loading("Could not read the servers", isReady: model.content.servers != nil) {
+                await model.loadServers()
             }
         }
     }
@@ -256,6 +252,24 @@
                 }
             }
             .onChange(of: address) { result = nil }
+        }
+    }
+
+    /// Reads the settings before the form copies them.
+    private struct AdvancedScreen: View {
+        let model: ShellModel
+
+        var body: some View {
+            Group {
+                if let network = model.content.network {
+                    AdvancedNetworkScreen(model: model, network: network)
+                } else {
+                    ScreenList(title: "Advanced") {}
+                }
+            }
+            .loading("Could not read the settings", isReady: model.content.network != nil) {
+                await model.loadNetwork()
+            }
         }
     }
 
@@ -468,6 +482,8 @@
         private var edited: NetworkConfig {
             var edited = network
             edited.proxy = usesProxy ? proxy : nil
+            // Saves the choice that is shown, also when the core had a mode of its own.
+            edited.onionHosts = network.onionHosts
             return edited
         }
     }

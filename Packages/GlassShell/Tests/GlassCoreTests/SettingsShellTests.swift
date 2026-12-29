@@ -239,20 +239,6 @@ private let work = ChatProfile(userID: 2, displayName: "work", isActive: false)
         #expect(await backend.calls.contains(.removeArchive))
     }
 
-    @Test func backupThatFinishesAfterAPurgeIsRemoved() async {
-        let backend = FakeBackend()
-        let model = await loaded(backend)
-        model.sheet = .settings
-        let hold = await backend.hold(.exportArchive)
-        let export = Task { await model.exportArchive() }
-        await hold.reached()
-        model.send(.phase(.background, at: now))
-        hold.release()
-        await export.value
-        #expect(model.content.archive == nil)
-        #expect(await backend.calls.contains(.removeArchive))
-    }
-
     @Test func savedNetworkIsShown() async {
         let backend = FakeBackend()
         let model = await loaded(backend)
@@ -264,5 +250,223 @@ private let work = ChatProfile(userID: 2, displayName: "work", isActive: false)
         await backend.fail(.change("network"), with: .network)
         #expect(await !model.set(NetworkConfig()))
         #expect(model.content.network?.privateRouting == .unknown)
+    }
+
+    // MARK: What outlives a sheet
+
+    @Test func draftsDoNotFollowIntoAnotherProfile() async throws {
+        let backend = FakeBackend(conversations: [conversation(1)])
+        await backend.add(profile: work)
+        let model = await loaded(backend)
+        model.drafts = ["@1": "for Ann only"]
+        model.send(.phase(.background, at: now))
+        await model.send(.phase(.active, at: now))?.value
+        #expect(model.drafts["@1"] == "for Ann only", "A purge keeps them")
+        await model.switchProfile(to: 2)
+        #expect(model.drafts.isEmpty)
+    }
+
+    @Test func profilesStayLockedUntilTheActiveOneIsGone() async {
+        let backend = FakeBackend()
+        await backend.add(profile: work)
+        let model = await loaded(backend)
+        model.sheet = .settings
+        let hold = await backend.hold(.deleteProfile(1))
+        let deletion = Task { await model.deleteProfile(1) }
+        await hold.reached()
+        #expect(model.profile?.userID == 2 && model.sheet == .settings)
+        #expect(model.isWorking)
+        hold.release()
+        await deletion.value
+        #expect(!model.isWorking && model.content.profiles.map(\.userID) == [2])
+    }
+
+    @Test func lateReadStaysOutOfTheNextSheet() async {
+        let backend = FakeBackend(conversations: [conversation(1), conversation(2)])
+        let model = await loaded(backend)
+        model.sheet = .contact(1)
+        let hold = await backend.hold(.change("contact 1"))
+        let load = Task { await model.loadContact(1) }
+        await hold.reached()
+        model.sheet = .contact(2)
+        hold.release()
+        await load.value
+        #expect(model.content == SheetContent())
+    }
+
+    @Test func lateChangeDoesNotFillTheNextSheet() async {
+        let backend = FakeBackend(conversations: [conversation(1), conversation(2)])
+        let model = await loaded(backend)
+        var settings = ChatSettings()
+        settings.alerts = .none
+        model.sheet = .contact(1)
+        let hold = await backend.hold(.change("settings @1 none"))
+        let change = Task { await model.set(settings, for: conversation(1)) }
+        await hold.reached()
+        model.sheet = .contact(2)
+        hold.release()
+        await change.value
+        #expect(model.conversations.first { $0.id == "@1" }?.isMuted == true)
+        #expect(model.content == SheetContent())
+    }
+
+    @Test func lateFailureOfAClosedSheetIsQuiet() async {
+        let backend = FakeBackend()
+        await backend.fail(.change("contact 1"), with: .network)
+        let model = await loaded(backend)
+        model.sheet = .contact(1)
+        let hold = await backend.hold(.change("contact 1"))
+        let load = Task { await model.loadContact(1) }
+        await hold.reached()
+        model.sheet = nil
+        hold.release()
+        await load.value
+        #expect(model.alert == nil)
+    }
+
+    @Test func oldWorkDoesNotUnlockTheNextSheet() async {
+        let backend = FakeBackend()
+        let model = await loaded(backend)
+        model.sheet = .settings
+        let old = await backend.hold(.change("reconnect"))
+        let first = Task { await model.reconnect() }
+        await old.reached()
+        model.sheet = .connect
+        #expect(!model.isWorking)
+        let current = await backend.hold(.change("offer"))
+        let second = Task { await model.lookUp("https://smp.example/a#k") }
+        await current.reached()
+        old.release()
+        await first.value
+        #expect(model.isWorking)
+        current.release()
+        await second.value
+        #expect(!model.isWorking && model.content.offer != nil)
+    }
+
+    /// The link exists on the server, so it has to be in the list even when its sheet is gone.
+    @Test func linkMadeInAClosedSheetIsListed() async {
+        let backend = FakeBackend()
+        let model = await loaded(backend)
+        model.sheet = .connect
+        let hold = await backend.hold(.change("invitation"))
+        let creation = Task { await model.createInvitation(incognito: false) }
+        await hold.reached()
+        model.sheet = .settings
+        hold.release()
+        await creation.value
+        #expect(model.conversations.map(\.id) == [":9"])
+        #expect(model.invitation == nil && model.sheet == .settings)
+    }
+
+    @Test func renameFromAClosedSheetStillShows() async throws {
+        let backend = FakeBackend()
+        let model = await loaded(backend)
+        model.sheet = .settings
+        let hold = await backend.hold(.change("rename"))
+        let rename = Task { try await model.rename(ProfileNames(displayName: "Neo")) }
+        await hold.reached()
+        model.sheet = nil
+        hold.release()
+        _ = await rename.result
+        #expect(model.profile?.displayName == "Neo" && model.content.profiles.isEmpty)
+    }
+
+    @Test func replacingTheAddressFinishesWithoutItsSheet() async {
+        let backend = FakeBackend()
+        let model = await loaded(backend)
+        model.sheet = .connect
+        let hold = await backend.hold(.change("delete address"))
+        let replacement = Task { await model.replaceAddress() }
+        await hold.reached()
+        model.sheet = nil
+        hold.release()
+        await replacement.value
+        #expect(await backend.calls.last == .change("create address"))
+        #expect(model.content.address == nil)
+    }
+
+    // MARK: Abandoned backups
+
+    enum Leaving: CaseIterable {
+        case screen
+        case sheet
+        case app
+    }
+
+    private func leave(_ model: ShellModel, _ leaving: Leaving) async {
+        switch leaving {
+        case .screen: await model.discardArchive()
+        case .sheet: model.sheet = nil
+        case .app: model.send(.phase(.background, at: now))
+        }
+    }
+
+    @Test(arguments: Leaving.allCases)
+    func abandonedExportLeavesNothing(leaving: Leaving) async {
+        let backend = FakeBackend()
+        let model = await loaded(backend)
+        model.sheet = .settings
+        let hold = await backend.hold(.exportArchive)
+        let export = Task { await model.exportArchive() }
+        await hold.reached()
+        await leave(model, leaving)
+        hold.release()
+        await export.value
+        #expect(model.content.archive == nil && model.alert == nil && !model.isWorking)
+        #expect(await backend.calls.last == .removeArchive)
+    }
+
+    @Test(arguments: Leaving.allCases)
+    func confirmingAfterLeavingExportsNothing(leaving: Leaving) async {
+        let backend = FakeBackend()
+        let prompt = Hold()
+        let model = await loaded(
+            backend,
+            authenticate: {
+                await prompt.pass()
+                return true
+            })
+        model.sheet = .settings
+        let export = Task { await model.exportArchive() }
+        await prompt.reached()
+        await leave(model, leaving)
+        prompt.release()
+        await export.value
+        #expect(await !backend.calls.contains(.exportArchive))
+        #expect(model.content.archive == nil && model.alert == nil)
+    }
+
+    @Test func backupCanBeMadeAgainAfterLeavingItsScreen() async {
+        let backend = FakeBackend()
+        let model = await loaded(backend)
+        model.sheet = .settings
+        for _ in 0..<2 {
+            await model.exportArchive()
+            #expect(model.content.archive != nil)
+            await model.discardArchive()
+            #expect(model.content.archive == nil)
+        }
+        #expect(await backend.calls.last == .removeArchive)
+    }
+
+    @Test func abandonedExportDoesNotRemoveTheNextOne() async {
+        let backend = FakeBackend()
+        let model = await loaded(backend)
+        model.sheet = .settings
+        let hold = await backend.hold(.exportArchive)
+        let first = Task { await model.exportArchive() }
+        await hold.reached()
+        model.sheet = nil
+        model.sheet = .settings
+        let second = Task { await model.exportArchive() }
+        for _ in 0..<100 { await Task.yield() }
+        #expect(await backend.calls.filter { $0 == .exportArchive }.count == 1)
+        hold.release()
+        await first.value
+        await second.value
+        let steps = await backend.calls.filter { [.exportArchive, .removeArchive].contains($0) }
+        #expect(steps == [.exportArchive, .removeArchive, .exportArchive])
+        #expect(model.content.archive != nil)
     }
 }

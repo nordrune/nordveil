@@ -26,9 +26,8 @@
                         maintenance(details)
                     }
                 }
-                .overlay { if model.content.contact == nil { ProgressView() } }
                 .toolbar { SheetCloseButton() }
-                .task {
+                .loading("Could not read the contact", isReady: model.content.contact != nil) {
                     await model.loadContact(contactID)
                     alias = model.content.contact?.alias ?? ""
                 }
@@ -240,8 +239,6 @@
                             .accessibilityIdentifier("code.verify")
                         }
                         .disabled(model.isWorking)
-                    } else {
-                        ProgressView()
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -251,7 +248,10 @@
             .background(.black)
             .shellSoftTopEdge()
             .inlineTitle("Security code")
-            .task { await model.loadSecurityCode(contactID) }
+            .loading(
+                "Could not read the code",
+                isReady: model.content.securityCode != nil && model.content.contact != nil
+            ) { await model.loadSecurityCode(contactID) }
         }
     }
 #endif

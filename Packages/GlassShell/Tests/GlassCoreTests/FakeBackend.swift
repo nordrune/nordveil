@@ -82,6 +82,13 @@ actor FakeBackend: ChatBackend {
         if let failure = failures[call] { throw failure }
     }
 
+    /// Reads can be held and refused like changes, but are not logged.
+    private func read(_ name: String) async throws {
+        let call = Call.change(name)
+        if let hold = holds.removeValue(forKey: call) { await hold.pass() }
+        if let failure = failures[call] { throw failure }
+    }
+
     func start() async throws -> ChatProfile? {
         try await record(.start)
         return users.first { $0.userID == activeID }
@@ -144,7 +151,8 @@ actor FakeBackend: ChatBackend {
     }
 
     func createInvitation(incognito: Bool) async throws -> Conversation {
-        invite(incognito: incognito)
+        try await read("invitation")
+        return invite(incognito: incognito)
     }
     func setIncognito(_ incognito: Bool, connection: Int64) async throws -> Conversation {
         try await record(.change("incognito \(connection) \(incognito)"))
@@ -156,7 +164,8 @@ actor FakeBackend: ChatBackend {
             status: .invite(InviteLink(full: "f", short: "s")), isIncognito: incognito)
     }
     func offer(for link: ConnectLink) async throws -> ConnectOffer {
-        ConnectOffer(title: "Ann", step: .open(GlassCoreTests.conversation(1)))
+        try await read("offer")
+        return ConnectOffer(title: "Ann", step: .open(GlassCoreTests.conversation(1)))
     }
     func connect(_ offer: ConnectOffer, incognito: Bool) async throws -> Conversation {
         try await record(.connect(incognito: incognito))
@@ -165,7 +174,10 @@ actor FakeBackend: ChatBackend {
 }
 
 extension FakeBackend {
-    func profiles() async throws -> [ChatProfile] { users }
+    func profiles() async throws -> [ChatProfile] {
+        try await read("profiles")
+        return users
+    }
     func switchProfile(to id: Int64) async throws -> ChatProfile {
         try await record(.switchProfile(id))
         guard let next = users.first(where: { $0.userID == id }) else { throw ChatFailure.notFound }
@@ -201,8 +213,11 @@ extension FakeBackend {
     )
 
     func address() async throws -> ContactAddress? { nil }
-    func createAddress() async throws -> ContactAddress { Self.address }
-    func deleteAddress() async throws {}
+    func createAddress() async throws -> ContactAddress {
+        try await record(.change("create address"))
+        return Self.address
+    }
+    func deleteAddress() async throws { try await record(.change("delete address")) }
     func set(_ settings: AddressSettings) async throws -> ContactAddress {
         ContactAddress(link: Self.address.link, settings: settings, allowsIncognito: false)
     }
@@ -218,7 +233,10 @@ extension FakeBackend {
 extension FakeBackend {
     static let friend = ContactDetails(name: "Ann", identity: .profile("me"))
 
-    func contact(_ id: Int64) async throws -> ContactDetails { details }
+    func contact(_ id: Int64) async throws -> ContactDetails {
+        try await read("contact \(id)")
+        return details
+    }
     func setAlias(_ alias: String, contact: Int64) async throws -> Conversation {
         GlassCoreTests.conversation(contact, alias)
     }

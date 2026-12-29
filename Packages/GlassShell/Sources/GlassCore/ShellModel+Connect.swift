@@ -10,11 +10,12 @@ extension ShellModel {
     }
 
     public func createInvitation(incognito: Bool) async {
-        await work("Could not create a link") {
+        await work("Could not create a link") { generation in
             let chat = try await self.current {
                 try await self.backend.createInvitation(incognito: incognito)
             }
             self.upsert(chat)
+            try self.requireSheet(generation)
             self.content.invitationID = chat.id
         }
     }
@@ -34,9 +35,11 @@ extension ShellModel {
     /// Finds out what a pasted or scanned link leads to. Tells the other side nothing.
     public func lookUp(_ text: String) async {
         content.offer = nil
-        await work("Could not open the link") {
+        await work("Could not open the link") { _ in
             guard let link = ConnectLink(text) else { throw ChatFailure.invalidLink }
-            self.content.offer = try await self.current { try await self.backend.offer(for: link) }
+            self.content.offer = try await self.currentSheet {
+                try await self.backend.offer(for: link)
+            }
         }
     }
 
@@ -45,11 +48,12 @@ extension ShellModel {
     /// Connects and opens the chat. A failed start can leave a prepared chat to retry from.
     public func connect(incognito: Bool) async {
         guard let offer = content.offer else { return }
-        let succeeded = await work("Could not connect") {
+        let succeeded = await work("Could not connect") { generation in
             let chat = try await self.current {
                 try await self.backend.connect(offer, incognito: incognito)
             }
             self.upsert(chat)
+            try self.requireSheet(generation)
             self.sheet = nil
             self.select(chat.id)
         }
@@ -60,45 +64,48 @@ extension ShellModel {
 
     public func loadAddress() async {
         await perform("Could not read your address") {
-            self.content.address = try await self.current { try await self.backend.address() }
+            self.content.address = try await self.currentSheet { try await self.backend.address() }
         }
     }
 
     public func createAddress() async {
-        await work("Could not create an address") {
-            self.content.address = try await self.current {
+        await work("Could not create an address") { _ in
+            self.content.address = try await self.currentSheet {
                 try await self.backend.createAddress()
             }
         }
     }
 
-    /// The old address stops working at once, even if the new one cannot be created.
+    /// The old address stops working at once, even if the new one cannot be created. Closing the
+    /// sheet in between does not leave the user without one.
     public func replaceAddress() async {
-        await work("Could not replace the address") {
+        await work("Could not replace the address") { generation in
             try await self.current { try await self.backend.deleteAddress() }
-            self.content.address = nil
-            self.content.address = try await self.current {
-                try await self.backend.createAddress()
-            }
+            if generation == self.sheetGeneration { self.content.address = nil }
+            let address = try await self.current { try await self.backend.createAddress() }
+            try self.requireSheet(generation)
+            self.content.address = address
         }
     }
 
     public func deleteAddress() async {
-        await work("Could not delete the address") {
-            try await self.current { try await self.backend.deleteAddress() }
+        await work("Could not delete the address") { _ in
+            try await self.currentSheet { try await self.backend.deleteAddress() }
             self.content.address = nil
         }
     }
 
     public func set(_ settings: AddressSettings) async {
-        await work("Could not change the address") {
-            self.content.address = try await self.current { try await self.backend.set(settings) }
+        await work("Could not change the address") { _ in
+            self.content.address = try await self.currentSheet {
+                try await self.backend.set(settings)
+            }
         }
     }
 
     public func rotateAddressKeys() async {
-        await work("Could not change the keys") {
-            self.content.address = try await self.current {
+        await work("Could not change the keys") { _ in
+            self.content.address = try await self.currentSheet {
                 try await self.backend.rotateAddressKeys()
             }
         }

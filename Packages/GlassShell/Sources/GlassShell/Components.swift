@@ -115,6 +115,48 @@
         }
     }
 
+    extension View {
+        /// Loads on appearance. Until there is something to show, a spinner covers the screen, or a way
+        /// to try again when the load came back with nothing. The alert has said why.
+        func loading(
+            _ failure: String, isReady: Bool, _ load: @escaping () async -> Void
+        ) -> some View {
+            modifier(Loading(failure: failure, isReady: isReady, load: load))
+        }
+    }
+
+    private struct Loading: ViewModifier {
+        let failure: String
+        let isReady: Bool
+        let load: () async -> Void
+        @State private var attempt = 0
+        @State private var isLoading = true
+
+        func body(content: Content) -> some View {
+            content
+                .overlay {
+                    if !isReady {
+                        if isLoading {
+                            ProgressView()
+                        } else {
+                            ContentUnavailableView {
+                                Label(failure, systemImage: "exclamationmark.triangle")
+                            } actions: {
+                                Button("Try again") { attempt += 1 }
+                                    .shellGlassButton()
+                                    .accessibilityIdentifier("screen.retry")
+                            }
+                        }
+                    }
+                }
+                .task(id: attempt) {
+                    isLoading = true
+                    await load()
+                    isLoading = false
+                }
+        }
+    }
+
     /// Fits the toolbar: a spinner while the model works, otherwise a check mark.
     struct SaveButton: ToolbarContent {
         let model: ShellModel

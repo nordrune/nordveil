@@ -88,9 +88,10 @@
                         leaving
                     }
                 }
-                .overlay { if model.content.group == nil { ProgressView() } }
                 .toolbar { SheetCloseButton() }
-                .task { await model.loadGroup(groupID) }
+                .loading("Could not read the group", isReady: model.content.group != nil) {
+                    await model.loadGroup(groupID)
+                }
                 .question(
                     question == .leave
                         ? "You stop getting messages from this group."

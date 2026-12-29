@@ -106,7 +106,14 @@ public final class ShellModel {
     let backend: any ChatBackend
     let authenticate: Authenticate
     private let waitForCore: @MainActor () async -> Void
+    /// Changes with a purge and with the active profile. Outdates everything about chats.
     private var contentGeneration = 0
+    /// Changes when the sheet does. Outdates what the sheet was reading, but not a change it made.
+    private(set) var sheetGeneration = 0
+    /// Changes when nobody waits for a backup any more.
+    var archiveGeneration = 0
+    /// Holds no result, because that would keep the passphrase in memory.
+    var lastExport: Task<Void, any Error>?
     /// Events that arrive while the list is being read. Nil when they can be applied at once.
     private var backlog: [ChatEvent]?
     private var isLoaded = false
@@ -179,14 +186,14 @@ public final class ShellModel {
         clearSheetContent()
     }
 
-    /// Drops the chats of the current profile, and every answer that is still on its way.
+    /// Drops the chats of the current profile, and every answer about them that is still on its way.
+    /// The open sheet stays, because deleting the active profile goes on in it.
     private func forgetChats() {
         contentGeneration += 1
         isLoaded = false
         backlog = nil
         mustReadAgain = false
         isMarkingRead = false
-        isWorking = false
         conversations = []
         thread = nil
         query = ""
@@ -197,6 +204,8 @@ public final class ShellModel {
 
     private func clearSheetContent() {
         if content.archive != nil { Task { [backend] in await backend.removeArchive() } }
+        sheetGeneration += 1
+        archiveGeneration += 1
         content = SheetContent()
         isWorking = false
     }
@@ -230,6 +239,7 @@ public final class ShellModel {
     func adopt(_ next: ChatProfile?) async {
         forgetChats()
         selection = nil
+        drafts = [:]
         profile = next
         guard next != nil else {
             stage = .needsProfile
@@ -550,14 +560,15 @@ public final class ShellModel {
 
     // MARK: Work
 
-    /// `perform` for a sheet, one operation at a time.
+    /// `perform` for a sheet, one operation at a time. The operation gets the `sheetGeneration` it
+    /// started with, because the sheet may change while it waits.
     @discardableResult
-    func work(_ title: String, _ operation: () async throws -> Void) async -> Bool {
+    func work(_ title: String, _ operation: (Int) async throws -> Void) async -> Bool {
         guard !isWorking else { return false }
-        let generation = contentGeneration
+        let generation = sheetGeneration
         isWorking = true
-        let succeeded = await perform(title, operation)
-        if generation == contentGeneration { isWorking = false }
+        let succeeded = await perform(title) { try await operation(generation) }
+        if generation == sheetGeneration { isWorking = false }
         return succeeded
     }
 
@@ -575,6 +586,26 @@ public final class ShellModel {
         }
         guard generation == contentGeneration else { throw CancellationError() }
         return try result.get()
+    }
+
+    /// `current` for what only the open sheet shows. Use `current` alone for a change whose result
+    /// also belongs in the chat list or the profile, and `requireSheet` before touching the sheet.
+    func currentSheet<Value: Sendable>(
+        _ work: @escaping () async throws -> Value
+    ) async throws -> Value {
+        let generation = sheetGeneration
+        let result: Result<Value, any Error>
+        do {
+            result = .success(try await current(work))
+        } catch {
+            result = .failure(error)
+        }
+        try requireSheet(generation)
+        return try result.get()
+    }
+
+    func requireSheet(_ generation: Int) throws {
+        guard generation == sheetGeneration else { throw CancellationError() }
     }
 
     /// Reports failures under `title`. Nil keeps them quiet.

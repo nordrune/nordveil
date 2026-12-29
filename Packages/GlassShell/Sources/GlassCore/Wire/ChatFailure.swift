@@ -25,7 +25,6 @@ public enum ChatFailure: Error, Equatable, Sendable {
     /// The connection is not in a state where the core does this.
     case notPossibleNow
     case invalidServers(String)
-    case invalidServer
     case network
     case incompatibleGroupLink
     case other(String)
@@ -56,7 +55,6 @@ public enum ChatFailure: Error, Equatable, Sendable {
         case .roleTooLow: "Your role in this group does not allow this."
         case .notPossibleNow: "This is not possible right now. Try again when you are connected."
         case .invalidServers(let problems): problems
-        case .invalidServer: "This is not a valid server address."
         case .network: "The server did not answer. Check your connection and try again."
         case .incompatibleGroupLink: "This group cannot be joined right now."
         case .other(let path): "The core reported an error (\(path))."
