@@ -88,8 +88,14 @@ PY
 fi
 
 # The Nix build of ssh has the post-quantum host key algorithm that the receiver requires.
-ssh_bin=/run/current-system/sw/bin/ssh
-[ -x "$ssh_bin" ] || ssh_bin="$(command -v ssh)"
+ssh_bin=""
+for candidate in /run/current-system/sw/bin/ssh "/etc/profiles/per-user/${USER:-}/bin/ssh"; do
+  if [ -x "$candidate" ]; then
+    ssh_bin="$candidate"
+    break
+  fi
+done
+[ -n "$ssh_bin" ] || ssh_bin="$(command -v ssh)"
 
 echo "=== Uploading $(du -h "$ipa" | cut -f1 | tr -d ' ') to $OTA_SSH_HOST ==="
 COPYFILE_DISABLE=1 tar -C "$EXPORT_PATH" -cf - "$APP_NAME.ipa" manifest.plist meta.json \
