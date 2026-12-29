@@ -2,35 +2,90 @@
 import CoreBridge
 import Foundation
 import GlassCore
+import OSLog
 import Security
 
 /// Where the core keeps its files. Readable after the first unlock, and never in a backup, because
 /// the passphrase does not leave this device either.
 struct CoreStorage {
+    enum Failure: LocalizedError {
+        case missingAppGroup
+        case strayDatabase
+
+        var errorDescription: String? {
+            switch self {
+            case .missingAppGroup:
+                "This build cannot open its App Group, so it was not signed correctly. "
+                    + "Nothing was changed."
+            case .strayDatabase:
+                "There is a chat database outside the App Group. Nothing was changed, because "
+                    + "starting a second one would split your chats."
+            }
+        }
+    }
+
+    private static let folder = "Nordveil"
+    /// The core adds these to the prefix.
+    private static let databaseSuffixes = ["_chat.db", "_agent.db"]
+
     private static var protection: [FileAttributeKey: Any] {
         [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
     }
 
     let root: URL
+    /// Nil only for Simulator builds without entitlements. Fully unsigned ones have no Keychain.
+    let keychainGroup: String?
 
     static func prepare() throws -> CoreStorage {
-        var root = URL.applicationSupportDirectory.appending(path: "Nordveil")
+        var (root, keychainGroup) = try locate()
         try FileManager.default.createDirectory(
             at: root, withIntermediateDirectories: true, attributes: protection)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try root.setResourceValues(values)
-        return CoreStorage(root: root)
+        return CoreStorage(root: root, keychainGroup: keychainGroup)
     }
 
-    /// The core adds `_chat.db` and `_agent.db`.
-    var databasePrefix: String { root.appending(path: "chat").path(percentEncoded: false) }
-
-    var databaseExists: Bool {
-        ["_chat.db", "_agent.db"].contains {
-            FileManager.default.fileExists(atPath: databasePrefix + $0)
+    private static func locate() throws -> (root: URL, keychainGroup: String?) {
+        let group = Bundle.main.object(forInfoDictionaryKey: "AppGroupIdentifier") as? String
+        let container = group.flatMap {
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)
+        }
+        #if targetEnvironment(simulator)
+            let isSimulator = true
+        #else
+            let isSimulator = false
+        #endif
+        let sandbox = URL.applicationSupportDirectory.appending(path: folder)
+        let location = StoreLocation(
+            hasAppGroup: container != nil, isSimulator: isSimulator,
+            sandboxHasDatabase: hasDatabase(in: sandbox))
+        switch location {
+        case .appGroup:
+            guard let container else { throw Failure.missingAppGroup }
+            return (container.appending(path: folder), group)
+        case .sandbox:
+            Logger(subsystem: "com.berserkresults.nordveil", category: "storage")
+                .warning("No App Group in this Simulator build, so the app sandbox is used")
+            return (sandbox, nil)
+        case .missingAppGroup: throw Failure.missingAppGroup
+        case .strayDatabase: throw Failure.strayDatabase
         }
     }
+
+    private static func hasDatabase(in root: URL) -> Bool {
+        databaseSuffixes.contains {
+            FileManager.default.fileExists(atPath: prefix(in: root) + $0)
+        }
+    }
+
+    private static func prefix(in root: URL) -> String {
+        root.appending(path: "chat").path(percentEncoded: false)
+    }
+
+    var databasePrefix: String { Self.prefix(in: root) }
+
+    var databaseExists: Bool { Self.hasDatabase(in: root) }
 
     var paths: CorePaths {
         CorePaths(files: path("files"), temporary: path("temp"), assets: path("assets"))
@@ -68,28 +123,34 @@ enum DatabaseKeychain {
         }
     }
 
-    private static var item: [CFString: Any] {
-        [
+    /// iOS accepts an App Group ID as an access group, without a team prefix or another entitlement.
+    private static func item(in group: String?) -> [CFString: Any] {
+        var item: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: "com.berserkresults.nordveil.database",
             kSecAttrAccount: "passphrase",
         ]
+        if let group { item[kSecAttrAccessGroup] = group }
+        return item
     }
 
-    static func key(databaseExists: Bool) throws -> DatabaseKey {
-        let stored = try read()
-        switch DatabaseKeyPolicy(hasStoredKey: stored != nil, databaseExists: databaseExists) {
+    static func key(for storage: CoreStorage) throws -> DatabaseKey {
+        let item = item(in: storage.keychainGroup)
+        let stored = try read(item)
+        let policy = DatabaseKeyPolicy(
+            hasStoredKey: stored != nil, databaseExists: storage.databaseExists)
+        switch policy {
         case .useStored: return DatabaseKey(stored ?? "")
         case .lost: throw Failure.lostKey
         case .create:
             let created = try random()
-            try add(created)
+            try add(created, as: item)
             return DatabaseKey(created)
         }
     }
 
     /// Nil only when there is no item. Any other status is an error, never a reason for a new key.
-    private static func read() throws -> String? {
+    private static func read(_ item: [CFString: Any]) throws -> String? {
         var query = item
         query[kSecReturnData] = true
         var result: CFTypeRef?
@@ -101,7 +162,7 @@ enum DatabaseKeychain {
         return String(decoding: data, as: UTF8.self)
     }
 
-    private static func add(_ passphrase: String) throws {
+    private static func add(_ passphrase: String, as item: [CFString: Any]) throws {
         var attributes = item
         attributes[kSecValueData] = Data(passphrase.utf8)
         attributes[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly

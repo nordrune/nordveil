@@ -359,6 +359,18 @@ func existingDatabaseNeverGetsANewKey(stored: Bool, exists: Bool, policy: Databa
     #expect(DatabaseKeyPolicy(hasStoredKey: stored, databaseExists: exists) == policy)
 }
 
+@Test(arguments: [
+    (true, false, false, StoreLocation.appGroup), (true, true, false, .appGroup),
+    (true, false, true, .strayDatabase), (true, true, true, .strayDatabase),
+    (false, true, false, .sandbox), (false, true, true, .sandbox),
+    (false, false, false, .missingAppGroup), (false, false, true, .missingAppGroup),
+])
+func databaseNeverSplits(group: Bool, simulator: Bool, stray: Bool, location: StoreLocation) {
+    #expect(
+        StoreLocation(hasAppGroup: group, isSimulator: simulator, sandboxHasDatabase: stray)
+            == location)
+}
+
 @Test func passphraseIsPaddedHex() {
     #expect(DatabaseKeyPolicy.passphrase(from: [0, 10, 255]) == "000aff")
     let long = DatabaseKeyPolicy.passphrase(from: Array(repeating: 1, count: 32))

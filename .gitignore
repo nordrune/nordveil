@@ -2,6 +2,7 @@
 *.xcodeproj
 *.xcworkspace
 Sources/App/Info.plist
+Sources/App/Nordveil.entitlements
 
 # Built from the pinned upstream source (`make core`)
 Vendor/

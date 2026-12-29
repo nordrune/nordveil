@@ -24,11 +24,22 @@ Sources/App            entry point, scene phase, Face ID, Keychain, storage, cor
 
 ### Startup and background
 
-1. `CoreStorage` creates `Application Support/Nordveil`: readable after first unlock, excluded from backups.
+1. `CoreStorage` creates `Nordveil` in the App Group container: readable after first unlock, excluded from backups. See [Storage](#storage).
 2. `DatabaseKeychain` reads the passphrase, or creates 32 random bytes on first launch. A database without its passphrase is an error, never a reason to make a new one.
 3. The store opens with `yesUp`, so newer cores migrate it forward.
 4. File folders and file encryption are set, then `/u` finds the profile, then `/_start` connects. Without a profile the shell shows onboarding.
 5. In the background, `/_app suspend` gives sends 15 seconds to finish. Before the core has started there is nothing to suspend. On return, the reload (`/u`, `/_start`, the chat list) waits for `/_app activate`. The store stays open throughout.
+
+### Storage
+
+The database and its passphrase are shared through one App Group from the first install, so a Notification Service Extension can be added without a migration.
+
+- `APP_GROUP_IDENTIFIER` in `Config/Base.xcconfig` feeds the entitlement and the `AppGroupIdentifier` Info.plist key. An extension needs the same two entries.
+- The App Group ID is also the Keychain access group. iOS allows that without a team prefix or a `keychain-access-groups` entitlement. The query must name the group, because an App Group is never the default one.
+- A device build without its App Group stops with an error. Only a Simulator build without entitlements falls back to `Application Support/Nordveil`, and it logs a warning.
+- `make build` signs ad hoc, so the App Group and the Keychain work in the Simulator. With `CODE_SIGNING_ALLOWED=NO` there is no Keychain at all (`-34018`), so the app runs but the core cannot open a database.
+- A database left in the fallback folder stops a build that has the App Group. `StoreLocation` holds these rules.
+- iOS ends an app that is suspended while it holds a file lock in a shared container. The app stays awake until the core reports that it has suspended, or until iOS ends the background time.
 
 ## Upstream pin
 
@@ -100,7 +111,7 @@ Instant notifications cannot work with an untouched core and our own bundle ID:
 
 `DeliveryMode` hides `instant` until a server exists. Start with periodic refresh and propose the change upstream.
 
-Instant mode also needs a Notification Service Extension that runs a second copy of the core on the shared database. Upstream gives that copy a 512 KB starting heap (the app gets 64 MB) because extensions have little memory. The database then has to live in an App Group from the first release, or users will need a migration later.
+Instant mode also needs a Notification Service Extension that runs a second copy of the core on the shared database. Upstream gives that copy a 512 KB starting heap (the app gets 64 MB) because extensions have little memory. The database and its passphrase already live in an App Group for this (see [Storage](#storage)). The app and the extension still need a handover, so that only one core uses the database at a time.
 
 Do not declare background modes before the feature that uses them ships. App Review rejects unused ones.
 

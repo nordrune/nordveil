@@ -71,6 +71,24 @@ class RepoRules(unittest.TestCase):
         }
         self.assertGreaterEqual(len(preflight.check_project(spec, Path("/nonexistent"))), 3)
 
+    def test_project_needs_the_app_group_in_both_places(self):
+        group = preflight.APP_GROUP
+        target = {
+            "info": {"properties": {"AppGroupIdentifier": group}},
+            "entitlements": {
+                "properties": {"com.apple.security.application-groups": [group]}
+            },
+        }
+
+        def group_problems(app):
+            spec = {"targets": {"App": app}}
+            problems = preflight.check_project(spec, Path("/"))
+            return [p for p in problems if "AppGroup" in p or "App Group" in p]
+
+        self.assertEqual(group_problems(target), [])
+        self.assertEqual(len(group_problems(target | {"entitlements": {}})), 1)
+        self.assertEqual(len(group_problems(target | {"info": {}})), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

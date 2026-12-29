@@ -37,6 +37,7 @@ VIEW_RULES = (
     (re.compile(r"\.glassEffect\(|\bglassEffect\("), "use shellGlassSurface"),
 )
 CORE_SOURCE_SUFFIXES = {".hs", ".cabal", ".patch", ".diff", ".a", ".xcframework"}
+APP_GROUP = "$(APP_GROUP_IDENTIFIER)"
 PLACEHOLDERS = ("com.example.placeholder", "Glass Placeholder")
 
 
@@ -137,6 +138,11 @@ def check_project(spec: dict, root: Path) -> list[str]:
             problems.append("project.yml: UIRequiresFullScreen breaks Duo postures")
         if len(info.get("UISupportedInterfaceOrientations", [])) < 3:
             problems.append(f"project.yml: {name} must support portrait and both landscapes")
+        entitlements = target.get("entitlements", {}).get("properties", {})
+        if APP_GROUP not in entitlements.get("com.apple.security.application-groups", []):
+            problems.append(f"project.yml: {name} needs the App Group {APP_GROUP}")
+        if info.get("AppGroupIdentifier") != APP_GROUP:
+            problems.append(f"project.yml: {name} needs AppGroupIdentifier in its Info.plist")
         text = json.dumps(target)
         if "PRODUCT_BUNDLE_IDENTIFIER" in text or "DEVELOPMENT_TEAM" in text:
             problems.append("project.yml: identity belongs in Config/Base.xcconfig")

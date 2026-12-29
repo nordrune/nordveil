@@ -37,7 +37,7 @@ actor CoreHost: CoreLink {
 
     private func openStore() async throws -> CorePaths {
         let storage = try CoreStorage.prepare()
-        let key = try DatabaseKeychain.key(databaseExists: storage.databaseExists)
+        let key = try DatabaseKeychain.key(for: storage)
         try await session.open(
             CoreStore(path: storage.databasePrefix, key: key, confirmation: .yesUp),
             setUp: { try storage.protect() })

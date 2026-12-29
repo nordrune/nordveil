@@ -61,6 +61,7 @@ targets:
         CFBundleDisplayName: "$(APP_DISPLAY_NAME)"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        AppGroupIdentifier: "$(APP_GROUP_IDENTIFIER)"
         CADisableMinimumFrameDurationOnPhone: true
         NSFaceIDUsageDescription: Unlocks your conversations on this device.
         NSCameraUsageDescription: Scans the QR code of someone you want to connect to.
@@ -81,6 +82,11 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+    entitlements:
+      path: Sources/App/Nordveil.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - "$(APP_GROUP_IDENTIFIER)"
 
 schemes:
   Nordveil:

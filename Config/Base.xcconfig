@@ -5,6 +5,9 @@
 PRODUCT_BUNDLE_IDENTIFIER = com.berserkresults.nordveil
 APP_DISPLAY_NAME = Nordveil
 
+// Holds the database and its passphrase. Changing it after the first install loses both.
+APP_GROUP_IDENTIFIER = group.$(PRODUCT_BUNDLE_IDENTIFIER)
+
 // Keep blank here. Set the team in Config/Local.xcconfig.
 APP_DEVELOPMENT_TEAM =
 DEVELOPMENT_TEAM = $(APP_DEVELOPMENT_TEAM)
