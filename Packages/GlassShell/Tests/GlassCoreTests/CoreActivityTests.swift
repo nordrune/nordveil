@@ -11,12 +11,15 @@ private let refusal = Data(
 /// Fails a wait that never ends instead of hanging the run.
 @MainActor
 private func finishes(_ work: Task<Void, Never>) async -> Bool {
+    let (done, finish) = AsyncStream<Void>.makeStream()
+    finish.finishAtDeadline()
     var isDone = false
     Task {
         await work.value
         isDone = true
+        finish.finish()
     }
-    for _ in 0..<2_000 where !isDone { try? await Task.sleep(for: .milliseconds(1)) }
+    for await _ in done {}
     return isDone
 }
 
@@ -188,10 +191,7 @@ private struct Rig {
             await rig.verbs(after: before) == [ScriptedLink.reopen, ScriptedLink.reopen])
 
         rig.model.retry()
-        for _ in 0..<2_000 where rig.model.stage != .ready {
-            try? await Task.sleep(for: .milliseconds(1))
-        }
-        #expect(rig.model.stage == .ready)
+        #expect(await rig.model.settle { rig.model.stage == .ready })
         #expect(
             await rig.verbs(after: before + 2) == [
                 ScriptedLink.reopen, "/_app activate", "/u", "/_start main=on", "/_get chats",

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import Dispatch
 import Foundation
+import Observation
 
 @testable import GlassCore
 
@@ -156,12 +158,23 @@ extension ShellModel {
             authenticate: authenticate)
     }
 
-    /// Waits for work the model started on its own, and fails the test instead of hanging.
+    /// Waits for work the model started on its own, and fails the test instead of hanging. Checks
+    /// again after each change to what `condition` read.
     func settle(until condition: () -> Bool) async -> Bool {
-        for _ in 0..<2_000 {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(1))
+        let (changes, change) = AsyncStream<Void>.makeStream()
+        change.finishAtDeadline()
+        change.yield()
+        for await _ in changes {
+            if withObservationTracking(condition, onChange: { change.yield() }) { return true }
         }
         return condition()
+    }
+}
+
+extension AsyncStream<Void>.Continuation {
+    /// Ends a wait that would never end. The suite trait `.timeLimit` crashes the test runner of
+    /// Swift 6.4.2 on Linux.
+    func finishAtDeadline() {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 10) { finish() }
     }
 }
