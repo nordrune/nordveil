@@ -1,0 +1,12 @@
+{
+  "pins": [],
+  "workarounds": [
+    {
+      "id": "ghc-9.6.3-small-address-space-patch",
+      "where": "docs/ARCHITECTURE.md",
+      "reason": "the Mac compiles GHC 9.6.3 with GHC's fix for #23385, because 9.6.3 does not build with --disable-large-address-space; drop the --patch once UPSTREAM.json pins a GHC that contains the fix",
+      "added": "2026-12-29",
+      "review_after": "2027-03-01"
+    }
+  ]
+}

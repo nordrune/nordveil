@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Sourced by the mac-*.sh scripts from the repo root.
+# Sourced by the mac-*.sh scripts from the repo root, and by sync-upstream-core.sh.
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -8,9 +8,37 @@ require_macos() {
   [ "$(uname -s)" = Darwin ] || die "$0 needs macOS with Xcode"
 }
 
+# GHC's default runtime reserves 256 GiB of address space at launch. macOS and the Simulator allow
+# that, but a physical iPhone ends the app.
+require_small_address_space_ghc() {
+  local dir header=""
+  for dir in $(ghc-pkg field rts include-dirs --simple-output); do
+    [ -f "$dir/ghcautoconf.h" ] || continue
+    header="$dir/ghcautoconf.h"
+    if grep -Eq '^[[:space:]]*#[[:space:]]*define[[:space:]]+USE_LARGE_ADDRESS_SPACE[[:space:]]+1([^0-9]|$)' "$header"; then
+      die "this GHC reserves 256 GiB at launch, which iOS rejects: build it with" \
+        "--disable-large-address-space (see docs/ARCHITECTURE.md, Build the core)"
+    fi
+  done
+  [ -n "$header" ] || die "no ghcautoconf.h in the include-dirs of the rts package (ghc-pkg field rts include-dirs)"
+}
+
+# awk reads all of nm's output. An early exit, as with grep -q, would fail the pipe and hide a match.
+require_small_address_space_library() {
+  local symbols
+  symbols="$(nm -gU "$1" | awk '
+    $NF == "_mblock_address_space" || $NF == "_osReserveHeapMemory" { print $NF }' | sort -u | paste -sd ' ' -)" \
+    || die "nm cannot read $1"
+  [ -z "$symbols" ] || die "$1 reserves 256 GiB at launch, which iOS rejects ($symbols):" \
+    "run make core with a small-address-space GHC 9.6.3 (see docs/ARCHITECTURE.md, Build the core)"
+}
+
 # A deployed app without the core would open to an empty shell.
 require_core() {
+  local library=Vendor/UpstreamCore.xcframework/ios-arm64/libUpstreamCore.a
   [ -f Vendor/UpstreamCore.xcframework/Info.plist ] || die "the core is not built: run make core"
+  [ -f "$library" ] || die "the core has no device slice: run make core"
+  require_small_address_space_library "$library"
 }
 
 # The team stays out of tracked files. Xcode reads the same line through Config/Base.xcconfig.

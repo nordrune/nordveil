@@ -68,12 +68,12 @@ So the core has to be built from source on a Mac.
 
 `make core` runs `scripts/sync-upstream-core.sh build`:
 
-1. Checks for an Apple Silicon Mac with the exact GHC and cabal versions in the pin.
+1. Checks for an Apple Silicon Mac with the exact GHC and cabal versions in the pin, and for a GHC runtime with a small address space.
 2. Fetches only the pinned tag and stops if it no longer resolves to the pinned commit.
 3. Stops if the checkout has any local change, or if a file listed under `sha256` differs.
 4. Runs upstream's own `build-core.sh` and `prepare-libs.sh`, with a private home directory so your Downloads folder stays untouched.
 5. Checks again that the source is unchanged.
-6. Compiles upstream's two shims, merges the archives, and creates `Vendor/UpstreamCore.xcframework`.
+6. Compiles upstream's two shims, merges the archives, stops if the runtime inside still has a large address space, and creates `Vendor/UpstreamCore.xcframework`.
 7. Writes `Vendor/PROVENANCE.txt` with the commit, tool versions, and hashes.
 
 Setup on the Mac:
@@ -84,6 +84,24 @@ ghcup install ghc 9.6.3 && ghcup set ghc 9.6.3
 ghcup install cabal 3.10.2.0 && ghcup set cabal 3.10.2.0
 cabal update
 ```
+
+The stock GHC only bootstraps the one that builds the core. By default the GHC runtime reserves 256 GiB of address space at launch (`USE_LARGE_ADDRESS_SPACE`). macOS and the Simulator allow it, but a physical iPhone refuses, and the app exits in `hs_init_ghc` before any Swift runs. Upstream's Nix build sets `smallAddressSpace` for the same reason, so build GHC 9.6.3 again without the reservation:
+
+```sh
+SDK="$(xcrun --sdk macosx --show-sdk-path)"
+ghcup compile ghc -v 9.6.3 -b 9.6.3 --hadrian -f perf --docs none \
+  --patch https://gitlab.haskell.org/ghc/ghc/-/commit/593c211b55a9d2b51662a0ec6c6b639423a7afcf.patch \
+  -o 9.6.3-ios -- \
+  --disable-large-address-space --with-system-libffi \
+  --with-ffi-includes="$SDK/usr/include/ffi" --with-ffi-libraries="$SDK/usr/lib" \
+  --with-intree-gmp
+ghcup set ghc 9.6.3-ios
+```
+
+- This needs `autoconf`, `automake`, `gnumake`, `alex`, and `happy` on the `PATH`. Homebrew has no `alex` or `happy`.
+- The patch is GHC's own fix for [#23385](https://gitlab.haskell.org/ghc/ghc/-/issues/23385). Without it, 9.6.3 does not compile with `--disable-large-address-space`. It moves `ACQUIRE_ALLOC_BLOCK_SPIN_LOCK` from `Storage.h` to `HeapAlloc.h`.
+- The flag and the patch change the compiler on the Mac. The core source stays untouched.
+- `make device` and `make ota` check the library in `Vendor/` again before they build, so an old core from the stock GHC stops them. `SKIP_BUILD=1` uploads the last export without this check.
 
 `make gen` links the core when `Vendor/` has it. Without it, `UpstreamCore.makeTransport()` returns nil and the app still builds.
 
@@ -96,6 +114,7 @@ cabal update
 ### 1. Building the core on a current Mac
 
 - Upstream builds with GHC 9.6.3 and works around older macOS SDK transitions (`use-macos26-sdk.sh`). On Xcode 27.3, `make core` succeeds directly with the default SDK and `MACOSX_DEPLOYMENT_TARGET=15.0`.
+- The stock GHC 9.6.3 builds a core that runs in the Simulator and crashes at launch on a physical iPhone. It has to be compiled with a small address space first (see [Build the core](#build-the-core)).
 - If a future Xcode breaks the Haskell build, install an older Xcode beside the current one and set `DEVELOPER_DIR` for `make core` only.
 - The Simulator slice is arm64 only.
 

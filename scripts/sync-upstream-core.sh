@@ -18,7 +18,8 @@ for key in sys.argv[2].split("."):
     value = value[key]
 print(value)' "$root/UPSTREAM.json" "$1"
 }
-die() { echo "error: $*" >&2; exit 1; }
+# shellcheck source=scripts/mac-common.sh
+source "$root/scripts/mac-common.sh"
 
 repo="$(pin repo)"
 tag="$(pin tag)"
@@ -51,11 +52,12 @@ require_toolchain() {
   local want_ghc want_cabal formula
   want_ghc="$(pin linkage.ghc)"
   want_cabal="$(pin linkage.cabal)"
-  for tool in git ghc cabal brew xcodebuild libtool zip; do
+  for tool in git ghc ghc-pkg cabal brew xcodebuild libtool nm zip; do
     command -v "$tool" >/dev/null || die "missing $tool (see docs/ARCHITECTURE.md, Build the core)"
   done
   [ "$(ghc --numeric-version)" = "$want_ghc" ] \
-    || die "need GHC $want_ghc: ghcup install ghc $want_ghc && ghcup set ghc $want_ghc"
+    || die "need GHC $want_ghc with a small address space (see docs/ARCHITECTURE.md, Build the core)"
+  require_small_address_space_ghc
   [ "$(cabal --numeric-version)" = "$want_cabal" ] \
     || die "need cabal $want_cabal: ghcup install cabal $want_cabal && ghcup set cabal $want_cabal"
   for formula in openssl@3 libffi gmp; do
@@ -89,6 +91,7 @@ pack_slice() {
   xcrun libtool -static -o "$out/libUpstreamCore.a" \
     "$libs"/libgmp.a "$libs"/libffi.a "$libs"/libgmpxx.a "$libs"/libHSsimplex-chat-*.a \
     "$out/hs_init.o" "$out/objc.o"
+  require_small_address_space_library "$out/libUpstreamCore.a"
 }
 
 build() {
@@ -134,6 +137,7 @@ MAP
   {
     echo "upstream: $repo $tag $commit"
     echo "ghc: $(ghc --numeric-version), cabal: $(cabal --numeric-version)"
+    echo "ghc-rts: small-address-space"
     xcodebuild -version
     brew list --versions openssl@3 libffi gmp
     (cd "$root/Vendor" && find UpstreamCore.xcframework -type f -print0 | sort -z | xargs -0 shasum -a 256)
