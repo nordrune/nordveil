@@ -52,6 +52,13 @@ Found by running v7.1.10. Check these again when the pin moves.
 - `/_public group` answers before any relay is active, and nobody can join until one is. A relay that fails later sends no event, so `/_get relays` is read again until all have settled. If a relay refuses at once, the core deletes the channel again.
 - The owner of a channel posts with `#<id>(as_group=on)`. The link of a channel cannot be changed or deleted.
 - After its file was deleted from this device, a message still reports it as complete. `/_forward` would then send it without the file, so `CoreHost.hasFiles` is asked first.
+- `/_update item` takes a new kind of content as well as new text. A video that is edited as plain text loses its picture for everyone, without an error. `Message.content` therefore keeps the recorded `msgContent`, and an edit changes only its `text`. An empty caption is fine.
+- The core lets the text of a voice message be edited. Upstream's apps do not offer that, and neither does this one.
+- A voice message where it is not allowed is a `commandError` (`feature not allowed Voice messages`). Voice has its own preference, and the one for files does not matter for it. Notes take voice messages and videos.
+- `/_db import` overwrites the store it is sent to before it looks at the archive, and never checks a passphrase. Afterwards that core does not start again, so a new one has to open the store.
+- `/_db import` reports success for an archive with damaged bytes, and the database then opens. `/_db encryption` reports success for such a database too. Only `/sql chat PRAGMA cipher_integrity_check` (and `/sql agent …`) finds the bad page.
+- `/_db encryption` with the same old and new passphrase does nothing, so it proves nothing about the database.
+- After `chat_reopen_store` and `/_app activate`, `/_start` answers `chatRunning`, and what was sent meanwhile arrives within a second when the servers answer.
 - A cancelled download goes back to `rcvInvitation` and keeps its `fileSource`, so only the status says whether a file is here. The first `rcvFileStart` reports 0 of 1.
 
 ### Photos and files
@@ -60,11 +67,17 @@ The core encrypts every attachment with its own key, and this app only passes na
 
 - **Send a photo:** the picker's bytes stay in memory. `chat_resize_image` makes a JPEG or PNG of at most 255 KB and `chat_resize_image_uri` the preview inside the message. Both start from the pixels, so location and camera data are gone. `chat_write_file` encrypts the photo into the core's `files` folder.
 - **Send a file:** `chat_encrypt_file` reads the picked file and writes the encrypted one. The limit is 1 GB.
+- **Send a voice message:** `AVAudioRecorder` writes AAC in an `.m4a` (16 kHz, mono, 32 kbit/s, at most 5 minutes, like upstream) into a capture folder. `chat_encrypt_file` encrypts it as soon as the recording stops, and the raw file is deleted whether that worked or not. A phone call ends the recording and keeps it.
+- **Send a video:** the picked or recorded movie is copied into a capture folder and exported as a 640x480 MP4 without location and camera data (`AVMetadataItemFilter.forSharing`). Its first picture becomes the preview, like that of a photo. Both raw files are deleted after encryption.
+- **Capture folders** are `TemporaryExports` in `tmp/capture` with complete protection. A purge and the next launch empty them, together with everything the system's camera and pickers left in `tmp`.
 - **Before sending**, `ShellModel.attachment` holds the encrypted file. Removing it, leaving the chat, or a purge deletes that file, unless the core has accepted it.
-- **Receive:** nothing is downloaded on its own, unless the user turns on small photos (up to 510 KB, upstream's limit). That never approves a server: a photo on unknown servers waits for a tap. The preview shows first, a tap sends `/freceive`, and another one `/fcancel`. When the file is on servers the user never chose and nothing hides the IP address, the core refuses with `fileNotApproved` and the app asks.
+- **Receive:** nothing is downloaded on its own, unless the user turns that on. Then small photos and voice messages (up to 510 KB) and videos (up to 1 MB) do, which are upstream's limits. That never approves a server: a file on unknown servers waits for a tap. The preview shows first, a tap sends `/freceive`, and another one `/fcancel`. When the file is on servers the user never chose and nothing hides the IP address, the core refuses with `fileNotApproved` and the app asks.
 - **Delete all files:** empties the core's `files` folder for all profiles and never touches the database. The folder itself stays.
 - **Profile pictures:** cropped to a square, and made again by the core from the pixels like a photo (`chat_resize_image_uri`, 12,500 characters). `ShellModel` keeps at most 120 decoded ones.
 - **Look at a photo:** `chat_read_file` decrypts into memory, and nothing is written. `ShellModel` keeps the decoded pictures, at most 60 and only of the open chat. A photo above 20 MB opens as a file.
+- **Play a voice message:** `chat_read_file` decrypts it into memory, and `AVAudioPlayer` plays it from there. There is one player. Closing the chat, a purge, another voice message, a recording, or a video stops it and drops the sound. Pulling out the headphones pauses it.
+- **Play a video:** the viewer plays a copy from `TemporaryExports`, like an opened file. References to other files or servers inside the movie are never followed, and there is no picture in picture.
+- **Files of other apps:** a restored backup can hold files that were never encrypted (`fileSource` without `cryptoArgs`). They are read as they are.
 - **Open or share a file:** `chat_decrypt_file` writes a copy for the viewer and other apps. `TemporaryExports` gives each a folder in `tmp/export` with complete protection, and deletes it when the sheet closes, on a purge, and at launch. One that is still being written is deleted as soon as it is done. The viewer shows only kinds that cannot load anything from a server (`FileName.hasSafePreview`). The others can be shared.
 
 ### App settings
@@ -101,6 +114,36 @@ The database and its passphrase are shared through one App Group from the first 
 - A database left in the fallback folder stops a build that has the App Group. `StoreLocation` holds these rules.
 - iOS ends an app that is suspended while it holds a file lock in a shared container (`0xdead10cc`). `/_app suspend` alone does not prevent that, because the core's cleanup and late commands still write to the chat database. So the app stays awake until the store is closed.
 - Closing the store keeps the controller, its events, and the key (`keepKey`), so the event loop runs on and reopening needs no Keychain. `CoreSession` refuses commands until then and runs store calls one at a time, because the core does not guard against two at once.
+
+### Restoring a backup
+
+The core's import destroys the store it runs in, so it never runs in the live one. `ArchiveImport` has the steps, `StagedStore` the folders, and `CoreHost` the second core.
+
+1. The archive is read through `NSFileCoordinator` and copied into `Nordveil-import`, beside the live store. A file that cannot be read or is no ZIP ends it here.
+2. The live core stops (`/_app suspend 0`) and closes its store. Nothing writes to it from now on.
+3. A second core opens an empty store in `Nordveil-import/store` and imports the archive there.
+4. A new core opens the result with the passphrase of the backup. Every page of both databases is checked, and only then is the passphrase changed to the one of this device.
+5. A third core opens it with that passphrase, checks the structure, and looks for a profile.
+6. The old core is dropped, and `renamex_np(RENAME_SWAP)` exchanges the two folders in one step. The live place holds a complete store at every moment.
+7. The new store opens in its place, and only then is the old one deleted. If it does not open, the folders are exchanged back.
+
+- Any failure before step 6 reopens the old store, and the chats go on as if nothing had happened.
+- The Keychain does not change. Replacing its passphrase could not happen in the same step as the folders, and ending the app in between would lock the user out.
+- Leaving the app gives up, because no database may stay open in the background. The screen stays on meanwhile, so the phone does not lock itself.
+- What was unpacked is deleted at the end, on every failure, and at launch. A staged store that is left over goes when the live one has opened.
+- With a profile on this device, the user confirms the loss and then Face ID or the passcode. On the first screen there is nothing to lose.
+- The network settings are part of the backup, and the screen says so.
+- A damaged attachment is not found here. It fails when someone opens it, because each file has its own signature.
+
+### Background refresh
+
+`UIBackgroundModes` has `fetch`, and `BGTaskSchedulerPermittedIdentifiers` the one task (`APP_REFRESH_TASK`). It is requested when the app goes to the background and at the start of each round, never sooner than 20 minutes.
+
+- `BackgroundRefresh` opens the store, wakes and starts the core, and listens until nothing has come for 6 seconds, at most 15. Then the notifications go out, `/_app suspend 0` stops the core, the store closes, and only then does iOS hear that the task is done.
+- The expiration handler does the same, and blocks until the store is closed.
+- Opening the app during a round keeps the core running. The round ends without notifications, and the shell reads the chats.
+- During a round `EventRouter` keeps the events away from the shell. Otherwise decrypted messages would wait in its queue.
+- The Simulator has no scheduler. On a phone, pause in the debugger and call `_simulateLaunchForTaskWithIdentifier:`.
 
 ## Upstream pin
 
@@ -190,7 +233,7 @@ Instant notifications cannot work with an untouched core and our own bundle ID:
 | Own notification server | Instant | Two source changes (server constants and the core's server list), a public server to run, and an APNs key. Breaks the untouched-core rule |
 | Configurable upstream | Instant, core still untouched | Upstream has to accept the change, and we still run a server |
 
-`DeliveryMode` hides `instant` until a server exists. Start with periodic refresh and propose the change upstream.
+`DeliveryMode` hides `instant` until a server exists. Periodic refresh is built (see [Background refresh](#background-refresh)) and off by default. The next step is to propose the change upstream.
 
 Instant mode also needs a Notification Service Extension that runs a second copy of the core on the shared database. Upstream gives that copy a 512 KB starting heap (the app gets 64 MB) because extensions have little memory. The database and its passphrase already live in an App Group for this (see [Storage](#storage)). The app and the extension still need a handover, so that only one core uses the database at a time.
 
@@ -210,7 +253,7 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 
 - `PrivacyGate` covers content as soon as the scene is not active, and drops decrypted content from memory in the background.
 - With the lock on, returning after the chosen delay (30 seconds by default) needs Face ID or the passcode. A failed scan never prompts again on its own.
-- `UserDefaults` holds four settings and nothing else: the lock, its delay in seconds, incognito by default, and whether messages show their status.
+- `UserDefaults` holds six settings and nothing else: the lock, its delay in seconds, incognito by default, whether messages show their status, whether notifications are on, and what they show.
 - Switching or deleting a profile drops its chats and every late answer, like a purge. It also drops unsent drafts, which a purge keeps.
 - Closing or changing a sheet outdates what it was still reading (`sheetGeneration`). A change it already sent still reaches the chat list.
 - A backup needs Face ID or the passcode each time. The core writes it to the temporary folder, encrypted with the database passphrase from the Keychain, which the shell shows beside it. The file is deleted when the screen closes, on a purge, and at launch. Leaving while the prompt or the export is still running abandons it, and the finished file is deleted at once.
@@ -221,7 +264,10 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 - Trackers are removed from web links (`LinkCleaner`) in text that is sent, copied, or shared. The part after `#` never changes, because it holds the keys of connection links.
 - Decoded pictures, profile pictures, search results, tags, the open photo, message info, and a waiting attachment go with a purge too. The photo is shared from memory.
 - Unsent drafts are the exception: `ShellModel` keeps them in memory through a purge, so switching apps does not lose text. An explicit **Lock now** discards them.
-- `AlertContent` limits what message text reaches the system's notification store, outside the app's own memory.
+- `AlertContent` limits what message text reaches the system's notification store, outside the app's own memory. By default a notification says only that there is something new, not even from how many chats. With messages hidden in the chat list, notifications never show them either. Disappearing messages and hidden text never show. Opening the app removes all notifications.
+- There are no link previews. Making one means asking a stranger's server from this device, past the proxy and private routing of the core, and showing it the IP address. Received previews are not shown either. This stays so unless the core can fetch them through its own proxy.
+- A backup is copied and unpacked with complete protection, and its passphrase stays in memory.
+- Recordings and raw videos exist only until they are encrypted. See [Photos and files](#photos-and-files).
 - Swift cannot reliably wipe strings from memory. Purging releases them and no more.
 - The cover is an overlay, and sheets sit above the root view. Every sheet gets its own through `privacyShield`. A purge also closes the open sheet.
 
@@ -244,13 +290,10 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 
 ## Not built yet
 
-- Notifications, and any delivery while the app is closed.
-- Recording voice messages and sending videos as videos. Received ones open in the file viewer.
-- Editing the caption of a photo or file.
-- Link previews.
+- Instant notifications, and opening a chat from a notification.
 - Adding relays to a channel, and running one's own.
 - Calls. The preference can be set, because it tells contacts what to expect.
-- Restoring a backup, and choosing the database passphrase.
+- Choosing the database passphrase.
 - Hidden profiles, and verifying group members.
 - A screen for the server operators' conditions of use, which upstream's app shows during onboarding. The core does not enforce them.
 
