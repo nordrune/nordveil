@@ -15,7 +15,10 @@
         var body: some View {
             NavigationStack {
                 ScreenList(title: "Message") {
-                    if let info = model.content.message { sections(info) }
+                    if let info = model.content.message {
+                        sections(info)
+                        DatabaseIDSection(model: model, title: "Message ID", id: messageID)
+                    }
                 }
                 .toolbar { SheetCloseButton() }
                 .loading("Could not read the message", isReady: model.content.message != nil) {

@@ -38,7 +38,13 @@ xcodebuild archive \
   -allowProvisioningUpdates \
   CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" \
   COMPILER_INDEX_STORE_ENABLE=NO \
+  OTA_CONDITIONS= OTA_META_URL= OTA_COMMIT= \
   "${ASC_AUTH_ARGS[@]}" 2>&1 | run_beautify
+
+app="$ARCHIVE_PATH/Products/Applications/$APP_NAME.app"
+info="$app/Info.plist"
+[ -z "$(plist_value "$info" OTA_META_URL)" ] || die "the archive names a private update page"
+! grep -q itms-services "$app/$APP_NAME" || die "the archive contains the personal updater"
 
 echo "=== Uploading to App Store Connect ==="
 xcodebuild -exportArchive \
@@ -47,6 +53,5 @@ xcodebuild -exportArchive \
   -allowProvisioningUpdates \
   "${ASC_AUTH_ARGS[@]}" 2>&1 | run_beautify
 
-info="$ARCHIVE_PATH/Products/Applications/$APP_NAME.app/Info.plist"
 echo "ok: uploaded $(plist_value "$info" CFBundleShortVersionString)" \
   "($(plist_value "$info" CFBundleVersion)). Processing takes a few minutes."

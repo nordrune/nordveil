@@ -28,6 +28,7 @@
                         servers(details)
                         thisChat(details)
                         maintenance(details)
+                        DatabaseIDSection(model: model, title: "Contact ID", id: contactID)
                     }
                 }
                 .toolbar { SheetCloseButton() }

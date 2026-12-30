@@ -39,6 +39,16 @@ class SwiftRules(unittest.TestCase):
                 self.assertTrue(preflight.check_swift(VIEW, HEADER + code))
         self.assertEqual(preflight.check_swift(VIEW, HEADER + ".padding(.top, Space.md)"), [])
 
+    def test_updater_is_compiled_out_of_public_builds(self):
+        code = 'let link = "itms-services://?action=download-manifest"\n'
+        self.assertTrue(preflight.check_swift("A.swift", HEADER + code))
+        self.assertTrue(
+            preflight.check_swift("A.swift", HEADER + f"#if PERSONAL_OTA\n#endif\n{code}")
+        )
+        self.assertEqual(
+            preflight.check_swift("A.swift", HEADER + f"#if PERSONAL_OTA\n{code}#endif\n"), []
+        )
+
     def test_requires_license_header(self):
         self.assertTrue(preflight.check_swift("A.swift", "let a = 1"))
 
@@ -51,6 +61,14 @@ class RepoRules(unittest.TestCase):
         }
         self.assertEqual([len(x) for x in preflight.check_identity(config, False)], [0, 1])
         self.assertEqual([len(x) for x in preflight.check_identity(config, True)], [1, 0])
+
+    def test_updater_settings_stay_local(self):
+        config = {"APP_DISPLAY_NAME": "A", "PRODUCT_BUNDLE_IDENTIFIER": "org.a"}
+        empty = dict.fromkeys(preflight.UPDATER_SETTINGS, "")
+        self.assertEqual(preflight.check_identity(config | empty, True), ([], []))
+        for setting in preflight.UPDATER_SETTINGS:
+            with self.subTest(setting):
+                self.assertTrue(preflight.check_identity(config | {setting: "x"}, True)[0])
 
     def test_rejects_private_addresses(self):
         for octets in ((10, 0, 0, 1), (172, 16, 0, 1), (172, 31, 9, 9), (192, 168, 1, 20)):

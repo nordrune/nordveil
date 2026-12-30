@@ -413,8 +413,22 @@ public actor ChatClient: ChatBackend {
         mustActivate = false
     }
 
-    public func version() async throws -> String {
-        try await ask(.version, VersionReply.self).versionInfo.version
+    public func version() async throws -> VersionInfo {
+        try await ask(.version, VersionReply.self).versionInfo
+    }
+
+    /// Never while the chats are being moved or copied, because a command could start the core then.
+    public func runRawCommand(_ command: String) async throws -> String {
+        try await requireStore()
+        guard exporting == nil, importing == nil else { throw ChatFailure.notPossibleNow }
+        let reply = try await link.exchange(command)
+        // A core that was stopped here must not be suspended later. See `isRunning`.
+        if (try? WireReply.decode(StoppedReply.self, from: reply)) != nil {
+            isRunning = false
+        } else if (try? WireReply.decode(StartedReply.self, from: reply)) != nil {
+            isRunning = true
+        }
+        return String(decoding: reply, as: UTF8.self)
     }
 
     // MARK: Chats

@@ -35,12 +35,25 @@ struct UsersReply: WireBody {
     let users: [Info]
 }
 
+struct StoppedReply: WireBody {
+    static let tags: Set = ["chatStopped"]
+}
+
+struct StartedReply: WireBody {
+    static let tags: Set = ["chatStarted", "chatRunning"]
+}
+
 struct VersionReply: WireBody {
-    struct Info: Decodable {
-        let version: String
-    }
     static let tags: Set = ["versionInfo"]
-    let versionInfo: Info
+    let versionInfo: VersionInfo
+}
+
+extension VersionInfo: Decodable {
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        self.init(
+            core: try fields.value("version"), simplexmq: try fields.optional("simplexmqVersion"))
+    }
 }
 
 struct ChatsReply: WireBody {

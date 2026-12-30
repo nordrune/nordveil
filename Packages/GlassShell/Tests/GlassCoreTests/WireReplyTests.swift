@@ -19,7 +19,7 @@ private func failure(_ json: Data) -> ChatFailure? {
     #expect(user.profile.userID == 1 && user.profile.isActive)
     #expect(user.profile.names == ProfileNames(displayName: "bob", fullName: "Bob Test"))
     let version = try WireReply.decode(VersionReply.self, from: Fixture.reply("/version"))
-    #expect(version.versionInfo.version == "7.1.7.0")
+    #expect(version.versionInfo == VersionInfo(core: "7.1.7.0", simplexmq: "7.1.1.1"))
 }
 
 @Test func freshProfileShowsOnlyNotes() throws {

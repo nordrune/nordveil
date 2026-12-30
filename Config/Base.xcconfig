@@ -15,4 +15,11 @@ APP_REFRESH_TASK = $(PRODUCT_BUNDLE_IDENTIFIER).refresh
 APP_DEVELOPMENT_TEAM =
 DEVELOPMENT_TEAM = $(APP_DEVELOPMENT_TEAM)
 
+// The self-updater of personal builds. All of it stays empty here, so a public build has no trace of
+// the updater and no private address. See Config/Local.xcconfig.example.
+OTA_CONDITIONS =
+OTA_META_URL =
+OTA_COMMIT =
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) $(OTA_CONDITIONS)
+
 #include? "Local.xcconfig"

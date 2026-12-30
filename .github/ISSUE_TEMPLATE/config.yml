@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/nordrune/nordveil/security/advisories/new
+    about: Use private vulnerability reporting. Never open a public issue for it. See SECURITY.md.
+  - name: Problems with the SimpleX core, protocols, or servers
+    url: https://github.com/simplex-chat/simplex-chat/issues
+    about: Nordveil uses the upstream core unchanged. Report it there if the official app has the problem too.

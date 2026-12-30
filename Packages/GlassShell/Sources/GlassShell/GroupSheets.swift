@@ -97,6 +97,7 @@
                         members(details)
                         if details.access.canInvite, !candidates.isEmpty { invite }
                         leaving
+                        DatabaseIDSection(model: model, title: "Group ID", id: groupID)
                     }
                 }
                 .toolbar { SheetCloseButton() }

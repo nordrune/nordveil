@@ -8,9 +8,12 @@
         @State private var metrics = LayoutMetrics.initial
         /// Stays true until a closing sheet is gone, because UIKit drops an alert over one.
         @State private var isCovered = false
+        private let settingsAccessory: AnyView?
 
-        public init(model: ShellModel) {
+        /// `settingsAccessory` floats over the end of the settings.
+        public init(model: ShellModel, settingsAccessory: AnyView? = nil) {
             self.model = model
+            self.settingsAccessory = settingsAccessory
         }
 
         public var body: some View {
@@ -83,7 +86,7 @@
             case .newChannel: NewChannelSheet(model: model)
             case .tags(let id): TagsSheet(model: model, chatID: id)
             case .servers: ServersSheet(model: model)
-            case .settings: SettingsSheet(model: model)
+            case .settings: SettingsSheet(model: model, accessory: settingsAccessory)
             case .contact(let id): ContactSheet(model: model, contactID: id)
             case .group(let id): GroupSheet(model: model, groupID: id)
             case .message(let id): MessageInfoSheet(model: model, messageID: id)

@@ -1,5 +1,7 @@
 # Contributing
 
+Built and maintained primarily for my own use. Issues and PRs are welcome. I fix what fits my goals and cannot promise merges, timelines, or ongoing support.
+
 Read [AGENTS.md](AGENTS.md) for the hard boundaries and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the parts fit.
 
 1. Run `make check` before every commit. Linux needs Nix with flakes enabled.

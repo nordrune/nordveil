@@ -30,7 +30,8 @@ actor SampleBackend: ChatBackend {
 
     func start() async throws -> ChatProfile? { users.first { $0.userID == activeID } }
 
-    func version() async throws -> String { throw Self.unavailable }
+    func version() async throws -> VersionInfo { throw Self.unavailable }
+    func runRawCommand(_ command: String) async throws -> String { throw Self.unavailable }
     func conversations() async throws -> [Conversation] { chats }
 
     func page(

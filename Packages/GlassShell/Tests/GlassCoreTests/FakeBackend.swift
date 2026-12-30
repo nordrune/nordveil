@@ -151,7 +151,11 @@ actor FakeBackend: ChatBackend {
         return created
     }
 
-    func version() async throws -> String { "7.1.7.0" }
+    func version() async throws -> VersionInfo { VersionInfo(core: "7.1.7.0") }
+    func runRawCommand(_ command: String) async throws -> String {
+        try await record(.change("raw \(command)"))
+        return #"{"result":"\#(command)"}"#
+    }
 
     func conversations() async throws -> [Conversation] {
         let snapshot = list

@@ -11,6 +11,7 @@ struct NordveilApp: App {
     private static let lockDelayKey = "lockDelaySeconds"
     private static let incognitoKey = "incognitoByDefault"
     private static let routingKey = "showsMessageStatus"
+    private static let developerKey = "showsDeveloperOptions"
     private static let deliveryKey = "deliveryMode"
     private static let alertPreviewKey = "alertPreview"
     private static let listWidthKey = "chatListWidth"
@@ -53,6 +54,7 @@ struct NordveilApp: App {
             lockDelay: lockDelay ?? .standard,
             incognitoByDefault: defaults.bool(forKey: Self.incognitoKey),
             showsRouting: defaults.bool(forKey: Self.routingKey),
+            showsDeveloperOptions: defaults.bool(forKey: Self.developerKey),
             alerts: alerts,
             split: SplitState(
                 preferredWidth: (defaults.object(forKey: Self.listWidthKey) as? Double)
@@ -84,9 +86,17 @@ struct NordveilApp: App {
             }
     }
 
+    private var root: ShellRootView {
+        #if PERSONAL_OTA
+            ShellRootView(model: model, settingsAccessory: AnyView(PersonalUpdatePill()))
+        #else
+            ShellRootView(model: model)
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
-            ShellRootView(model: model)
+            root
                 .preferredColorScheme(.dark)
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     // First, because the reload that the gate starts waits for this resume.
@@ -118,6 +128,9 @@ struct NordveilApp: App {
                 }
                 .onChange(of: model.showsRouting) { _, isOn in
                     UserDefaults.standard.set(isOn, forKey: Self.routingKey)
+                }
+                .onChange(of: model.showsDeveloperOptions) { _, isOn in
+                    UserDefaults.standard.set(isOn, forKey: Self.developerKey)
                 }
                 .onChange(of: model.split) { _, split in
                     UserDefaults.standard.set(

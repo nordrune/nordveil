@@ -4,7 +4,33 @@ import Foundation
 // The user's own profiles, defaults, servers, and backup.
 
 extension ShellModel {
-    public func version() async -> String? { try? await backend.version() }
+    public func version() async -> VersionInfo? { try? await backend.version() }
+
+    // MARK: Developer
+
+    /// The answer goes into the log of the sheet, and so does a refusal.
+    public func runConsole(_ text: String) async {
+        let command = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !command.isEmpty else { return }
+        await work("Could not run the command") { _ in
+            let output: String
+            do {
+                output = try await self.currentSheet {
+                    try await self.backend.runRawCommand(command)
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                output = Self.describe(error)
+            }
+            let id = (self.content.console.last?.id ?? 0) + 1
+            self.content.console.append(ConsoleEntry(id: id, command: command, output: output))
+            self.content.console.removeFirst(
+                max(0, self.content.console.count - ConsoleEntry.limit))
+        }
+    }
+
+    public func clearConsole() { content.console = [] }
 
     // MARK: Profiles
 

@@ -63,6 +63,7 @@ else
     -derivedDataPath "${DERIVED_DATA:-build/DerivedData}" \
     -allowProvisioningUpdates \
     CURRENT_PROJECT_VERSION="$(git rev-list --count HEAD)" \
+    OTA_COMMIT="$(git rev-parse --short HEAD)" \
     COMPILER_INDEX_STORE_ENABLE=NO \
     ${ASC_AUTH_ARGS[@]+"${ASC_AUTH_ARGS[@]}"} 2>&1 | run_beautify
 

@@ -82,6 +82,8 @@ public struct SheetContent: Equatable, Sendable {
     public internal(set) var usage: FileUsage?
     public internal(set) var archive: ArchiveExport?
     public internal(set) var message: MessageInfo?
+    /// Commands of the developer console and the answers, oldest first.
+    public internal(set) var console: [ConsoleEntry] = []
     public internal(set) var photo: OpenPhoto?
     /// A decrypted copy, deleted when the sheet closes.
     public internal(set) var file: URL?
@@ -150,6 +152,8 @@ public final class ShellModel {
     public internal(set) var subscriptions: Subscriptions?
     /// Shows on own messages whether they went through private routing.
     public var showsRouting: Bool
+    /// Shows the database IDs of chats and messages on their info sheets.
+    public var showsDeveloperOptions: Bool
     public internal(set) var selection: Conversation.ID?
     public private(set) var busy: Set<Conversation.ID> = []
     public internal(set) var gate: PrivacyGate
@@ -293,6 +297,7 @@ public final class ShellModel {
         lockDelay: LockDelay = .standard,
         incognitoByDefault: Bool = false,
         showsRouting: Bool = false,
+        showsDeveloperOptions: Bool = false,
         alerts: AlertOptions = AlertOptions(),
         split: SplitState = SplitState(),
         drafts: (any DraftStore)? = nil,
@@ -309,6 +314,7 @@ public final class ShellModel {
         self.isCoreLinked = isCoreLinked
         self.incognitoByDefault = incognitoByDefault
         self.showsRouting = showsRouting
+        self.showsDeveloperOptions = showsDeveloperOptions
         self.alerts = alerts
         self.split = split
         draftKeeper = drafts.map(DraftKeeper.init)
@@ -528,6 +534,7 @@ public final class ShellModel {
         alerts = AlertOptions()
         incognitoByDefault = false
         showsRouting = false
+        showsDeveloperOptions = false
         stage = .needsProfile
         forgetDevice()
     }

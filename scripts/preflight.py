@@ -37,6 +37,8 @@ VIEW_RULES = (
     (re.compile(r"\.toolbarBackground\b"), "keep bars clear and use shellSoftTopEdge"),
     (re.compile(r"\.glassEffect\(|\bglassEffect\("), "use shellGlassSurface"),
 )
+UPDATER = re.compile(r"itms-services|\bOTA_META_URL\b")
+UPDATER_SETTINGS = ("OTA_CONDITIONS", "OTA_META_URL", "OTA_COMMIT")
 CORE_SOURCE_SUFFIXES = {".hs", ".cabal", ".patch", ".diff", ".a", ".xcframework"}
 APP_GROUP = "$(APP_GROUP_IDENTIFIER)"
 PLACEHOLDERS = ("com.example.simplexglass", "Glass Placeholder")
@@ -67,6 +69,8 @@ def check_swift(path: str, text: str) -> list[str]:
     code = strip_comments(text)
     if match := CRYPTO.search(code):
         problems.append(f"{path}: custom crypto is banned: {match.group(0).strip()}")
+    if UPDATER.search(code) and not re.match(r"\s*#if PERSONAL_OTA\n.*#endif\s*\Z", code, re.S):
+        problems.append(f"{path}: the personal updater belongs in a file inside #if PERSONAL_OTA")
     if path != LIVE_ADAPTER and CORE_FFI.search(code):
         problems.append(f"{path}: only {LIVE_ADAPTER} may call the core")
     if "/GlassShell/Sources/GlassShell/" in f"/{path}" or path.startswith("Sources/"):
@@ -116,6 +120,9 @@ def check_identity(config: dict[str, str], release: bool) -> tuple[list[str], li
         problems.append("Config/Base.xcconfig: APP_DISPLAY_NAME and bundle ID are required")
     if "simplex" in name.lower():
         problems.append("Config/Base.xcconfig: APP_DISPLAY_NAME must not use the SimpleX mark")
+    for setting in UPDATER_SETTINGS:
+        if config.get(setting):
+            problems.append(f"Config/Base.xcconfig: {setting} belongs in Config/Local.xcconfig")
     if "simplex" in bundle.lower() or bundle in PLACEHOLDERS or name in PLACEHOLDERS:
         sink = problems if release else warnings
         sink.append("Config/Base.xcconfig: rename the placeholder app name and bundle ID")

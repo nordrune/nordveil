@@ -10,7 +10,9 @@ public protocol ChatBackend: MessageBackend, FileBackend, ProfileBackend, Contac
 
     /// Opens the database and starts receiving. Nil means there is no profile yet.
     func start() async throws -> ChatProfile?
-    func version() async throws -> String
+    func version() async throws -> VersionInfo
+    /// Sends the text to the engine as it is, and returns the answer the same way.
+    func runRawCommand(_ command: String) async throws -> String
 
     func conversations() async throws -> [Conversation]
     func remove(_ conversation: Conversation) async throws

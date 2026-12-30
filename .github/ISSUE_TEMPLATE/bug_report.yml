@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in Nordveil does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Nordveil is a solo project. I fix what fits my goals and cannot promise a timeline.
+
+        **Do not post** invite links, addresses, message contents, databases, or passphrases. Report security problems [in private](https://github.com/nordrune/nordveil/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Version info
+      description: In Nordveil, open Settings > Version > Copy version info.
+      placeholder: Nordveil 0.1 (123) / Core 7.1.7.0 / iOS 27.2
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      placeholder: iPhone 18 Pro
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat it
+      placeholder: |
+        1. Open ...
+        2. Tap ...
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happens, and what you expected
+      description: Hide names and messages in screenshots.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I looked for an existing issue.
+          required: true
+        - label: There are no invite links, message contents, or passphrases in this report.
+          required: true

@@ -5,10 +5,7 @@
 
     struct SettingsSheet: View {
         let model: ShellModel
-        @State private var coreVersion: String?
-
-        private static let sourceRepository = URL(
-            string: "https://github.com/nordrune/nordveil")
+        var accessory: AnyView?
 
         var body: some View {
             NavigationStack {
@@ -47,34 +44,12 @@
                                 .accessibilityIdentifier("settings.network")
                         }
                     }
-                    Section {
-                        LabeledContent("Version", value: appVersion)
-                        LabeledContent(
-                            "Core", value: model.isCoreLinked ? coreVersion ?? "" : "Not linked")
-                        LabeledContent("License", value: "AGPL-3.0-only")
-                        if let sourceRepository = Self.sourceRepository {
-                            Link("Source code", destination: sourceRepository)
-                        }
-                    } header: {
-                        Text("About")
-                    } footer: {
-                        Text(
-                            "Unofficial third-party iOS client compatible with the SimpleX network. "
-                                + "Not affiliated with SimpleX Chat Ltd. "
-                                + "The core is upstream release v7.1.10, unchanged.")
-                    }
+                    AboutSections(model: model)
                 }
                 .toolbar { SheetCloseButton() }
-                .task { coreVersion = await model.version() }
+                .safeAreaBar(edge: .bottom) { accessory }
             }
             .presentationBackground(.black)
-        }
-
-        private var appVersion: String {
-            let info = Bundle.main.infoDictionary
-            let version = info?["CFBundleShortVersionString"] as? String ?? ""
-            let build = info?["CFBundleVersion"] as? String ?? ""
-            return "\(version) (\(build))"
         }
     }
 
