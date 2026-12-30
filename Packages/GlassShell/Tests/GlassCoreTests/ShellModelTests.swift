@@ -309,6 +309,26 @@ private func loaded(_ backend: FakeBackend) async -> ShellModel {
         #expect(!model.isWorking)
     }
 
+    /// The core can delete everything in a chat at once and only says that it changed.
+    @Test func readingAgainDropsWhatIsGone() async {
+        let backend = FakeBackend(conversations: [conversation(1)])
+        func page(_ messages: [Message]) -> MessagePage {
+            MessagePage(
+                conversation: conversation(1), messages: messages, cursor: nil, hasOlder: false)
+        }
+        await backend.set(page: page([message(4), message(5)]))
+        let model = await loaded(backend)
+        model.select("@1")
+        #expect(await model.settle { model.thread?.isLoading == false })
+        await backend.set(page: page([]))
+        let hold = await backend.hold(.page("@1", nil))
+        model.receive(.stale(.contact(1)))
+        await hold.reached()
+        model.receive(.newMessages([entry(conversation(1), message(6))]))
+        hold.release()
+        #expect(await model.settle { model.thread?.messages.map(\.id) == [6] })
+    }
+
     @Test func searchMatchesNamesAndPreviews() async {
         var chat = conversation(1, "Ann")
         chat.preview = message(5, "Dinner at eight")

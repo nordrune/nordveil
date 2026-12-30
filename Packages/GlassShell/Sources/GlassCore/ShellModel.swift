@@ -463,6 +463,8 @@ public final class ShellModel {
         else { return }
         if thread?.id != id { thread = ChatThread(id: id) }
         markOpenThreadRead()
+        // What is shown now is read again, because some of it may be deleted.
+        let shown = Set(thread?.messages.map(\.id) ?? [])
         Task {
             await perform("Could not open the chat") {
                 let page = try await self.current {
@@ -472,7 +474,7 @@ public final class ShellModel {
                 let known = Set(page.messages.map(\.id))
                 let newest = page.messages.last?.id ?? 0
                 let arrived = self.thread?.messages.filter {
-                    $0.id > newest && !known.contains($0.id)
+                    $0.id > newest && !known.contains($0.id) && !shown.contains($0.id)
                 }
                 self.thread?.messages = page.messages + (arrived ?? [])
                 self.thread?.cursor = page.cursor
