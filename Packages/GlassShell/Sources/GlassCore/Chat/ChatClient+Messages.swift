@@ -13,9 +13,12 @@ extension ChatClient {
     }
 
     public func update(
-        _ id: Int64, in ref: ConversationRef, text: String
+        _ message: Message, in ref: ConversationRef, text: String
     ) async throws -> ChatEntry? {
-        try await ask(.updateMessage(ref, id: id, text: text), ItemReply.self).entry
+        try await ask(
+            .updateMessage(ref, id: message.id, text: text, content: message.content),
+            ItemReply.self
+        ).entry
     }
 
     public func react(
@@ -78,8 +81,42 @@ extension ChatClient {
     }
 
     public func stageFile(at url: URL) async throws -> StagedFile {
-        let (source, size) = try await link.storeFile(from: url, limit: MessageFile.sizeLimit)
+        let (source, size) = try await link.storeFile(
+            from: url, name: url.lastPathComponent, limit: MessageFile.sizeLimit)
         return StagedFile(source: source, kind: .file, size: size)
+    }
+
+    public func reserveCapture(name: String) async throws -> URL {
+        try await link.reserveCapture(name: name)
+    }
+
+    public func removeCapture(_ file: URL) async { await link.removeCapture(file) }
+
+    public func stageVoice(at file: URL, seconds: Int) async throws -> StagedFile {
+        try await stage(file, name: FileName.voice(at: .now)) { .voice(seconds: seconds) }
+    }
+
+    public func stageVideo(at file: URL, _ clip: VideoClip) async throws -> StagedFile {
+        try await stage(file, name: FileName.video(at: .now)) { [link] in
+            let preview = try await link.imageURI(clip.frame, limit: Self.previewCharacters)
+            return .video(preview: preview, seconds: clip.seconds)
+        }
+    }
+
+    private func stage(
+        _ file: URL, name: String, _ kind: @Sendable () async throws -> StagedFile.Kind
+    ) async throws -> StagedFile {
+        let result: Result<StagedFile, any Error>
+        do {
+            let kind = try await kind()
+            let (source, size) = try await link.storeFile(
+                from: file, name: name, limit: MessageFile.sizeLimit)
+            result = .success(StagedFile(source: source, kind: kind, size: size))
+        } catch {
+            result = .failure(error)
+        }
+        await link.removeCapture(file)
+        return try result.get()
     }
 
     public func discard(_ file: StagedFile) async { await link.removeFile(file.source) }

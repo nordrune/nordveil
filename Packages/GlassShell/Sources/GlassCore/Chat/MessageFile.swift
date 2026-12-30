@@ -11,7 +11,8 @@ public struct FileSource: Codable, Equatable, Sendable, CustomStringConvertible,
     }
 
     public let filePath: String
-    public let cryptoArgs: Arguments
+    /// Nil for files of a restored backup that another app kept without encryption.
+    public let cryptoArgs: Arguments?
 
     public init(name: String, key: String, nonce: String) {
         filePath = name
@@ -38,6 +39,8 @@ public struct MessageFile: Identifiable, Equatable, Sendable {
 
     /// Photos above this are opened as files, so a wrong or hostile size never fills the memory.
     public static let photoLimit: Int64 = 20_000_000
+    /// The same for a voice message. Five minutes take about 1 MB.
+    static let voiceLimit: Int64 = 20_000_000
     /// The core refuses more over the network.
     public static let sizeLimit: Int64 = 1_073_741_824
 
@@ -107,6 +110,8 @@ public struct StagedFile: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         /// With the small picture that is sent inside the message, as a data URI.
         case photo(preview: String)
+        case video(preview: String, seconds: Int)
+        case voice(seconds: Int)
         case file
     }
 
@@ -123,7 +128,10 @@ public struct StagedFile: Equatable, Sendable {
     public var name: String { source.filePath }
 
     public var preview: Data? {
-        if case .photo(let uri) = kind { DataURI.contents(of: uri) } else { nil }
+        switch kind {
+        case .photo(let uri), .video(let uri, _): DataURI.contents(of: uri)
+        case .voice, .file: nil
+        }
     }
 }
 
@@ -163,6 +171,11 @@ public enum FileName {
         "mp4", "mov", "m4v", "m4a", "mp3", "aac", "wav",
     ]
 
+    /// Containers the system plays.
+    static func isVideo(_ name: String) -> Bool {
+        ["mp4", "mov", "m4v"].contains { name.lowercased().hasSuffix(".\($0)") }
+    }
+
     /// `name`, or the first of `name_1`, `name_2` that is free.
     public static func unique(_ name: String, isTaken: (String) -> Bool) -> String {
         guard isTaken(name) else { return name }
@@ -175,8 +188,15 @@ public enum FileName {
 
     /// The name upstream's apps give a photo, in UTC. The original name can say where it is from.
     public static func photo(at date: Date, isPNG: Bool) -> String {
+        "IMG_\(stamp(date)).\(isPNG ? "png" : "jpg")"
+    }
+
+    static func voice(at date: Date) -> String { "voice_\(stamp(date)).m4a" }
+    static func video(at date: Date) -> String { "video_\(stamp(date)).mp4" }
+
+    private static func stamp(_ date: Date) -> String {
         let digits = date.formatted(.iso8601.dateSeparator(.omitted).timeSeparator(.omitted))
             .filter(\.isNumber)
-        return "IMG_\(digits.prefix(8))_\(digits.dropFirst(8).prefix(6)).\(isPNG ? "png" : "jpg")"
+        return "\(digits.prefix(8))_\(digits.dropFirst(8).prefix(6))"
     }
 }

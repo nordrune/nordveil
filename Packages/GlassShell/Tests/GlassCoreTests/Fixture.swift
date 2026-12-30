@@ -24,6 +24,12 @@ enum Fixture {
     /// App settings, tags, retention, search, server counters, and a channel.
     static let parityLines = load("parity-v7.1.10")
 
+    /// Voice messages, videos, edited captions, refusals, and a message after a break.
+    static let mediaLines = load("media-v7.1.10")
+    static func media(_ prefix: String, last: Bool = false) -> Data {
+        pick(mediaLines, prefix, last)
+    }
+
     private static func load(_ name: String) -> [Line] {
         let url = Bundle.module.url(
             forResource: name, withExtension: "jsonl", subdirectory: "Fixtures")!
@@ -106,6 +112,8 @@ func staged(_ name: String, photo: Bool = false) -> StagedFile {
         source: FileSource(name: name, key: "k", nonce: "n"),
         kind: photo ? .photo(preview: "data:image/jpg;base64,AAAA") : .file, size: 1)
 }
+
+func voiceSource(_ name: String) -> FileSource { FileSource(name: name, key: "k", nonce: "n") }
 
 func attachment(
     _ id: Int64, _ kind: Message.Attachment = .photo, _ transfer: MessageFile.Transfer = .done,

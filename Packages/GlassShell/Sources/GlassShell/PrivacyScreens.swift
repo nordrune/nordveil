@@ -50,7 +50,7 @@
                 }
                 .disabled(model.isWorking)
                 Section {
-                    Toggle("Download photos automatically", isOn: option(\.acceptsPhotos))
+                    Toggle("Download media automatically", isOn: option(\.acceptsPhotos))
                         .accessibilityIdentifier("privacy.photos")
                     Picker("Blur photos", selection: option(\.blurRadius)) {
                         ForEach(
@@ -62,11 +62,12 @@
                     }
                     .accessibilityIdentifier("privacy.blur")
                 } header: {
-                    Text("Photos")
+                    Text("Media")
                 } footer: {
                     Text(
-                        "Only small photos download on their own, and never from servers you do not "
-                            + "use. A tap uncovers a blurred photo until you leave the chat.")
+                        "Only small photos, videos, and voice messages download on their own, and never "
+                            + "from servers you do not use. A tap uncovers a blurred photo until you "
+                            + "leave the chat.")
                 }
                 .disabled(model.isWorking)
             }

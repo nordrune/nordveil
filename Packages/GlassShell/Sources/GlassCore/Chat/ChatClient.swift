@@ -20,13 +20,18 @@ public protocol CoreLink: Sendable {
     /// Encrypts into the core's folder, under `name` or the next free one.
     func storeFile(_ data: Data, name: String) async throws -> FileSource
     /// The same for a file outside the app. Nothing decrypted is written on the way.
-    func storeFile(from url: URL, limit: Int64) async throws -> (source: FileSource, size: Int64)
+    func storeFile(
+        from url: URL, name: String, limit: Int64
+    ) async throws -> (source: FileSource, size: Int64)
+    func reserveCapture(name: String) async throws -> URL
+    func removeCapture(_ file: URL) async
     func removeFile(_ source: FileSource) async
     /// Decrypts into memory only.
     func readFile(_ source: FileSource) async throws -> Data
     /// Decrypts into a protected temporary file.
     func exportFile(_ source: FileSource, name: String) async throws -> URL
     func removeExport(_ file: URL) async
+    /// Captures as well.
     func removeExports() async
     func hasFiles(_ sources: [FileSource]) async throws -> Bool
     func fileUsage() async throws -> FileUsage

@@ -10,7 +10,7 @@ public struct PrivacyOptions: Equatable, Sendable {
     /// The last message of each chat in the list.
     public var showsPreviews = true
     public var cleansLinks = false
-    /// Small photos download on their own. Upstream's app has this on.
+    /// Small photos, videos, and voice messages download on their own. Upstream's app has this on.
     public var acceptsPhotos = false
     /// Unsent text waits when the user opens another chat.
     public var keepsDrafts = true
@@ -59,15 +59,20 @@ public struct PrivacyOptions: Equatable, Sendable {
         cleansLinks ? LinkCleaner.clean(text) : text
     }
 
-    /// Upstream's limit, twice the size its apps give a photo.
+    /// Upstream's limits: twice the size its apps give a photo, and more for a video.
     static let photoLimit: Int64 = 522_240
+    static let videoLimit: Int64 = 1_047_552
 
     /// Whether to download this without a tap.
     func accepts(_ message: Message) -> Bool {
-        guard acceptsPhotos, message.attachment == .photo, !message.isDeleted,
-            let file = message.file
-        else { return false }
-        return file.canReceive && file.size <= Self.photoLimit
+        guard acceptsPhotos, !message.isDeleted, let file = message.file, file.canReceive else {
+            return false
+        }
+        return switch message.attachment {
+        case .photo, .voice: file.size <= Self.photoLimit
+        case .video: file.size <= Self.videoLimit
+        case .file, nil: false
+        }
     }
 }
 

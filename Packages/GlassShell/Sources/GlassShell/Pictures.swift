@@ -60,6 +60,17 @@
             return try encoded(image, as: .jpeg)
         }
 
+        #if os(iOS)
+            /// A photo from the camera, turned the right way up.
+            @concurrent
+            static func read(_ image: UIImage) async throws -> Data {
+                guard let data = image.jpegData(compressionQuality: 1),
+                    let upright = ImagePicture.thumbnail(data, pixels: ShellModel.screenPixels)
+                else { throw ChatFailure.unreadableFile }
+                return try encoded(upright, as: .jpeg)
+            }
+        #endif
+
         /// The middle of a picked photo for a profile. Other apps stretch what is not square.
         static func readSquare(_ item: PhotosPickerItem) async throws -> Data {
             guard let data = try await item.loadTransferable(type: Data.self),
@@ -77,7 +88,7 @@
         /// The core shrinks it further, to what fits into a profile.
         private static let squareSource = 1_024
 
-        private static func encoded(_ image: CGImage, as type: UTType) throws -> Data {
+        static func encoded(_ image: CGImage, as type: UTType) throws -> Data {
             let result = NSMutableData()
             guard
                 let target = CGImageDestinationCreateWithData(

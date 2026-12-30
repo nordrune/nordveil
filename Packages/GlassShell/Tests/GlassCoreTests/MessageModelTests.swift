@@ -262,7 +262,7 @@ private func opened(
         await model.open(attachment(6, .file(name: "a.jpg"), .moving(0.5)))
         #expect(await backend.calls.contains(.change("cancel 60")))
         model.sheet = nil
-        await model.open(attachment(7, .video, .moving(0.5), outgoing: true))
+        await model.open(attachment(7, .video(seconds: 3), .moving(0.5), outgoing: true))
         #expect(model.sheet == .file(7), "Our own file is here while it is sent")
     }
 

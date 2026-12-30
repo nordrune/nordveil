@@ -96,11 +96,14 @@ private func changes(_ backend: FakeBackend) async -> [String] {
         #expect(model.approval?.hosts == ["x"], "A tap still asks")
     }
 
-    @Test func onlySmallOfferedPhotosAreAccepted() {
+    @Test func onlySmallOfferedMediaIsAccepted() {
         let on = options { $0.acceptsPhotos = true }
         #expect(on.accepts(attachment(1, .photo, .offered, size: 522_240)))
         #expect(!on.accepts(attachment(1, .photo, .offered, size: 522_241)))
         #expect(!on.accepts(attachment(1, .file(name: "a.jpg"), .offered)))
+        #expect(on.accepts(attachment(1, .voice(seconds: 3), .offered, size: 522_240)))
+        #expect(on.accepts(attachment(1, .video(seconds: 3), .offered, size: 1_047_552)))
+        #expect(!on.accepts(attachment(1, .video(seconds: 3), .offered, size: 1_047_553)))
         #expect(!on.accepts(attachment(1, .photo, .done)))
         #expect(!on.accepts(attachment(1, .photo, .offered, outgoing: true)))
         #expect(!PrivacyOptions().accepts(attachment(1, .photo, .offered)))

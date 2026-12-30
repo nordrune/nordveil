@@ -28,9 +28,14 @@ struct CoreStorage {
     /// The core adds these to the prefix.
     private static let databaseSuffixes = ["_chat.db", "_agent.db"]
 
-    private static var protection: [FileAttributeKey: Any] {
-        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
-    }
+    /// The database has to open while the phone is locked, for a background round.
+    static let protection: [FileAttributeKey: any Sendable] = [
+        .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication
+    ]
+    /// For anything that is not encrypted.
+    static let strictProtection: [FileAttributeKey: any Sendable] = [
+        .protectionKey: FileProtectionType.complete
+    ]
 
     let root: URL
     /// Nil only for Simulator builds without entitlements. Fully unsigned ones have no Keychain.
@@ -79,7 +84,7 @@ struct CoreStorage {
         }
     }
 
-    private static func prefix(in root: URL) -> String {
+    static func prefix(in root: URL) -> String {
         root.appending(path: "chat").path(percentEncoded: false)
     }
 
@@ -87,8 +92,13 @@ struct CoreStorage {
 
     var databaseExists: Bool { Self.hasDatabase(in: root) }
 
-    var paths: CorePaths {
-        CorePaths(files: path("files"), temporary: path("temp"), assets: path("assets"))
+    var paths: CorePaths { Self.paths(in: root) }
+
+    static func paths(in root: URL) -> CorePaths {
+        func path(_ name: String) -> String {
+            root.appending(path: name).path(percentEncoded: false)
+        }
+        return CorePaths(files: path("files"), temporary: path("temp"), assets: path("assets"))
     }
 
     /// The encrypted attachments of all profiles.
@@ -122,6 +132,20 @@ struct CoreStorage {
             atPath: root.path(percentEncoded: false))
         for name in names {
             try FileManager.default.setAttributes(Self.protection, ofItemAtPath: path(name))
+        }
+    }
+
+    /// The camera and the system's pickers leave files here too. Our own folders have owners that
+    /// empty them, except at launch.
+    static func removeTemporaryFiles(keepsOwn: Bool = false) {
+        let files = FileManager.default
+        let own = Set(
+            [exportFolder, archiveFolder, TemporaryExports.captureFolder].map(\.lastPathComponent))
+        let found =
+            (try? files.contentsOfDirectory(
+                at: .temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+        for file in found where !keepsOwn || !own.contains(file.lastPathComponent) {
+            try? files.removeItem(at: file)
         }
     }
 

@@ -37,7 +37,10 @@ public protocol MessageBackend: Sendable {
     func send(
         _ text: String, file: StagedFile?, to ref: ConversationRef, asGroup: Bool, quoting: Int64?
     ) async throws -> [ChatEntry]
-    func update(_ id: Int64, in ref: ConversationRef, text: String) async throws -> ChatEntry?
+    /// Changes the text or the caption, and nothing else.
+    func update(
+        _ message: Message, in ref: ConversationRef, text: String
+    ) async throws -> ChatEntry?
     func react(
         _ emoji: String, _ isOn: Bool, to id: Int64, in ref: ConversationRef
     ) async throws -> ChatEntry?
@@ -59,6 +62,12 @@ public protocol FileBackend: Sendable {
     /// Shrinks and encrypts a photo for the next message.
     func stagePhoto(_ data: Data) async throws -> StagedFile
     func stageFile(at url: URL) async throws -> StagedFile
+    /// An empty protected file for the microphone or a video on its way to `stageVoice` or
+    /// `stageVideo`. Both delete it, whatever happens. `removeExports` does as well.
+    func reserveCapture(name: String) async throws -> URL
+    func stageVoice(at file: URL, seconds: Int) async throws -> StagedFile
+    func stageVideo(at file: URL, _ clip: VideoClip) async throws -> StagedFile
+    func removeCapture(_ file: URL) async
     /// Deletes a staged file that was not sent.
     func discard(_ file: StagedFile) async
 

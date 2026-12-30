@@ -90,7 +90,9 @@ public final class ShellModel {
         case forward([Message.ID])
         case share(Message.ID)
         case photo(Message.ID)
+        case video(Message.ID)
         case file(Message.ID)
+        case camera
 
         public var id: Self { self }
     }
@@ -138,6 +140,8 @@ public final class ShellModel {
     public internal(set) var attachment: StagedFile?
     public internal(set) var attachmentPicture: (any DecodedPicture)?
     public internal(set) var isStaging = false
+    public internal(set) var recording: VoiceRecording?
+    public internal(set) var playback: VoicePlayback?
     /// A download that waits for the user's word.
     public var approval: FileApproval?
     var shelf = PictureShelf()
@@ -156,6 +160,13 @@ public final class ShellModel {
     /// an explicit lock.
     @ObservationIgnored public var drafts: [Conversation.ID: String] = [:]
 
+    /// What the microphone writes. Nil until it does.
+    @ObservationIgnored var capture: URL?
+    @ObservationIgnored var staging: Task<StagedFile, any Error>?
+    /// Changes when another sound is wanted, or none.
+    @ObservationIgnored var playbackGeneration = 0
+
+    let voice: VoiceTools?
     let backend: any ChatBackend
     let authenticate: Authenticate
     let decode: DecodePicture
@@ -185,6 +196,7 @@ public final class ShellModel {
         lockDelay: LockDelay = .standard,
         incognitoByDefault: Bool = false,
         showsRouting: Bool = false,
+        voice: VoiceTools? = nil,
         backend: any ChatBackend,
         authenticate: @escaping Authenticate,
         decode: @escaping DecodePicture = { _, _ in nil },
@@ -193,6 +205,7 @@ public final class ShellModel {
         self.isCoreLinked = isCoreLinked
         self.incognitoByDefault = incognitoByDefault
         self.showsRouting = showsRouting
+        self.voice = voice
         gate = PrivacyGate(requiresAuthentication: requiresAuthentication, lockDelay: lockDelay)
         self.backend = backend
         self.authenticate = authenticate
@@ -287,6 +300,7 @@ public final class ShellModel {
         editTarget = nil
         approval = nil
         shelf = PictureShelf()
+        stopPlayback()
         discardAttachment()
     }
 
@@ -620,7 +634,7 @@ public final class ShellModel {
     /// Returns false when the message was not sent, so the composer keeps its text.
     public func send(_ text: String) async -> Bool {
         let text = privacy.outgoing(text.trimmingCharacters(in: .whitespacesAndNewlines))
-        guard let chat = selected, chat.canSend, !isStaging else { return false }
+        guard let chat = selected, chat.canSend, !isStaging, recording == nil else { return false }
         if let editTarget { return await save(text, as: editTarget, in: chat) }
         let file = attachment
         guard !text.isEmpty || file != nil, sendingAttachment == nil else { return false }
@@ -649,14 +663,15 @@ public final class ShellModel {
     }
 
     private func save(_ text: String, as message: Message, in chat: Conversation) async -> Bool {
-        guard !text.isEmpty else { return false }
-        guard text != message.copyText else {
+        // Only a caption can go away.
+        guard !text.isEmpty || message.attachment != nil else { return false }
+        guard text != message.editText else {
             editTarget = nil
             return true
         }
         return await perform("Message not changed") {
             let entry = try await self.current {
-                try await self.backend.update(message.id, in: chat.ref, text: text)
+                try await self.backend.update(message, in: chat.ref, text: text)
             }
             if self.editTarget?.id == message.id { self.editTarget = nil }
             if let entry { self.apply(entry) }

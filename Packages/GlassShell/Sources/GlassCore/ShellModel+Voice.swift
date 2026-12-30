@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
+
+// Voice messages: the recording in the composer, and the one player.
+
+extension ShellModel {
+    /// Keeps the screen on, because leaving the app would end what is going on.
+    public var keepsScreenOn: Bool { recording != nil }
+
+    // MARK: Recording
+
+    public func startRecording() async {
+        guard let voice, let chat = selected, chat.canSend, chat.canSendVoice, recording == nil,
+            attachment == nil, !isStaging
+        else { return }
+        stopPlayback()
+        recording = .starting
+        let generation = attachmentGeneration
+        let succeeded = await perform("Could not record") {
+            let file = try await self.backend.reserveCapture(name: "voice.m4a")
+            do {
+                try self.requireAttachment(generation)
+                try await voice.recorder.start(into: file, limit: VoiceRecording.limit) {
+                    [weak self] in
+                    Task { await self?.finishRecording() }
+                }
+                guard generation == self.attachmentGeneration else {
+                    voice.recorder.cancel()
+                    throw CancellationError()
+                }
+            } catch {
+                await self.backend.removeCapture(file)
+                throw error
+            }
+            self.capture = file
+            self.recording = .active(since: .now)
+        }
+        if !succeeded, generation == attachmentGeneration { recording = nil }
+    }
+
+    /// Encrypts the recording and keeps it in the composer, where it can be played before it is
+    /// sent.
+    public func finishRecording() async {
+        guard let voice, let file = capture, case .active = recording else { return }
+        let seconds = voice.recorder.finish()
+        (recording, capture) = (nil, nil)
+        guard seconds >= VoiceRecording.minimum, selected?.canSend == true, !isStaging else {
+            await backend.removeCapture(file)
+            return
+        }
+        await stage(isVoice: true) {
+            try await self.backend.stageVoice(at: file, seconds: max(1, Int(seconds.rounded())))
+        }
+    }
+
+    public func cancelRecording() {
+        guard recording != nil else { return }
+        // One that is still starting is stopped by whoever started it.
+        attachmentGeneration += 1
+        recording = nil
+        guard let file = capture else { return }
+        capture = nil
+        voice?.recorder.cancel()
+        Task { [backend] in await backend.removeCapture(file) }
+    }
+
+    func requireAttachment(_ generation: Int) throws {
+        guard generation == attachmentGeneration else { throw CancellationError() }
+    }
+
+    // MARK: Playback
+
+    public func isCurrent(_ source: FileSource) -> Bool { playback?.name == source.filePath }
+
+    /// Seconds. The player moves on without telling, so views ask again while it plays.
+    public func position(of source: FileSource) -> Double {
+        isCurrent(source) ? voice?.player.position ?? 0 : 0
+    }
+
+    /// Plays, pauses, or goes on. Starting one voice message stops the one before.
+    public func togglePlayback(of source: FileSource) async {
+        guard let voice, recording == nil else { return }
+        if isCurrent(source) {
+            if playback?.isPlaying == true {
+                voice.player.pause()
+                playback?.isPlaying = false
+            } else {
+                await play()
+            }
+            return
+        }
+        stopPlayback()
+        let generation = playbackGeneration
+        let succeeded = await perform("Could not play this") {
+            let sound = try await self.current { try await self.backend.contents(of: source) }
+            guard generation == self.playbackGeneration else { throw CancellationError() }
+            do {
+                try voice.player.open(sound) { [weak self] in
+                    self?.didPause(source, isAtEnd: $0)
+                }
+            } catch {
+                throw ChatFailure.unreadableFile
+            }
+            self.playback = VoicePlayback(
+                name: source.filePath, isPlaying: false, duration: voice.player.duration)
+        }
+        if succeeded { await play() }
+    }
+
+    private func play() async {
+        let generation = playbackGeneration
+        playback?.isPlaying = true
+        let succeeded = await perform("Could not play this") { try await self.voice?.player.play() }
+        if !succeeded, generation == playbackGeneration { stopPlayback() }
+    }
+
+    private func didPause(_ source: FileSource, isAtEnd: Bool) {
+        guard isCurrent(source) else { return }
+        if isAtEnd { voice?.player.position = 0 }
+        playback?.isPlaying = false
+    }
+
+    public func seek(_ source: FileSource, to seconds: Double) {
+        guard isCurrent(source), let voice, let playback else { return }
+        voice.player.position = min(playback.duration, max(0, seconds))
+    }
+
+    /// Forgets the decrypted sound.
+    public func stopPlayback() {
+        playbackGeneration += 1
+        guard playback != nil else { return }
+        playback = nil
+        voice?.player.close()
+    }
+}

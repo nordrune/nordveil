@@ -32,7 +32,9 @@ public enum WireCommand: Equatable, Sendable {
     case send(
         ConversationRef, text: String, quoting: Int64?, file: StagedFile? = nil,
         asGroup: Bool = false)
-    case updateMessage(ConversationRef, id: Int64, text: String)
+    /// `content` is the record of an attachment, which goes back with the new caption. The core takes
+    /// plain text instead, and then the picture is gone.
+    case updateMessage(ConversationRef, id: Int64, text: String, content: JSONValue? = nil)
     case react(ConversationRef, id: Int64, emoji: String, Bool)
     case reactionMembers(user: Int64, group: Int64, id: Int64, emoji: String)
     case forward(to: ConversationRef, from: ConversationRef, ids: [Int64], asGroup: Bool = false)
@@ -135,7 +137,7 @@ public enum WireCommand: Equatable, Sendable {
         case .networkInfo(let info): "/_network info " + Self.json(info)
         case .version: "/version"
         case .stop: "/_stop"
-        case .exportArchive(let path): "/_db export " + Self.json(ArchiveConfig(archivePath: path))
+        case .exportArchive(let path): "/_db export " + Self.json(["archivePath": path])
 
         case .users: "/users"
         case .activateUser(let user): "/_user \(user)"
@@ -161,9 +163,9 @@ public enum WireCommand: Equatable, Sendable {
                 : "/_send \(ref.id)\(asGroup ? "(as_group=on)" : "") "
                     + "live=off ttl=default sign=off json ")
                 + Self.json([ComposedMessage(text: text, quoting: quoting, file: file)])
-        case .updateMessage(let ref, let id, let text):
+        case .updateMessage(let ref, let id, let text, let content):
             "/_update item \(ref.id) \(id) live=off json "
-                + Self.json(UpdatedMessage(msgContent: .init(text: text)))
+                + Self.json(UpdatedMessage(text: text, content: content))
         case .react(let ref, let id, let emoji, let on):
             "/_reaction \(ref.id) \(id) \(Self.onOff(on)) \(Self.json(EmojiReaction(emoji: emoji)))"
         case .reactionMembers(let user, let group, let id, let emoji):
@@ -335,10 +337,6 @@ public struct NetworkInfo: Encodable, Equatable, Sendable {
     }
 }
 
-private struct ArchiveConfig: Encodable {
-    let archivePath: String
-}
-
 private struct Profile: Encodable {
     let displayName: String
     let fullName: String
@@ -379,13 +377,16 @@ private struct MessageContent: Encodable {
     let type: String
     let text: String
     let image: String?
+    let duration: Int?
 
     init(text: String, file: StagedFile? = nil) {
         self.text = text
         switch file?.kind {
-        case nil: (type, image) = ("text", nil)
-        case .file: (type, image) = ("file", nil)
-        case .photo(let preview): (type, image) = ("image", preview)
+        case nil: (type, image, duration) = ("text", nil, nil)
+        case .file: (type, image, duration) = ("file", nil, nil)
+        case .photo(let preview): (type, image, duration) = ("image", preview, nil)
+        case .video(let preview, let seconds): (type, image, duration) = ("video", preview, seconds)
+        case .voice(let seconds): (type, image, duration) = ("voice", nil, seconds)
         }
     }
 }
@@ -404,8 +405,14 @@ private struct ComposedMessage: Encodable {
 }
 
 private struct UpdatedMessage: Encodable {
-    let msgContent: MessageContent
+    let msgContent: JSONValue
     let mentions: [String: Int64] = [:]
+
+    init(text: String, content: JSONValue?) {
+        var content = content ?? .object(["type": .string("text")])
+        content["text"] = .string(text)
+        msgContent = content
+    }
 }
 
 private struct EmojiReaction: Encodable {

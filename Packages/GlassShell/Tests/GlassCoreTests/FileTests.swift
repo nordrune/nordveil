@@ -23,7 +23,6 @@ private func transfers(_ who: String) -> [MessageFile] {
         #expect(sent.attachment == .photo && sent.summary == "a photo")
         #expect(sent.preview?.starts(with: [0xFF, 0xD8]) == true)
         #expect(sent.file?.source?.filePath == "IMG_1.jpg" && sent.file?.transfer == .waiting)
-        #expect(!sent.isEditable, "Editing it would need the picture as well")
     }
 
     @Test func noteFileHasNowhereToGo() throws {
@@ -70,7 +69,7 @@ private func transfers(_ who: String) -> [MessageFile] {
 
     @Test func fileKeysAreNeverPrinted() throws {
         let photo = try file(Fixture.file("/_update item *1"))
-        let key = try #require(photo.source?.cryptoArgs.fileKey)
+        let key = try #require(photo.source?.cryptoArgs?.fileKey)
         #expect(!"\(photo) \(String(reflecting: photo.source))".contains(key))
     }
 

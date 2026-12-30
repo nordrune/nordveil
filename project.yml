@@ -64,7 +64,8 @@ targets:
         AppGroupIdentifier: "$(APP_GROUP_IDENTIFIER)"
         CADisableMinimumFrameDurationOnPhone: true
         NSFaceIDUsageDescription: Unlocks your conversations on this device.
-        NSCameraUsageDescription: Scans the QR code of someone you want to connect to.
+        NSCameraUsageDescription: Takes photos and videos you send, and scans the QR code of someone you want to connect to.
+        NSMicrophoneUsageDescription: Records voice messages and the sound of videos you send.
         # The share sheet ends the app without this when someone picks Save Image.
         NSPhotoLibraryAddUsageDescription: Saves a photo you share to your library.
         UIApplicationSupportsIndirectInputEvents: true

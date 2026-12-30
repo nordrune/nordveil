@@ -32,18 +32,19 @@ struct NordveilApp: App {
             lifecycle = nil
             backend = SampleBackend()
         }
-        _model = State(
-            initialValue: ShellModel(
-                isCoreLinked: lifecycle != nil,
-                requiresAuthentication: defaults.bool(forKey: Self.requiresUnlockKey),
-                lockDelay: lockDelay ?? .standard,
-                incognitoByDefault: defaults.bool(forKey: Self.incognitoKey),
-                showsRouting: defaults.bool(forKey: Self.routingKey),
-                backend: backend,
-                authenticate: DeviceOwner.authenticate,
-                decode: ImagePicture.decode,
-                waitForCore: { [activity] in await activity?.settled() }
-            ))
+        let model = ShellModel(
+            isCoreLinked: lifecycle != nil,
+            requiresAuthentication: defaults.bool(forKey: Self.requiresUnlockKey),
+            lockDelay: lockDelay ?? .standard,
+            incognitoByDefault: defaults.bool(forKey: Self.incognitoKey),
+            showsRouting: defaults.bool(forKey: Self.routingKey),
+            voice: SystemVoice.tools(),
+            backend: backend,
+            authenticate: DeviceOwner.authenticate,
+            decode: ImagePicture.decode,
+            waitForCore: { [activity] in await activity?.settled() }
+        )
+        _model = State(initialValue: model)
     }
 
     var body: some Scene {
@@ -54,6 +55,9 @@ struct NordveilApp: App {
                     // First, because the reload that the gate starts waits for this resume.
                     lifecycle?.enter(phase)
                     model.send(.phase(PrivacyGate.Phase(phase), at: .now))
+                }
+                .onChange(of: model.keepsScreenOn) { _, isOn in
+                    UIApplication.shared.isIdleTimerDisabled = isOn
                 }
                 .onChange(of: model.gate.requiresAuthentication) { _, required in
                     UserDefaults.standard.set(required, forKey: Self.requiresUnlockKey)

@@ -62,15 +62,37 @@ extension ShellModel {
         await stage { try await self.backend.stageFile(at: url) }
     }
 
-    private func stage(_ work: @escaping () async throws -> StagedFile) async {
-        guard selected?.canSend == true, selected?.canSendFiles == true, !isStaging else { return }
+    /// `convert` writes a video without location and camera data into the file it gets.
+    public func attachVideo(
+        _ convert: @escaping @Sendable (URL) async throws -> VideoClip
+    ) async {
+        await stage {
+            let file = try await self.backend.reserveCapture(name: "video.mp4")
+            let clip: VideoClip
+            do {
+                clip = try await convert(file)
+            } catch {
+                await self.backend.removeCapture(file)
+                throw error
+            }
+            return try await self.backend.stageVideo(at: file, clip)
+        }
+    }
+
+    /// Voice messages have a permission of their own, whatever the chat says about files.
+    func stage(
+        isVoice: Bool = false, _ work: @escaping () async throws -> StagedFile
+    ) async {
+        guard selected?.canSend == true, isVoice || selected?.canSendFiles == true, !isStaging
+        else { return }
         discardAttachment()
         editTarget = nil
         isStaging = true
         let generation = attachmentGeneration
         await perform("Could not attach this") {
-            let result: Result<StagedFile, any Error>
-            do { result = .success(try await work()) } catch { result = .failure(error) }
+            let job = Task { try await work() }
+            self.staging = job
+            let result = await job.result
             var picture: (any DecodedPicture)?
             if let preview = try? result.get().preview {
                 picture = await self.decoded(preview, Self.bubblePixels)
@@ -79,7 +101,7 @@ extension ShellModel {
                 if case .success(let late) = result { await self.backend.discard(late) }
                 throw CancellationError()
             }
-            self.isStaging = false
+            (self.isStaging, self.staging) = (false, nil)
             self.attachment = try result.get()
             self.attachmentPicture = picture
         }
@@ -87,8 +109,11 @@ extension ShellModel {
 
     /// Also outdates one that is still being encrypted. The core owns a file that is being sent.
     public func discardAttachment() {
+        cancelRecording()
         attachmentGeneration += 1
-        isStaging = false
+        staging?.cancel()
+        (isStaging, staging) = (false, nil)
+        if let attachment, isCurrent(attachment.source) { stopPlayback() }
         if let attachment, attachment != sendingAttachment {
             Task { [backend] in await backend.discard(attachment) }
         }
@@ -127,8 +152,14 @@ extension ShellModel {
         guard let file = message.file else { return }
         if isBlurred(message) {
             revealed.insert(message.id)
+        } else if let source = file.source, message.isPlayable {
+            await togglePlayback(of: source)
         } else if file.source != nil {
-            sheet = message.opensAsPhoto ? .photo(message.id) : .file(message.id)
+            stopPlayback()
+            sheet =
+                message.opensAsPhoto
+                ? .photo(message.id)
+                : message.opensAsVideo ? .video(message.id) : .file(message.id)
         } else if file.canReceive {
             await receive(message)
         } else if file.canCancel {

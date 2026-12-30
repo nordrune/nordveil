@@ -59,7 +59,10 @@
 
         private func isFullScreen(_ sheet: ShellModel.Sheet) -> Bool {
             #if os(iOS)
-                if case .photo = sheet { true } else { false }
+                switch sheet {
+                case .photo, .video, .camera: true
+                default: false
+                }
             #else
                 false
             #endif
@@ -81,6 +84,16 @@
             case .share(let id): ShareScreen(model: model, messageID: id)
             case .photo(let id): PhotoScreen(model: model, messageID: id)
             case .file(let id): FileScreen(model: model, messageID: id)
+            case .video(let id):
+                #if os(iOS)
+                    VideoScreen(model: model, messageID: id)
+                #else
+                    FileScreen(model: model, messageID: id)
+                #endif
+            case .camera:
+                #if os(iOS)
+                    CameraScreen(model: model)
+                #endif
             }
         }
 

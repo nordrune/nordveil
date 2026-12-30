@@ -63,7 +63,9 @@ actor SampleBackend: ChatBackend {
 
     func markRead(_ ref: ConversationRef) async throws {}
     func setUnread(_ isUnread: Bool, _ ref: ConversationRef) async throws {}
-    func update(_ id: Int64, in ref: ConversationRef, text: String) async throws -> ChatEntry? {
+    func update(
+        _ message: Message, in ref: ConversationRef, text: String
+    ) async throws -> ChatEntry? {
         throw Self.unavailable
     }
     func react(
@@ -150,6 +152,14 @@ actor SampleBackend: ChatBackend {
 extension SampleBackend {
     func stagePhoto(_ data: Data) async throws -> StagedFile { throw Self.unavailable }
     func stageFile(at url: URL) async throws -> StagedFile { throw Self.unavailable }
+    func reserveCapture(name: String) async throws -> URL { throw Self.unavailable }
+    func stageVoice(at file: URL, seconds: Int) async throws -> StagedFile {
+        throw Self.unavailable
+    }
+    func stageVideo(at file: URL, _ clip: VideoClip) async throws -> StagedFile {
+        throw Self.unavailable
+    }
+    func removeCapture(_ file: URL) async {}
     func discard(_ file: StagedFile) async {}
     func receive(_ file: Int64, approvesServers: Bool) async throws -> ChatEntry {
         throw Self.unavailable

@@ -14,18 +14,22 @@ public struct Message: Identifiable, Equatable, Sendable {
 
     public enum Attachment: Equatable, Sendable {
         case photo
-        case video
+        /// Zero when its sender did not say.
+        case video(seconds: Int)
         case voice(seconds: Int)
         case file(name: String)
 
         public var label: String {
             switch self {
             case .photo: "Photo"
-            case .video: "Video"
-            case .voice(let seconds):
-                "Voice message, \(Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond)))"
+            case .video(let seconds): seconds > 0 ? "Video, \(Self.time(seconds))" : "Video"
+            case .voice(let seconds): "Voice message, \(Self.time(seconds))"
             case .file(let name): name.isEmpty ? "File" : name
             }
+        }
+
+        public static func time(_ seconds: Int) -> String {
+            Duration.seconds(max(0, seconds)).formatted(.time(pattern: .minuteSecond))
         }
 
         public var symbol: String {
@@ -69,8 +73,11 @@ public struct Message: Identifiable, Equatable, Sendable {
     public var isEdited: Bool
     public var isDeleted: Bool
     public var canDeleteForEveryone: Bool
-    /// Our own plain text, while the core still accepts a new version.
+    /// Our own text or caption, while the core still accepts a new version.
     public var isEditable: Bool
+    /// What an edit of the caption sends back, so the picture and the length stay as they are. Nil
+    /// for plain text.
+    var content: JSONValue?
     public var isForwarded: Bool
     /// The other side has it under the same ID, which reactions need.
     public var isShared: Bool
@@ -96,6 +103,7 @@ public struct Message: Identifiable, Equatable, Sendable {
         isDeleted: Bool = false,
         canDeleteForEveryone: Bool = false,
         isEditable: Bool = false,
+        content: JSONValue? = nil,
         isForwarded: Bool = false,
         isShared: Bool = false,
         reactions: [Reaction] = [],
@@ -116,6 +124,7 @@ public struct Message: Identifiable, Equatable, Sendable {
         self.isDeleted = isDeleted
         self.canDeleteForEveryone = canDeleteForEveryone
         self.isEditable = isEditable
+        self.content = content
         self.isForwarded = isForwarded
         self.isShared = isShared
         self.reactions = reactions
@@ -133,6 +142,26 @@ public struct Message: Identifiable, Equatable, Sendable {
     var opensAsPhoto: Bool {
         attachment == .photo && file.map { $0.size <= MessageFile.photoLimit } == true
     }
+
+    /// A video the system can play. Any other kind opens as a file.
+    var opensAsVideo: Bool {
+        if case .video = attachment {
+            file.map { FileName.isVideo($0.name) } == true
+        } else {
+            false
+        }
+    }
+
+    /// A voice message small enough to be kept in memory while it plays.
+    public var isPlayable: Bool {
+        guard case .voice = attachment, !isDeleted, let file, file.source != nil else {
+            return false
+        }
+        return file.size <= MessageFile.voiceLimit
+    }
+
+    /// What the composer starts an edit with. A photo without a caption starts empty.
+    public var editText: String { copyText ?? "" }
 
     /// Text to copy or quote. Nil when there is nothing a person wrote.
     public var copyText: String? {

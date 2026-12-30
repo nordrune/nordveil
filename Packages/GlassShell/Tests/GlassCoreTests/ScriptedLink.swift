@@ -79,9 +79,14 @@ actor ScriptedLink: CoreLink {
         await log("store \(data.count)")
         return FileSource(name: name, key: "k", nonce: "n")
     }
-    func storeFile(from url: URL, limit: Int64) async throws -> (source: FileSource, size: Int64) {
-        (FileSource(name: url.lastPathComponent, key: "k", nonce: "n"), 7)
+    func storeFile(
+        from url: URL, name: String, limit: Int64
+    ) async throws -> (source: FileSource, size: Int64) {
+        await log("encrypt \(url.lastPathComponent)")
+        return (FileSource(name: name, key: "k", nonce: "n"), 7)
     }
+    func reserveCapture(name: String) async throws -> URL { URL(filePath: "/tmp/\(name)") }
+    func removeCapture(_ file: URL) async { await log("remove capture \(file.lastPathComponent)") }
     func removeFile(_ source: FileSource) async { await log("remove \(source.filePath)") }
     func readFile(_ source: FileSource) async throws -> Data { Data() }
     func exportFile(_ source: FileSource, name: String) async throws -> URL {

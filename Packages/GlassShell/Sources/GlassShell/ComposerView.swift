@@ -3,6 +3,7 @@
     import GlassCore
     import PhotosUI
     import SwiftUI
+    import UniformTypeIdentifiers
 
     /// What sits below a thread: the composer, or what has to happen before one can write.
     struct ThreadFooter: View {
@@ -161,49 +162,25 @@
             self.conversation = conversation
             // A search hides the composer, so an edit that ends it is there before the composer is.
             _text = State(
-                initialValue: model.editTarget?.copyText ?? model.drafts[conversation.id] ?? "")
+                initialValue: model.editTarget?.editText ?? model.drafts[conversation.id] ?? "")
         }
 
         var body: some View {
             HStack(alignment: .bottom, spacing: Space.sm) {
                 // Outside the container: the interactive glass in it takes the touches of a menu
                 // that opens above it.
-                if conversation.canSendFiles, model.editTarget == nil { attachMenu }
+                if conversation.canSendFiles, model.editTarget == nil, model.recording == nil {
+                    attachMenu
+                }
                 GlassEffectContainer(spacing: Space.sm) {
                     HStack(alignment: .bottom, spacing: Space.sm) {
-                        VStack(alignment: .leading, spacing: Space.sm) {
-                            if let target = model.editTarget {
-                                banner(target, title: "Edit message", cancel: "Cancel edit") {
-                                    model.editTarget = nil
-                                }
-                            } else if let target = model.replyTarget {
-                                banner(target, title: author(of: target), cancel: "Cancel reply") {
-                                    model.replyTarget = nil
-                                }
-                            }
-                            if model.attachment != nil || model.isStaging { staged }
-                            TextField("Message", text: $text, axis: .vertical)
-                                .lineLimit(1...maxLines)
-                                .textFieldStyle(.plain)
-                                .focused($isFocused)
-                                .accessibilityIdentifier("composer.text")
+                        if let recording = model.recording {
+                            RecordingBar(model: model, recording: recording)
+                                .shellGlassSurface(in: .capsule)
+                        } else {
+                            fields
                         }
-                        .padding(.horizontal, Space.lg)
-                        .padding(.vertical, Space.md)
-                        .shellGlassSurface(in: .rect(cornerRadius: Radius.panel), interactive: true)
-                        Button(
-                            model.editTarget == nil ? "Send" : "Save",
-                            systemImage: model.editTarget == nil ? "arrow.up" : "checkmark",
-                            action: send
-                        )
-                        .labelStyle(.iconOnly)
-                        .font(.headline)
-                        .buttonBorderShape(.circle)
-                        .controlSize(.large)
-                        .shellGlassButton(prominent: true)
-                        .disabled(isEmpty || isSending || model.isStaging)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .accessibilityIdentifier("composer.send")
+                        if offersMicrophone { microphone } else { sendButton }
                     }
                 }
             }
@@ -215,20 +192,36 @@
                 if model.editTarget == nil { model.drafts[conversation.id] = next }
             }
             .onChange(of: model.editTarget?.id) { _, target in
-                text = model.editTarget?.copyText ?? model.drafts[conversation.id] ?? ""
+                text = model.editTarget?.editText ?? model.drafts[conversation.id] ?? ""
                 if target != nil { isFocused = true }
             }
             .onChange(of: model.replyTarget?.id) { _, target in
                 if target != nil { isFocused = true }
             }
             .photosPicker(
-                isPresented: $isPickingPhoto, selection: $picked, matching: .images,
+                isPresented: $isPickingPhoto, selection: $picked,
+                matching: .any(of: [.images, .videos]),
                 preferredItemEncoding: .compatible
             )
             .onChange(of: picked) { _, item in
                 guard let item else { return }
                 picked = nil
-                Task { await model.attachPhoto { try await PhotoReader.read(item) } }
+                Task {
+                    // A live photo has both, and goes as a photo.
+                    let kinds = item.supportedContentTypes
+                    if kinds.contains(where: { $0.conforms(to: .movie) }),
+                        !kinds.contains(where: { $0.conforms(to: .image) })
+                    {
+                        await model.attachVideo { file in
+                            guard
+                                let movie = try await item.loadTransferable(type: PickedMovie.self)
+                            else { throw ChatFailure.unreadableFile }
+                            return try await VideoReader.convert(movie.file, into: file)
+                        }
+                    } else {
+                        await model.attachPhoto { try await PhotoReader.read(item) }
+                    }
+                }
             }
             .fileImporter(isPresented: $isPickingFile, allowedContentTypes: [.item]) { result in
                 guard case .success(let url) = result else { return }
@@ -241,11 +234,82 @@
             textSize.isAccessibilitySize || metrics.posture == .compactLandscape ? 3 : 6
         }
 
+        private var fields: some View {
+            VStack(alignment: .leading, spacing: Space.sm) {
+                if let target = model.editTarget {
+                    banner(target, title: "Edit message", cancel: "Cancel edit") {
+                        model.editTarget = nil
+                    }
+                } else if let target = model.replyTarget {
+                    banner(target, title: author(of: target), cancel: "Cancel reply") {
+                        model.replyTarget = nil
+                    }
+                }
+                if model.attachment != nil || model.isStaging { staged }
+                TextField("Message", text: $text, axis: .vertical)
+                    .lineLimit(1...maxLines)
+                    .textFieldStyle(.plain)
+                    .focused($isFocused)
+                    .accessibilityIdentifier("composer.text")
+            }
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.md)
+            .shellGlassSurface(in: .rect(cornerRadius: Radius.panel), interactive: true)
+        }
+
+        private var sendButton: some View {
+            Button(
+                model.editTarget == nil ? "Send" : "Save",
+                systemImage: model.editTarget == nil ? "arrow.up" : "checkmark",
+                action: send
+            )
+            .labelStyle(.iconOnly)
+            .font(.headline)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .shellGlassButton(prominent: true)
+            .disabled(
+                isEmpty || isSending || model.isStaging || model.recording == .starting
+            )
+            .keyboardShortcut(.return, modifiers: .command)
+            .accessibilityIdentifier("composer.send")
+        }
+
+        /// In the place of the send button, like in upstream's apps, while there is nothing to send.
+        private var offersMicrophone: Bool {
+            isEmpty && model.recording == nil && model.editTarget == nil && !model.isStaging
+        }
+
+        private var microphone: some View {
+            Button("Record a voice message", systemImage: "mic") {
+                isFocused = false
+                Task { await model.startRecording() }
+            }
+            .labelStyle(.iconOnly)
+            .font(.headline)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .shellGlassButton()
+            .disabled(!conversation.canSendVoice || isSending)
+            .accessibilityHint(
+                conversation.canSendVoice ? "" : "The settings of this chat do not allow it"
+            )
+            .accessibilityIdentifier("composer.voice")
+        }
+
         private var attachMenu: some View {
             Menu("Attach", systemImage: "plus") {
-                Button("Photo", systemImage: "photo") { isPickingPhoto = true }
+                #if os(iOS)
+                    Button("Take Photo or Video", systemImage: "camera") {
+                        model.stopPlayback()
+                        model.sheet = .camera
+                    }
+                    .disabled(!CameraScreen.isAvailable)
+                    .accessibilityIdentifier("composer.camera")
+                #endif
+                Button("Photo Library", systemImage: "photo.on.rectangle") { isPickingPhoto = true }
                     .accessibilityIdentifier("composer.photo")
-                Button("File", systemImage: "doc") { isPickingFile = true }
+                Button("Choose File", systemImage: "folder") { isPickingFile = true }
                     .accessibilityIdentifier("composer.file")
             }
             .labelStyle(.iconOnly)
@@ -265,7 +329,9 @@
                         .frame(width: PhotoSize.staged, height: PhotoSize.staged)
                         .clipShape(.rect(cornerRadius: Radius.field))
                 }
-                if let file = model.attachment {
+                if let file = model.attachment, case .voice(let seconds) = file.kind {
+                    VoiceRow(model: model, source: file.source, seconds: seconds)
+                } else if let file = model.attachment {
                     VStack(alignment: .leading, spacing: Space.xxs) {
                         Text(file.name).lineLimit(1).truncationMode(.middle)
                         Text(file.size, format: .byteCount(style: .file))
@@ -274,7 +340,7 @@
                     .font(.caption)
                 } else {
                     ProgressView().controlSize(.small)
-                    Text("Encrypting").font(.caption).foregroundStyle(.secondary)
+                    Text("Preparing").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: Space.sm)
                 CancelButton(title: "Remove attachment") { model.discardAttachment() }
@@ -299,7 +365,10 @@
         }
 
         private var isEmpty: Bool {
-            text.allSatisfy(\.isWhitespace) && (model.attachment == nil || model.editTarget != nil)
+            guard text.allSatisfy(\.isWhitespace), model.recording == nil else { return false }
+            // A caption can be taken away, and a message cannot.
+            if let target = model.editTarget { return target.attachment == nil }
+            return model.attachment == nil
         }
 
         private func send() {
@@ -307,6 +376,7 @@
             let isEdit = model.editTarget != nil
             isSending = true
             Task {
+                if model.recording != nil { await model.finishRecording() }
                 // Ending an edit brings the draft back, so only a new message empties the field.
                 if await model.send(sending), !isEdit, text == sending { text = "" }
                 isSending = false

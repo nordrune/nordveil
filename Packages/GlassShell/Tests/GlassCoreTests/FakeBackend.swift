@@ -154,8 +154,10 @@ actor FakeBackend: ChatBackend {
         try await record(.send(text, ref.id, quoting))
         return sent
     }
-    func update(_ id: Int64, in ref: ConversationRef, text: String) async throws -> ChatEntry? {
-        try await record(.change("update \(ref.id) \(id) \(text)"))
+    func update(
+        _ message: Message, in ref: ConversationRef, text: String
+    ) async throws -> ChatEntry? {
+        try await record(.change("update \(ref.id) \(message.id) \(text)"))
         return updated
     }
     func react(
@@ -186,6 +188,24 @@ actor FakeBackend: ChatBackend {
     func stageFile(at url: URL) async throws -> StagedFile {
         try await record(.attach)
         return staged(url.lastPathComponent)
+    }
+    func reserveCapture(name: String) async throws -> URL {
+        try await read("reserve")
+        return URL(filePath: "/tmp/capture/\(name)")
+    }
+    func stageVoice(at file: URL, seconds: Int) async throws -> StagedFile {
+        try await record(.change("voice \(seconds)"))
+        return StagedFile(
+            source: voiceSource("voice_1.m4a"), kind: .voice(seconds: seconds), size: 9)
+    }
+    func stageVideo(at file: URL, _ clip: VideoClip) async throws -> StagedFile {
+        try await record(.change("video \(clip.seconds)"))
+        return StagedFile(
+            source: voiceSource("video_1.mp4"),
+            kind: .video(preview: "data:image/jpg;base64,AAAA", seconds: clip.seconds), size: 9)
+    }
+    func removeCapture(_ file: URL) async {
+        try? await record(.change("remove capture \(file.lastPathComponent)"))
     }
     func discard(_ file: StagedFile) async { try? await record(.discard(file.name)) }
     func receive(_ file: Int64, approvesServers: Bool) async throws -> ChatEntry {
@@ -481,11 +501,11 @@ extension ShellModel {
     convenience init(
         backend: any ChatBackend, requiresAuthentication: Bool = false,
         authenticate: @escaping Authenticate = { true },
-        decode: @escaping DecodePicture = { _, _ in nil }
+        decode: @escaping DecodePicture = { _, _ in nil }, voice: VoiceTools? = nil
     ) {
         self.init(
-            isCoreLinked: true, requiresAuthentication: requiresAuthentication, backend: backend,
-            authenticate: authenticate, decode: decode)
+            isCoreLinked: true, requiresAuthentication: requiresAuthentication, voice: voice,
+            backend: backend, authenticate: authenticate, decode: decode)
     }
 
     /// Waits for work the model started on its own, and fails the test instead of hanging. Checks

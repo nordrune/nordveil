@@ -10,6 +10,23 @@
         let attachment: Message.Attachment
 
         var body: some View {
+            if case .voice(let seconds) = attachment, message.isPlayable,
+                let source = message.file?.source
+            {
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    VoiceRow(model: model, source: source, seconds: seconds)
+                    if let file = message.file, file.transfer != .done {
+                        Text(file.detail).font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("attachment.\(message.id)")
+            } else {
+                card
+            }
+        }
+
+        private var card: some View {
             Button {
                 Task { await model.open(message) }
             } label: {
@@ -59,19 +76,26 @@
                 .animation(.easeOut, value: isBlurred)
                 .overlay { badge }
                 .overlay(alignment: .bottomLeading) {
-                    if let file = message.file, file.transfer != .done {
-                        Text(file.detail)
-                            .font(.caption2.monospacedDigit())
-                            .padding(.horizontal, Space.sm)
-                            .padding(.vertical, Space.xxs)
-                            .background(.black.opacity(Self.scrim), in: .capsule)
-                            .padding(Space.sm)
+                    if let file = message.file, file.transfer != .done { note(file.detail) }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if case .video(let seconds) = attachment, seconds > 0 {
+                        note(Message.Attachment.time(seconds))
                     }
                 }
                 .contentShape(.rect)
         }
 
         private var isBlurred: Bool { model.isBlurred(message) }
+
+        private func note(_ text: String) -> some View {
+            Text(text)
+                .font(.caption2.monospacedDigit())
+                .padding(.horizontal, Space.sm)
+                .padding(.vertical, Space.xxs)
+                .background(.black.opacity(Self.scrim), in: .capsule)
+                .padding(Space.sm)
+        }
 
         /// Dark enough to read white symbols on any photo.
         private static let scrim = 0.6
@@ -89,7 +113,7 @@
             } else if let file = message.file, file.source == nil {
                 TransferSymbol(file: file, idle: attachment.symbol)
                     .background(.black.opacity(Self.scrim), in: .circle)
-            } else if attachment == .video {
+            } else if case .video = attachment {
                 Image(systemName: "play.fill")
                     .frame(width: Space.control, height: Space.control)
                     .background(.black.opacity(Self.scrim), in: .circle)

@@ -94,6 +94,7 @@ public struct Conversation: Identifiable, Equatable, Sendable {
     public var isMarkedUnread: Bool
     public var canReact: Bool
     public var canSendFiles: Bool
+    public var canSendVoice: Bool
     public var image: ProfileImage?
     public var tags: [ChatTag.ID]
     /// The user compared the security code.
@@ -114,6 +115,7 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         isMarkedUnread: Bool = false,
         canReact: Bool = true,
         canSendFiles: Bool = true,
+        canSendVoice: Bool = true,
         image: ProfileImage? = nil,
         tags: [ChatTag.ID] = [],
         isVerified: Bool = false
@@ -132,6 +134,7 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         self.isMarkedUnread = isMarkedUnread
         self.canReact = canReact
         self.canSendFiles = canSendFiles
+        self.canSendVoice = canSendVoice
         self.image = image
         self.tags = tags
         self.isVerified = isVerified

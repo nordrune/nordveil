@@ -15,17 +15,15 @@ actor CoreHost: CoreLink {
     /// Network status the core has not accepted yet, because the store was closed.
     private var unsentNetwork: NetworkInfo?
     private let exports = TemporaryExports(
-        root: CoreStorage.exportFolder,
-        protection: [.protectionKey: FileProtectionType.complete])
+        root: CoreStorage.exportFolder, protection: CoreStorage.strictProtection)
+    private let captures = TemporaryExports(
+        root: TemporaryExports.captureFolder, protection: CoreStorage.strictProtection)
 
     init(session: CoreSession) {
         self.session = session
         (events, output) = AsyncStream.makeStream()
-        // What was still being shared when the app ended.
-        Task {
-            await removeArchive()
-            await removeExports()
-        }
+        // What was still being shared or recorded when the app ended.
+        CoreStorage.removeTemporaryFiles()
     }
 
     func open() async throws -> CorePaths {
@@ -92,7 +90,9 @@ actor CoreHost: CoreLink {
         try await store(as: name) { [session] in try await session.writeFile(data, to: $0) }
     }
 
-    func storeFile(from url: URL, limit: Int64) async throws -> (source: FileSource, size: Int64) {
+    func storeFile(
+        from url: URL, name: String, limit: Int64
+    ) async throws -> (source: FileSource, size: Int64) {
         let isScoped = url.startAccessingSecurityScopedResource()
         defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
         return try await Self.coordinate(url) { file in
@@ -101,7 +101,7 @@ actor CoreHost: CoreLink {
                 throw ChatFailure.unreadableFile
             }
             guard size <= limit else { throw ChatFailure.fileTooLarge }
-            let source = try await self.store(as: url.lastPathComponent) {
+            let source = try await self.store(as: name) {
                 [session = self.session] in
                 try await session.encryptFile(from: file.path(percentEncoded: false), to: $0)
             }
@@ -115,25 +115,33 @@ actor CoreHost: CoreLink {
     private static func coordinate<Value: Sendable>(
         _ url: URL, _ read: @escaping @Sendable (URL) async throws -> Value
     ) async throws -> Value {
+        try await coordinateBlocking(url) { file in
+            let result = OSAllocatedUnfairLock<Result<Value, any Error>?>(initialState: nil)
+            let done = DispatchSemaphore(value: 0)
+            Task.detached(priority: .userInitiated) {
+                let outcome: Result<Value, any Error>
+                do { outcome = .success(try await read(file)) } catch { outcome = .failure(error) }
+                result.withLock { $0 = outcome }
+                done.signal()
+            }
+            done.wait()
+            guard let outcome = result.withLock({ $0 }) else { throw CancellationError() }
+            return try outcome.get()
+        }
+    }
+
+    private static func coordinateBlocking<Value: Sendable>(
+        _ url: URL, _ read: @escaping @Sendable (URL) throws -> Value
+    ) async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let result = OSAllocatedUnfairLock<Result<Value, any Error>?>(initialState: nil)
+                var result: Result<Value, any Error>?
                 var problem: NSError?
                 NSFileCoordinator().coordinate(readingItemAt: url, error: &problem) { file in
-                    let done = DispatchSemaphore(value: 0)
-                    Task.detached(priority: .userInitiated) {
-                        let outcome: Result<Value, any Error>
-                        do { outcome = .success(try await read(file)) } catch {
-                            outcome = .failure(error)
-                        }
-                        result.withLock { $0 = outcome }
-                        done.signal()
-                    }
-                    done.wait()
+                    result = Result { try read(file) }
                 }
                 continuation.resume(
-                    with: result.withLock { $0 }
-                        ?? .failure(problem ?? CocoaError(.fileReadUnknown)))
+                    with: result ?? .failure(problem ?? CocoaError(.fileReadUnknown)))
             }
         }
     }
@@ -169,19 +177,37 @@ actor CoreHost: CoreLink {
     }
 
     func readFile(_ source: FileSource) async throws -> Data {
-        try await session.readFile(at: path(of: source), key: FileKey(source))
+        let path = try path(of: source)
+        guard let key = FileKey(source) else { return try await Self.readPlain(path) }
+        return try await session.readFile(at: path, key: key)
+    }
+
+    /// Only for files that came with a backup of another app.
+    @concurrent
+    private static func readPlain(_ path: String) async throws -> Data {
+        try Data(contentsOf: URL(filePath: path))
     }
 
     func exportFile(_ source: FileSource, name: String) async throws -> URL {
         let path = try path(of: source)
         return try await exports.make(name: name) { [session] copy in
+            guard let key = FileKey(source) else {
+                return try await Self.readPlain(path).write(to: copy)
+            }
             try await session.decryptFile(
-                at: path, key: FileKey(source), to: copy.path(percentEncoded: false))
+                at: path, key: key, to: copy.path(percentEncoded: false))
         }
     }
 
     func removeExport(_ file: URL) async { await exports.remove(file) }
-    func removeExports() async { await exports.removeAll() }
+    func removeExports() async {
+        await exports.removeAll()
+        await captures.removeAll()
+        CoreStorage.removeTemporaryFiles(keepsOwn: true)
+    }
+
+    func reserveCapture(name: String) async throws -> URL { try await captures.reserve(name: name) }
+    func removeCapture(_ file: URL) async { await captures.remove(file) }
 
     func resizeImage(_ data: Data, limit: Int32) async throws -> Data {
         try await session.resizeImage(data, limit: limit)
@@ -245,8 +271,9 @@ actor CoreHost: CoreLink {
 }
 
 extension FileKey {
-    fileprivate init(_ source: FileSource) {
-        self.init(key: source.cryptoArgs.fileKey, nonce: source.cryptoArgs.fileNonce)
+    fileprivate init?(_ source: FileSource) {
+        guard let arguments = source.cryptoArgs else { return nil }
+        self.init(key: arguments.fileKey, nonce: arguments.fileNonce)
     }
 }
 

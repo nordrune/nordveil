@@ -160,6 +160,7 @@ struct WireContact: Decodable {
                 ? try fields.date("chatTs") : try fields.date("updatedAt"),
             isIncognito: connection?.isIncognito ?? false, settings: settings,
             canReact: allows(.reactions), canSendFiles: allows(.files),
+            canSendVoice: allows(.voice),
             image: ProfileImage(profile.image), tags: try fields.optional("chatTags") ?? [],
             isVerified: connection?.isVerified ?? false)
     }
@@ -264,6 +265,7 @@ struct WireGroup: Decodable {
             group: access, isIncognito: access.isIncognito, settings: settings,
             canReact: preferences.allows(.reactions, for: access.role),
             canSendFiles: preferences.allows(.files, for: access.role),
+            canSendVoice: preferences.allows(.voice, for: access.role),
             image: ProfileImage(profile.image), tags: try fields.optional("chatTags") ?? [])
     }
 }
@@ -379,6 +381,7 @@ struct WireItem: Decodable {
             }
         let status = try meta.sum("itemStatus").tag
         let reactions: Lossy<WireReaction>? = try fields.optional("reactions")
+        let isEditable = try written?.canChangeText == true && meta.value("editable")
         message = Message(
             id: id,
             body: body,
@@ -391,7 +394,9 @@ struct WireItem: Decodable {
             isEdited: try meta.value("itemEdited"),
             isDeleted: meta.has("itemDeleted") || tag == "sndDeleted" || tag == "rcvDeleted",
             canDeleteForEveryone: try meta.value("deletable"),
-            isEditable: try written?.type == "text" && meta.value("editable"),
+            isEditable: isEditable,
+            content: isEditable && written?.type != "text"
+                ? try content.value("msgContent") : nil,
             isForwarded: meta.has("itemForwarded"),
             isShared: meta.has("itemSharedMsgId"),
             reactions: reactions?.elements.map(\.reaction) ?? [],
@@ -524,10 +529,13 @@ struct WireMessageContent: Decodable {
         image = try? fields.decodeIfPresent(String.self, forKey: .image)
     }
 
+    /// Kinds whose text upstream's apps let the user change. They leave out voice messages.
+    var canChangeText: Bool { ["text", "image", "video", "file"].contains(type) }
+
     func body(fileName: String?) -> Message.Body {
         switch type {
         case "image": .attachment(.photo, caption: text)
-        case "video": .attachment(.video, caption: text)
+        case "video": .attachment(.video(seconds: duration ?? 0), caption: text)
         case "voice": .attachment(.voice(seconds: duration ?? 0), caption: text)
         case "file": .attachment(.file(name: fileName ?? ""), caption: text)
         default: .text(text)
