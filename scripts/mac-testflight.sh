@@ -27,7 +27,7 @@ load_asc_auth
 [ "${#ASC_AUTH_ARGS[@]}" -gt 0 ] \
   || die "set ASC_KEY_PATH, ASC_KEY_ID, and ASC_ISSUER_ID for the App Store Connect API key"
 make release-gate
-make gen
+make gen WITH_OTA=NO
 rm -rf "$ARCHIVE_PATH" "$EXPORT_PATH"
 
 echo "=== Archiving $APP_NAME ==="

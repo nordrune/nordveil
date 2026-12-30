@@ -56,6 +56,19 @@ class SwiftRules(unittest.TestCase):
         nested = HEADER + f"#if PERSONAL_OTA\n#if DEBUG\n#endif\n{code}#endif\n"
         self.assertEqual(preflight.check_swift("A.swift", nested), [])
 
+    def test_updater_guard_allows_other_branches_only_when_nested(self):
+        code = 'let link = "itms-services://?action=download-manifest"\n'
+        for branch in ("#else", "#elseif DEBUG", "#elseif(DEBUG)"):
+            with self.subTest(branch):
+                outer = HEADER + f"#if PERSONAL_OTA\n{branch}\n{code}#endif\n"
+                self.assertTrue(preflight.check_swift("A.swift", outer))
+                for start in ("#if DEBUG", "#if(DEBUG)"):
+                    inner = f"{start}\n{branch}\n{code}#endif\n"
+                    nested = HEADER + f"#if PERSONAL_OTA\n{inner}#endif\n"
+                    self.assertEqual(preflight.check_swift("A.swift", nested), [])
+                    after = HEADER + f"#if PERSONAL_OTA\n{inner}{branch}\n{code}#endif\n"
+                    self.assertTrue(preflight.check_swift("A.swift", after))
+
     def test_real_personal_update_passes_the_guard(self):
         path = Path(__file__).resolve().parent.parent / "Sources/App/PersonalUpdate.swift"
         self.assertEqual(preflight.check_swift("Sources/App/PersonalUpdate.swift", path.read_text()), [])
@@ -166,6 +179,20 @@ class RepoRules(unittest.TestCase):
             "targets": {"App": {"settings": {"base": {"DEVELOPMENT_TEAM": "X"}}}},
         }
         self.assertGreaterEqual(len(preflight.check_project(spec, Path("/nonexistent"))), 3)
+
+    def test_updater_keys_stay_in_the_overlay(self):
+        self.assertEqual(preflight.check_updater_keys("path: project.ota.yml"), [])
+        for key in preflight.UPDATER_KEYS:
+            with self.subTest(key):
+                self.assertEqual(len(preflight.check_updater_keys(f'{key}: "$({key})"')), 1)
+
+    def test_overlays_only_extend_known_targets(self):
+        spec = {"targets": {"App": {}}}
+        for path in preflight.OVERLAYS:
+            with self.subTest(path):
+                self.assertEqual(preflight.check_overlay(path, {"targets": {"App": {}}}, spec), [])
+                problems = preflight.check_overlay(path, {"targets": {"Old": {}}}, spec)
+                self.assertEqual(problems, [f"{path}: unknown targets ['Old']"])
 
     def test_project_needs_the_app_group_in_both_places(self):
         group = preflight.APP_GROUP

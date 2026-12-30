@@ -38,7 +38,9 @@ VIEW_RULES = (
     (re.compile(r"\.glassEffect\(|\bglassEffect\("), "use shellGlassSurface"),
 )
 UPDATER = re.compile(r"itms-services|\bOTA_META_URL\b")
-UPDATER_SETTINGS = ("OTA_CONDITIONS", "OTA_META_URL", "OTA_COMMIT")
+UPDATER_KEYS = ("OTA_META_URL", "OTA_COMMIT")
+UPDATER_SETTINGS = ("OTA_CONDITIONS", *UPDATER_KEYS)
+OVERLAYS = ("project.core.yml", "project.ota.yml")
 CORE_SOURCE_SUFFIXES = {".hs", ".cabal", ".patch", ".diff", ".a", ".xcframework"}
 APP_GROUP = "$(APP_GROUP_IDENTIFIER)"
 PLACEHOLDERS = ("com.example.simplexglass", "Glass Placeholder")
@@ -63,7 +65,7 @@ def strip_comments(text: str) -> str:
 
 
 def _only_personal_ota(code: str) -> bool:
-    """True when every non-blank line sits inside one outer `#if PERSONAL_OTA` ... `#endif`."""
+    """True when one outer `#if PERSONAL_OTA` ... `#endif`, with no other branch, holds it all."""
     lines = [line.strip() for line in code.splitlines()]
     while lines and not lines[0]:
         lines.pop(0)
@@ -73,8 +75,10 @@ def _only_personal_ota(code: str) -> bool:
         return False
     depth = 0
     for index, line in enumerate(lines):
-        if line.startswith("#if"):
+        if re.match(r"#if(?:\s|\()", line):
             depth += 1
+        elif line.startswith("#else") and depth == 1:
+            return False
         elif line == "#endif":
             depth -= 1
             if depth == 0 and index != len(lines) - 1:
@@ -215,6 +219,17 @@ def check_project(spec: dict, root: Path) -> list[str]:
     return problems
 
 
+def check_updater_keys(text: str) -> list[str]:
+    return [
+        f"project.yml: {key} belongs in project.ota.yml" for key in UPDATER_KEYS if key in text
+    ]
+
+
+def check_overlay(path: str, overlay: dict, spec: dict) -> list[str]:
+    unknown = set(overlay.get("targets", {})) - set(spec.get("targets", {}))
+    return [f"{path}: unknown targets {sorted(unknown)}"] if unknown else []
+
+
 def git_files(root: Path) -> list[Path] | None:
     if not shutil.which("git"):
         return None
@@ -270,18 +285,19 @@ def run(root: Path, release: bool = False) -> tuple[list[str], list[str]]:
     )
     problems += identity
     warnings += identity_warnings
+    problems += check_updater_keys((root / "project.yml").read_text())
     try:
         spec = load_yaml(root / "project.yml")
-        overlay = load_yaml(root / "project.core.yml")
+        overlays = {name: load_yaml(root / name) for name in OVERLAYS}
     except ValueError as error:
         problems.append(f"project.yml: {error}")
     else:
-        if spec is None or overlay is None:
+        if spec is None or None in overlays.values():
             warnings.append("project.yml: not parsed, install PyYAML or yq (XcodeGen still checks)")
         else:
             problems += check_project(spec, root)
-            if unknown := set(overlay["targets"]) - set(spec["targets"]):
-                problems.append(f"project.core.yml: unknown targets {sorted(unknown)}")
+            for name, overlay in overlays.items():
+                problems += check_overlay(name, overlay, spec)
     return problems, warnings
 
 
