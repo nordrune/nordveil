@@ -218,7 +218,10 @@
                 .contextMenuShape(.rect(cornerRadius: Radius.card))
             }
             .padding(message.isOutgoing ? .leading : .trailing, Space.xl)
-            .accessibilityElement(children: .combine)
+            // Merging would hide the button of an attachment, with its own label and hint.
+            .accessibilityElement(
+                children: message.attachment != nil && !message.isDeleted ? .contain : .combine
+            )
             .accessibilityIdentifier("message.\(message.id)")
         }
 

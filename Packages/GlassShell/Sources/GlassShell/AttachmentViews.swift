@@ -142,6 +142,37 @@
         }
     }
 
+    /// Lines of pills that break where the width ends.
+    private struct WrappingRow: Layout {
+        let isTrailing: Bool
+
+        func sizeThatFits(
+            proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+        ) -> CGSize {
+            lines(subviews, in: proposal.width).size
+        }
+
+        func placeSubviews(
+            in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+        ) {
+            let lines = lines(subviews, in: bounds.width)
+            for (subview, frame) in zip(subviews, lines.frames) {
+                subview.place(
+                    at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                    proposal: ProposedViewSize(frame.size))
+            }
+        }
+
+        private func lines(_ subviews: Subviews, in width: CGFloat?) -> WrappedLines {
+            WrappedLines(
+                sizes: subviews.map {
+                    let ideal = $0.sizeThatFits(.unspecified)
+                    return CGSize(width: min(ideal.width, width ?? .infinity), height: ideal.height)
+                },
+                width: width ?? .infinity, spacing: Space.xs, isTrailing: isTrailing)
+        }
+    }
+
     /// Reactions under a bubble. They are content, so they have no glass.
     struct ReactionBar: View {
         let message: Message
@@ -150,7 +181,7 @@
         let toggle: (String) -> Void
 
         var body: some View {
-            HStack(spacing: Space.xs) {
+            WrappingRow(isTrailing: message.isOutgoing) {
                 ForEach(message.reactions) { reaction in
                     Button {
                         toggle(reaction.emoji)

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import Foundation
 
+#if canImport(CoreGraphics)
+    import CoreGraphics
+#endif
+
 /// The four iPhone Duo postures. Other devices fall into the nearest one by size.
 public enum Posture: CaseIterable, Sendable {
     /// Folded portrait, `466x678`, and ordinary iPhones in portrait.
@@ -76,5 +80,33 @@ public enum SplitRule {
 
     public static func leadingWidth(in containerWidth: CGFloat) -> CGFloat {
         min(max(containerWidth * fraction, range.lowerBound), range.upperBound).rounded()
+    }
+}
+
+/// Places items in lines that break where the width ends.
+public struct WrappedLines: Equatable, Sendable {
+    public let frames: [CGRect]
+    public let size: CGSize
+
+    public init(sizes: [CGSize], width: CGFloat, spacing: CGFloat, isTrailing: Bool) {
+        var lines: [[CGRect]] = [[]]
+        var origin = CGPoint.zero
+        var height: CGFloat = 0
+        for size in sizes {
+            if origin.x > 0, origin.x + size.width > width {
+                lines.append([])
+                origin = CGPoint(x: 0, y: origin.y + height + spacing)
+                height = 0
+            }
+            lines[lines.count - 1].append(CGRect(origin: origin, size: size))
+            origin.x += size.width + spacing
+            height = max(height, size.height)
+        }
+        let widest = lines.compactMap { $0.last?.maxX }.max() ?? 0
+        frames = lines.flatMap { line in
+            let shift = isTrailing ? widest - (line.last?.maxX ?? 0) : 0
+            return line.map { $0.offsetBy(dx: shift, dy: 0) }
+        }
+        size = CGSize(width: widest, height: origin.y + height)
     }
 }

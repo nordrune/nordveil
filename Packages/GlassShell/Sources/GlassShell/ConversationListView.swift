@@ -24,9 +24,16 @@
                 ForEach(model.sections.chats) { chat in
                     row(chat)
                 }
+                // A row of its own, so it never covers the notes above it.
+                if model.stage == .ready, model.gap == .noChats {
+                    noChats
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
             }
             .oledList()
-            .safeAreaBar(edge: .top) { if hasChats { FilterBar(filter: $model.filter) } }
+            .safeAreaBar(edge: .top) { if showsFilters { FilterBar(filter: $model.filter) } }
             .shellSoftTopEdge()
             .refreshable { await model.refresh() }
             .overlay { placeholder }
@@ -107,8 +114,27 @@
             ) { removalID = chat.id }
         }
 
-        /// Notes are always there, so they do not count.
-        private var hasChats: Bool { model.conversations.contains { !$0.ref.isNotes } }
+        /// Notes are always there, so they do not count. A filter in use keeps its way back.
+        private var showsFilters: Bool {
+            model.filter != .all || model.conversations.contains { !$0.ref.isNotes }
+        }
+
+        @ViewBuilder
+        private var noChats: some View {
+            if model.isCoreLinked {
+                ContentUnavailableView {
+                    Label("No chats yet", systemImage: "bubble")
+                } actions: {
+                    Button("Connect") { model.sheet = .connect }
+                        .controlSize(.large)
+                        .shellGlassButton(prominent: true)
+                }
+            } else {
+                ContentUnavailableView(
+                    "Core not linked", systemImage: "shippingbox",
+                    description: Text("Run make core, then make gen."))
+            }
+        }
 
         @ToolbarContentBuilder
         private var toolbar: some ToolbarContent {
@@ -141,29 +167,13 @@
                         .shellGlassButton()
                         .accessibilityIdentifier("shell.retry")
                 }
-            case .ready where !model.isCoreLinked && !hasChats:
-                ContentUnavailableView(
-                    "Core not linked",
-                    systemImage: "shippingbox",
-                    description: Text("Run make core, then make gen.")
-                )
-            case .ready where !hasChats:
-                ContentUnavailableView {
-                    Label("No chats yet", systemImage: "bubble")
-                } actions: {
-                    Button("Connect") { model.sheet = .connect }
-                        .controlSize(.large)
-                        .shellGlassButton(prominent: true)
-                }
-            case .ready where model.sections.requests.isEmpty && model.sections.chats.isEmpty:
-                if model.query.isEmpty {
-                    ContentUnavailableView(
-                        model.filter.emptyTitle, systemImage: "bubble")
-                } else {
-                    ContentUnavailableView.search
-                }
             case .ready:
-                EmptyView()
+                switch model.gap {
+                case .noMatch: ContentUnavailableView.search
+                case .nothing(let filter):
+                    ContentUnavailableView(filter.emptyTitle, systemImage: "bubble")
+                case .noChats, nil: EmptyView()
+                }
             }
         }
 
@@ -200,33 +210,36 @@
 
         var body: some View {
             GlassEffectContainer(spacing: Space.sm) {
-                HStack(spacing: Space.sm) {
-                    ForEach(ChatList.Filter.allCases, id: \.self) { choice in
-                        Button {
-                            filter = choice
-                        } label: {
-                            Text(choice.title)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(
-                                    filter == choice
-                                        ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)
-                                )
-                                .lineLimit(1)
-                                .padding(.horizontal, Space.md)
-                                .padding(.vertical, Space.sm)
-                                .shellGlassPill(isSelected: filter == choice)
-                                .padding(.vertical, Space.xs)
-                                .contentShape(.rect)
+                ScrollView(.horizontal) {
+                    HStack(spacing: Space.sm) {
+                        ForEach(ChatList.Filter.allCases, id: \.self) { choice in
+                            Button {
+                                filter = choice
+                            } label: {
+                                Text(choice.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(
+                                        filter == choice
+                                            ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)
+                                    )
+                                    .lineLimit(1)
+                                    .padding(.horizontal, Space.md)
+                                    .padding(.vertical, Space.sm)
+                                    .shellGlassPill(isSelected: filter == choice)
+                                    .padding(.vertical, Space.xs)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(filter == choice ? .isSelected : [])
+                            .accessibilityIdentifier("filter.\(choice)")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(filter == choice ? .isSelected : [])
-                        .accessibilityIdentifier("filter.\(choice)")
                     }
                 }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                // List rows start this much further in than the gutter.
+                .contentMargins(.horizontal, metrics.gutter + Space.xs, for: .scrollContent)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // List rows start this much further in than the gutter.
-            .padding(.horizontal, metrics.gutter + Space.xs)
             .sensoryFeedback(.selection, trigger: filter)
         }
     }

@@ -306,6 +306,24 @@ public enum ChatList {
         )
     }
 
+    /// Why the list has nothing to show.
+    public enum Gap: Equatable, Sendable {
+        /// Only the notes, which are always there.
+        case noChats
+        case noMatch
+        case nothing(Filter)
+    }
+
+    public static func gap(
+        in all: [Conversation], showing sections: Sections, query: String, filter: Filter
+    ) -> Gap? {
+        let isSearching = !query.allSatisfy(\.isWhitespace)
+        let isEmpty = sections.requests.isEmpty && sections.chats.isEmpty
+        if isSearching { return isEmpty ? .noMatch : nil }
+        if filter != .all { return isEmpty ? .nothing(filter) : nil }
+        return all.allSatisfy(\.ref.isNotes) ? .noChats : nil
+    }
+
     public static func sorted(_ all: [Conversation]) -> [Conversation] {
         all.sorted { ($0.lastActivity, $0.id) > ($1.lastActivity, $1.id) }
     }

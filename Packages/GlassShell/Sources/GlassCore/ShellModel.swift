@@ -165,6 +165,10 @@ public final class ShellModel {
         self.waitForCore = waitForCore
     }
 
+    public var gap: ChatList.Gap? {
+        ChatList.gap(in: conversations, showing: sections, query: query, filter: filter)
+    }
+
     public var selected: Conversation? {
         conversations.first { $0.id == selection }
     }

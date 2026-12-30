@@ -36,3 +36,16 @@ func postureComesFromMeasuredSize(metrics: LayoutMetrics, posture: Posture) {
         #expect(width - leading > leading)
     }
 }
+
+@Test func pillsWrapInsideTheWidth() {
+    let pills = [60, 50, 40, 30].map { CGSize(width: $0, height: 20) }
+    let lines = WrappedLines(sizes: pills, width: 120, spacing: 4, isTrailing: false)
+    #expect(lines.frames.map(\.minX) == [0, 64, 0, 44])
+    #expect(lines.frames.map(\.minY) == [0, 0, 24, 24])
+    #expect(lines.size == CGSize(width: 114, height: 44))
+    let trailing = WrappedLines(sizes: pills, width: 120, spacing: 4, isTrailing: true)
+    #expect(trailing.frames.map(\.maxX) == [60, 114, 80, 114])
+    let one = WrappedLines(sizes: pills, width: .infinity, spacing: 4, isTrailing: true)
+    #expect(one.size == CGSize(width: 192, height: 20))
+    #expect(WrappedLines(sizes: [], width: 9, spacing: 4, isTrailing: false).size == .zero)
+}

@@ -217,6 +217,20 @@ private func events(_ lines: [Fixture.Line], _ tag: String, who: String) -> [Cha
         }
     }
 
+    @Test func emptyListSaysWhy() {
+        let notes = [Conversation(ref: .notes(1), name: "Notes")]
+        func gap(
+            _ all: [Conversation], _ query: String = "", _ filter: ChatList.Filter = .all
+        ) -> ChatList.Gap? {
+            let shown = ChatList.sections(all, matching: query, filter: filter)
+            return ChatList.gap(in: all, showing: shown, query: query, filter: filter)
+        }
+        #expect(gap(notes) == .noChats && gap([]) == .noChats && gap(notes, " ") == .noChats)
+        #expect(gap(notes, "nobody") == .noMatch && gap(notes, "note") == nil)
+        #expect(gap(notes, "", .groups) == .nothing(.groups), "The last group was deleted")
+        #expect(gap(chats) == nil && gap(chats, "nobody", .groups) == .noMatch)
+    }
+
     @Test func searchWorksInsideAFilter() {
         #expect(ChatList.sections(chats, matching: "crew", filter: .direct).chats.isEmpty)
         #expect(ChatList.sections(chats, matching: "crew", filter: .groups).chats.count == 1)
