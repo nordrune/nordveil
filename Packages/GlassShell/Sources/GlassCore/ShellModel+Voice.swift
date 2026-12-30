@@ -115,6 +115,7 @@ extension ShellModel {
             } catch {
                 throw ChatFailure.unreadableFile
             }
+            voice.player.rate = self.voiceSpeed.rawValue
             self.playback = VoicePlayback(
                 name: source.filePath, isPlaying: false, duration: voice.player.duration)
         }
@@ -140,6 +141,12 @@ extension ShellModel {
             guard generation == playbackGeneration else { return }
             await togglePlayback(of: source)
         }
+    }
+
+    /// Also while it plays.
+    public func cycleVoiceSpeed() {
+        voiceSpeed = voiceSpeed.next
+        voice?.player.rate = voiceSpeed.rawValue
     }
 
     private func play() async {

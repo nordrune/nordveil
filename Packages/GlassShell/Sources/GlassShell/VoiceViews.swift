@@ -40,11 +40,35 @@
                             .accessibilityIdentifier("voice.time")
                     }
                 }
+                if isCurrent { speed }
             }
             .frame(maxWidth: PhotoSize.bubbleWidth)
             .disabled(model.recording != nil)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(Message.Attachment.voice(seconds: seconds).label)
+        }
+
+        /// Only beside the message in the player. It lies in a bubble, so it has no glass.
+        private var speed: some View {
+            Button {
+                model.cycleVoiceSpeed()
+            } label: {
+                // As wide as the widest, so the slider keeps its place.
+                ZStack {
+                    ForEach(VoiceSpeed.allCases, id: \.self) { speed in
+                        Text(speed.label).opacity(speed == model.voiceSpeed ? 1 : 0)
+                    }
+                }
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .padding(.horizontal, Space.sm)
+                .padding(.vertical, Space.xs)
+                .background(.quaternary, in: .capsule)
+                .contentShape(.capsule.inset(by: -Space.sm))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Playback speed")
+            .accessibilityValue(model.voiceSpeed.label)
+            .accessibilityIdentifier("voice.speed")
         }
 
         private var isCurrent: Bool { model.isCurrent(source) }

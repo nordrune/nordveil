@@ -38,6 +38,23 @@ public protocol VoicePlayer: AnyObject {
     func close()
     var duration: Double { get }
     var position: Double { get set }
+    /// How fast it plays, at the same pitch. Stays for the next sound.
+    var rate: Double { get set }
+}
+
+public enum VoiceSpeed: Double, CaseIterable, Sendable {
+    case normal = 1
+    case faster = 1.5
+    case double = 2
+    case fastest = 2.5
+
+    /// The one after the fastest is the normal one.
+    var next: VoiceSpeed {
+        let all = Self.allCases
+        return all[(all.firstIndex(of: self)! + 1) % all.count]
+    }
+
+    public var label: String { String(format: "%gx", rawValue) }
 }
 
 public struct VoiceTools {

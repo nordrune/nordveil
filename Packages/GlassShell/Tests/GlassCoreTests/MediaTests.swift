@@ -107,6 +107,7 @@ private final class FakeVoice: VoiceRecorder, VoicePlayer {
     var paused: (@MainActor (Bool) -> Void)?
     var duration = 5.0
     var position = 0.0
+    var rate = 1.0
 
     var tools: VoiceTools { VoiceTools(recorder: self, player: self) }
 
@@ -343,6 +344,40 @@ private func opened(
             id: 80, name: "a.MP4", size: 9, isOutgoing: false, transfer: .done, source: first)
         await model.open(video)
         #expect(model.sheet == .video(8))
+    }
+}
+
+@MainActor
+@Suite struct VoiceSpeedTests {
+    let backend = FakeBackend()
+    private let voice = FakeVoice()
+
+    @Test func tapsGoThroughAllSpeedsAndBack() async {
+        let model = await opened(backend, voice)
+        await model.togglePlayback(of: voiceSource("a.m4a"))
+        #expect(model.voiceSpeed.label == "1x" && voice.rate == 1)
+        var labels: [String] = []
+        var rates: [Double] = []
+        for _ in 0..<4 {
+            model.cycleVoiceSpeed()
+            labels.append(model.voiceSpeed.label)
+            rates.append(voice.rate)
+        }
+        #expect(labels == ["1.5x", "2x", "2.5x", "1x"] && rates == [1.5, 2, 2.5, 1])
+        #expect(voice.log == ["open a.m4a", "play"], "It plays on")
+    }
+
+    @Test func speedStaysForTheNextMessageAndAfterAPurge() async {
+        let model = await opened(backend, voice)
+        model.cycleVoiceSpeed()
+        voice.rate = 1
+        await model.togglePlayback(of: voiceSource("a.m4a"))
+        #expect(voice.rate == 1.5)
+        model.send(.phase(.background, at: .now))
+        await model.send(.phase(.active, at: .now))?.value
+        voice.rate = 1
+        await model.togglePlayback(of: voiceSource("b.m4a"))
+        #expect(voice.rate == 1.5 && model.voiceSpeed == .faster)
     }
 }
 

@@ -3,6 +3,7 @@ import GlassCore
 
 #if os(iOS)
     import AVFoundation
+    import AudioToolbox
 #endif
 
 public enum SystemVoice {
@@ -197,69 +198,296 @@ public enum SystemVoice {
         }
     }
 
+    /// What the decoder reads from, instead of a file.
+    private final class SoundBytes {
+        let data: Data
+
+        init(_ data: Data) { self.data = data }
+    }
+
+    /// Decodes a sound from memory, one piece at a time. A small file can hold hours, and all of
+    /// its samples together would fill the memory.
+    private final class SoundReader {
+        /// Fixed, so the engine never gets a rate that a sender made up.
+        private static let sampleRate = 48_000.0
+        /// One second.
+        private static let pieceLength: AVAudioFrameCount = 48_000
+
+        let format: AVAudioFormat
+        let duration: Double
+        /// The decoder has only a pointer to it.
+        private let bytes: SoundBytes
+        private let audio: AudioFileID
+        private let file: ExtAudioFileRef
+        private let fileRate: Double
+        private let fileLength: Int64
+
+        init(_ sound: Data) throws {
+            let bytes = SoundBytes(sound)
+            var opened: AudioFileID?
+            let status = AudioFileOpenWithCallbacks(
+                Unmanaged.passUnretained(bytes).toOpaque(),
+                { client, position, count, buffer, actual in
+                    let data = Unmanaged<SoundBytes>.fromOpaque(client).takeUnretainedValue().data
+                    actual.pointee = 0
+                    guard position >= 0, position <= Int64(data.count) else {
+                        return kAudioFilePositionError
+                    }
+                    let start = Int(position)
+                    let length = min(Int(count), data.count - start)
+                    data.withUnsafeBytes {
+                        guard let base = $0.baseAddress, length > 0 else { return }
+                        buffer.copyMemory(from: base + start, byteCount: length)
+                    }
+                    actual.pointee = UInt32(length)
+                    return noErr
+                },
+                nil,
+                { client in
+                    let bytes = Unmanaged<SoundBytes>.fromOpaque(client).takeUnretainedValue()
+                    return Int64(bytes.data.count)
+                },
+                nil, 0, &opened)
+            guard status == noErr, let audio = opened else { throw ChatFailure.unreadableFile }
+            var wrapped: ExtAudioFileRef?
+            guard ExtAudioFileWrapAudioFileID(audio, false, &wrapped) == noErr, let file = wrapped
+            else {
+                AudioFileClose(audio)
+                throw ChatFailure.unreadableFile
+            }
+            var source = AudioStreamBasicDescription()
+            var sourceSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+            var length: Int64 = 0
+            var lengthSize = UInt32(MemoryLayout<Int64>.size)
+            guard
+                ExtAudioFileGetProperty(
+                    file, kExtAudioFileProperty_FileDataFormat, &sourceSize, &source) == noErr,
+                ExtAudioFileGetProperty(
+                    file, kExtAudioFileProperty_FileLengthFrames, &lengthSize, &length) == noErr,
+                source.mSampleRate > 0, source.mChannelsPerFrame > 0, length > 0,
+                let format = AVAudioFormat(
+                    standardFormatWithSampleRate: Self.sampleRate,
+                    channels: min(source.mChannelsPerFrame, 2)),
+                ExtAudioFileSetProperty(
+                    file, kExtAudioFileProperty_ClientDataFormat, sourceSize,
+                    format.streamDescription) == noErr
+            else {
+                ExtAudioFileDispose(file)
+                AudioFileClose(audio)
+                throw ChatFailure.unreadableFile
+            }
+            self.bytes = bytes
+            self.audio = audio
+            self.file = file
+            self.format = format
+            fileRate = source.mSampleRate
+            fileLength = length
+            duration = Double(length) / source.mSampleRate
+        }
+
+        deinit {
+            ExtAudioFileDispose(file)
+            AudioFileClose(audio)
+        }
+
+        func seek(to seconds: Double) throws {
+            // Counted in the frames of the file, not in the ones that come out.
+            let frame = min(fileLength, max(0, Int64(min(seconds, duration) * fileRate)))
+            guard ExtAudioFileSeek(file, frame) == noErr else { throw ChatFailure.unreadableFile }
+        }
+
+        /// Nil at the end.
+        func next() throws -> AVAudioPCMBuffer? {
+            guard
+                let piece = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: Self.pieceLength)
+            else { throw ChatFailure.unreadableFile }
+            // The decoder writes at most as much as the buffer says it has.
+            piece.frameLength = Self.pieceLength
+            var count = Self.pieceLength
+            guard ExtAudioFileRead(file, &count, piece.mutableAudioBufferList) == noErr else {
+                throw ChatFailure.unreadableFile
+            }
+            piece.frameLength = count
+            return count > 0 ? piece : nil
+        }
+    }
+
+    /// `AVAudioPlayer` ends at double speed, so an engine stretches the time. It is built for each
+    /// start and thrown away at each stop, because one that stopped keeps the formats of the old
+    /// route.
     @MainActor
-    private final class SystemPlayer: NSObject, VoicePlayer, AVAudioPlayerDelegate {
-        private var player: AVAudioPlayer?
+    private final class SystemPlayer: VoicePlayer {
+        private struct Chain {
+            let engine = AVAudioEngine()
+            let node = AVAudioPlayerNode()
+            let pitch = AVAudioUnitTimePitch()
+        }
+
+        /// Pieces that wait in the node. At the highest speed they last more than a second.
+        private static let queueLength = 4
+
+        private var sound: SoundReader?
+        /// Nil while it is paused.
+        private var chain: Chain?
+        private var changes: (any NSObjectProtocol)?
         private var paused: (@MainActor (Bool) -> Void)?
         /// Changes with every order, so one that waited for the speaker knows that it is outdated.
         private var order = 0
+        /// Changes when the node starts over, so the pieces from before are not counted.
+        private var run = 0
+        private var queued = 0
+        /// Seconds in the sound where the node started.
+        private var start = 0.0
+        /// The last known position, for when the engine cannot tell.
+        private var reached = 0.0
+        /// Our turn with the audio session, while we have it.
+        private var turn: Int?
         private let breaks = AudioBreaks()
 
-        var duration: Double { player?.duration ?? 0 }
+        var rate = 1.0 {
+            didSet { chain?.pitch.rate = Float(rate) }
+        }
+
+        var duration: Double { sound?.duration ?? 0 }
+
         var position: Double {
-            get { player?.currentTime ?? 0 }
-            set { player?.currentTime = newValue }
+            get {
+                if let node = chain?.node, let rendered = node.lastRenderTime,
+                    let played = node.playerTime(forNodeTime: rendered), played.isSampleTimeValid
+                {
+                    // It counts seconds of the sound, whatever the speed is.
+                    let seconds = Double(played.sampleTime) / played.sampleRate
+                    reached = min(duration, start + max(0, seconds))
+                }
+                return reached
+            }
+            set {
+                reached = min(duration, max(0, newValue))
+                guard chain != nil else { return }
+                do { try cue() } catch { fail() }
+            }
         }
 
         func open(_ sound: Data, paused: @escaping @MainActor (Bool) -> Void) throws {
             close()
-            let player = try AVAudioPlayer(data: sound)
-            player.delegate = self
-            player.prepareToPlay()
-            self.player = player
+            self.sound = try SoundReader(sound)
             self.paused = paused
         }
 
         func play() async throws {
-            guard let player else { return }
+            guard let sound else { return }
             order += 1
             let order = order
-            try await AudioSession.use(.playback, mode: .spokenAudio, options: [])
-            // Whoever came in between has released the session, or uses it now.
-            guard order == self.order, self.player === player else { return }
-            breaks.watch { [weak self] in
-                self?.pause()
-                self?.paused?(false)
+            let turn = try await AudioSession.use(.playback, mode: .spokenAudio, options: [])
+            // Whoever came in between uses the session now, or nobody does.
+            guard order == self.order, self.sound === sound else {
+                return AudioSession.release(turn)
             }
-            guard player.play() else { throw ChatFailure.unreadableFile }
+            self.turn = turn
+            breaks.watch { [weak self] in self?.fail() }
+            do { try begin() } catch { throw ChatFailure.unreadableFile }
         }
 
         func pause() {
             order += 1
-            player?.pause()
+            halt()
             breaks.end()
-            AudioSession.release()
+            AudioSession.release(turn)
+            turn = nil
         }
 
         func close() {
-            order += 1
-            guard let player else { return }
-            player.stop()
-            (self.player, paused) = (nil, nil)
-            breaks.end()
-            AudioSession.release()
+            pause()
+            (sound, paused, reached) = (nil, nil, 0)
         }
 
-        nonisolated func audioPlayerDidFinishPlaying(
-            _ player: AVAudioPlayer, successfully flag: Bool
-        ) {
-            let id = ObjectIdentifier(player)
-            Task { @MainActor in
-                guard let current = self.player, ObjectIdentifier(current) == id else { return }
-                breaks.end()
-                AudioSession.release()
-                paused?(true)
+        /// Pauses without being asked.
+        private func fail() {
+            pause()
+            paused?(false)
+        }
+
+        private func begin() throws {
+            halt()
+            guard let sound else { return }
+            let chain = Chain()
+            chain.pitch.rate = Float(rate)
+            chain.engine.attach(chain.node)
+            chain.engine.attach(chain.pitch)
+            chain.engine.connect(chain.node, to: chain.pitch, format: sound.format)
+            chain.engine.connect(
+                chain.pitch, to: chain.engine.mainMixerNode, format: sound.format)
+            self.chain = chain
+            try chain.engine.start()
+            // Headphones with another sample rate stop the engine. It waits for this callback, so
+            // tearing it down in there would never end.
+            let id = ObjectIdentifier(chain.engine)
+            changes = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange, object: chain.engine, queue: nil
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.restart(id) }
             }
+            try cue()
+        }
+
+        private func restart(_ id: ObjectIdentifier) {
+            guard let chain, ObjectIdentifier(chain.engine) == id else { return }
+            do { try begin() } catch { fail() }
+        }
+
+        private func halt() {
+            guard let chain else { return }
+            _ = position
+            run += 1
+            if let changes { NotificationCenter.default.removeObserver(changes) }
+            changes = nil
+            chain.node.stop()
+            chain.engine.stop()
+            self.chain = nil
+        }
+
+        /// Plays on from `reached`.
+        private func cue() throws {
+            guard let chain, let sound else { return }
+            run += 1
+            chain.node.stop()
+            (queued, start) = (0, reached)
+            try sound.seek(to: start)
+            try fill()
+            if queued == 0 {
+                // Asked to play from the very end.
+                let run = run
+                Task { didPlay(0, in: run) }
+            } else if chain.engine.isRunning {
+                chain.node.play()
+            }
+        }
+
+        private func fill() throws {
+            guard let chain, let sound else { return }
+            let run = run
+            while queued < Self.queueLength, let piece = try sound.next() {
+                queued += 1
+                // Called on a thread of the engine, so it must not belong to the main actor.
+                chain.node.scheduleBuffer(piece, completionCallbackType: .dataPlayedBack) {
+                    @Sendable [weak self] _ in
+                    Task { @MainActor [weak self] in self?.didPlay(1, in: run) }
+                }
+            }
+        }
+
+        /// Pieces are over. An engine that stopped by itself reports all of them at once, and then
+        /// `restart` or a break follows.
+        private func didPlay(_ pieces: Int, in run: Int) {
+            guard run == self.run, let chain, chain.engine.isRunning else { return }
+            queued -= pieces
+            _ = position
+            // What is left of a damaged file is skipped.
+            try? fill()
+            guard queued == 0 else { return }
+            pause()
+            reached = duration
+            paused?(true)
         }
     }
 #endif

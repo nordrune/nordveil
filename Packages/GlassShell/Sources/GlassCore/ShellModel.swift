@@ -211,6 +211,8 @@ public final class ShellModel {
     @ObservationIgnored var playbackGeneration = 0
     /// The voice message that was tapped before it was here. It plays as soon as it is.
     var pendingVoicePlay: Message.ID?
+    /// Stays for all voice messages until the app ends.
+    public internal(set) var voiceSpeed = VoiceSpeed.normal
 
     let voice: VoiceTools?
     let askForAlerts: @Sendable () async -> Bool
