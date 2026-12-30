@@ -8,12 +8,15 @@ import UIKit
 @MainActor
 final class CoreLifecycle {
     private let activity: CoreActivity
+    private let refresh: BackgroundRefresh
     private var isInForeground = true
+    private var isOnScreen = false
     private var assertion = UIBackgroundTaskIdentifier.invalid
     private var generation = 0
 
-    init(activity: CoreActivity) {
+    init(activity: CoreActivity, refresh: BackgroundRefresh) {
         self.activity = activity
+        self.refresh = refresh
         // Without a queue the block runs inside the notification, before iOS ends the process.
         NotificationCenter.default.addObserver(
             forName: UIApplication.willTerminateNotification, object: nil, queue: nil
@@ -22,13 +25,23 @@ final class CoreLifecycle {
         }
     }
 
+    /// False while the app is on the screen, where it receives anyway. iOS can also launch the app
+    /// only for this, and then the first look at it has to wake the core like any return does.
+    func beginRefresh() -> Bool {
+        guard !isOnScreen else { return false }
+        isInForeground = false
+        return true
+    }
+
     func enter(_ phase: ScenePhase) {
+        isOnScreen = phase != .background
         switch phase {
         case .background where isInForeground:
             isInForeground = false
             suspend()
         case .active where !isInForeground:
             isInForeground = true
+            refresh.yield()
             generation += 1
             activity.resume()
             endAssertion()

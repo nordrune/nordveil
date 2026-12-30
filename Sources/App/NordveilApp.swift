@@ -11,22 +11,35 @@ struct NordveilApp: App {
     private static let lockDelayKey = "lockDelaySeconds"
     private static let incognitoKey = "incognitoByDefault"
     private static let routingKey = "showsMessageStatus"
+    private static let deliveryKey = "deliveryMode"
+    private static let alertPreviewKey = "alertPreview"
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: ShellModel
     private let lifecycle: CoreLifecycle?
+    private let refreshTask: RefreshTask?
+    private let notifications = NotificationBridge()
 
     init() {
         let defaults = UserDefaults.standard
         let lockDelay = (defaults.object(forKey: Self.lockDelayKey) as? Int).flatMap(LockDelay.init)
         let backend: any ChatBackend
+        let alerts = AlertOptions(
+            mode: defaults.string(forKey: Self.deliveryKey).flatMap(DeliveryMode.init) ?? .off,
+            preview: defaults.string(forKey: Self.alertPreviewKey).flatMap(PreviewMode.init)
+                ?? .hidden)
         var activity: CoreActivity?
+        var refresh: BackgroundRefresh?
         if UpstreamCore.isLinked {
             let host = CoreHost(makeSession: { CoreSession(transport: UpstreamCore.transport()) })
             let client = ChatClient(link: host)
             let linked = CoreActivity(client: client, latch: host.suspension)
-            lifecycle = CoreLifecycle(activity: linked)
+            let round = BackgroundRefresh(
+                client: client, activity: linked, router: host.router,
+                post: notifications.post)
+            lifecycle = CoreLifecycle(activity: linked, refresh: round)
             activity = linked
+            refresh = round
             backend = client
         } else {
             lifecycle = nil
@@ -38,13 +51,21 @@ struct NordveilApp: App {
             lockDelay: lockDelay ?? .standard,
             incognitoByDefault: defaults.bool(forKey: Self.incognitoKey),
             showsRouting: defaults.bool(forKey: Self.routingKey),
+            alerts: alerts,
             voice: SystemVoice.tools(),
             backend: backend,
             authenticate: DeviceOwner.authenticate,
             decode: ImagePicture.decode,
+            askForAlerts: notifications.requestPermission,
             waitForCore: { [activity] in await activity?.settled() }
         )
         _model = State(initialValue: model)
+        refreshTask =
+            if let lifecycle, let refresh {
+                RefreshTask(refresh: refresh, lifecycle: lifecycle) { model.alerts }
+            } else {
+                nil
+            }
     }
 
     var body: some Scene {
@@ -55,9 +76,20 @@ struct NordveilApp: App {
                     // First, because the reload that the gate starts waits for this resume.
                     lifecycle?.enter(phase)
                     model.send(.phase(PrivacyGate.Phase(phase), at: .now))
+                    switch phase {
+                    case .active: notifications.removeAll()
+                    case .background: refreshTask?.schedule()
+                    default: break
+                    }
                 }
                 .onChange(of: model.keepsScreenOn) { _, isOn in
                     UIApplication.shared.isIdleTimerDisabled = isOn
+                }
+                .onChange(of: model.alerts) { _, alerts in
+                    UserDefaults.standard.set(alerts.mode.rawValue, forKey: Self.deliveryKey)
+                    UserDefaults.standard.set(
+                        alerts.preview.rawValue, forKey: Self.alertPreviewKey)
+                    refreshTask?.schedule()
                 }
                 .onChange(of: model.gate.requiresAuthentication) { _, required in
                     UserDefaults.standard.set(required, forKey: Self.requiresUnlockKey)

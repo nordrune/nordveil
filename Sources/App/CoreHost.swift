@@ -7,9 +7,9 @@ import OSLog
 
 /// Owns the one open core session: its store, its event pump, and its network status.
 actor CoreHost: CoreLink {
-    nonisolated let events: AsyncStream<CoreEvent>
+    nonisolated let router = EventRouter()
     nonisolated let suspension = SuspensionLatch()
-    private let output: AsyncStream<CoreEvent>.Continuation
+    nonisolated var events: AsyncStream<CoreEvent> { router.events }
     private let makeSession: @Sendable () -> CoreSession
     /// Changes when a backup takes the place of the store, because a core keeps to one store.
     private var session: CoreSession
@@ -30,7 +30,6 @@ actor CoreHost: CoreLink {
     init(makeSession: @escaping @Sendable () -> CoreSession) {
         self.makeSession = makeSession
         session = makeSession()
-        (events, output) = AsyncStream.makeStream()
         // What was still being shared, recorded, or restored when the app ended.
         CoreStorage.removeTemporaryFiles()
         try? CoreStorage.prepare().staging.removeArchive()
@@ -353,7 +352,7 @@ actor CoreHost: CoreLink {
                 guard let reply else { continue }
                 let update = CoreEvent(json: reply.json)
                 if update.event == .suspended { await suspension.didSuspend() }
-                if update.event != .other { output.yield(update) }
+                if update.event != .other { router.send(update) }
             } catch {
                 return
             }

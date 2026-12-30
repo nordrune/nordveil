@@ -101,4 +101,55 @@
             }
         }
     }
+
+    struct NotificationScreen: View {
+        let model: ShellModel
+
+        var body: some View {
+            ScreenList(title: "Notifications") {
+                Section {
+                    Picker("New messages", selection: mode) {
+                        ForEach(DeliveryMode.available(hasOwnPushServer: false), id: \.self) {
+                            Text($0.label).tag($0)
+                        }
+                    }
+                    .accessibilityIdentifier("notifications.mode")
+                } footer: {
+                    Text(
+                        "iOS decides when to wake the app, at best every 20 minutes and often much "
+                            + "later. No server is told about your messages.")
+                }
+                if model.alerts.mode != .off {
+                    Section {
+                        Picker("Show", selection: preview) {
+                            ForEach(PreviewMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                        .accessibilityIdentifier("notifications.preview")
+                    } footer: {
+                        Text(
+                            model.privacy.showsPreviews
+                                ? "What a notification says is kept by iOS, outside the app lock. "
+                                    + "Disappearing messages are never shown."
+                                : "The chat list hides messages, so notifications do too.")
+                    }
+                }
+            }
+        }
+
+        private var mode: Binding<DeliveryMode> {
+            Binding {
+                model.alerts.mode
+            } set: { mode in
+                Task { await model.setDelivery(mode) }
+            }
+        }
+
+        private var preview: Binding<PreviewMode> {
+            Binding {
+                model.alerts.preview
+            } set: {
+                model.setAlertPreview($0)
+            }
+        }
+    }
 #endif

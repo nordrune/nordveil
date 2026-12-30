@@ -505,11 +505,13 @@ extension ShellModel {
     convenience init(
         backend: any ChatBackend, requiresAuthentication: Bool = false,
         authenticate: @escaping Authenticate = { true },
-        decode: @escaping DecodePicture = { _, _ in nil }, voice: VoiceTools? = nil
+        decode: @escaping DecodePicture = { _, _ in nil }, voice: VoiceTools? = nil,
+        askForAlerts: @escaping @Sendable () async -> Bool = { true }
     ) {
         self.init(
             isCoreLinked: true, requiresAuthentication: requiresAuthentication, voice: voice,
-            backend: backend, authenticate: authenticate, decode: decode)
+            backend: backend, authenticate: authenticate, decode: decode,
+            askForAlerts: askForAlerts)
     }
 
     /// Waits for work the model started on its own, and fails the test instead of hanging. Checks

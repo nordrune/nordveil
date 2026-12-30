@@ -78,6 +78,10 @@ public struct Message: Identifiable, Equatable, Sendable {
     /// What an edit of the caption sends back, so the picture and the length stay as they are. Nil
     /// for plain text.
     var content: JSONValue?
+    /// The user is named in it.
+    public var mentionsUser: Bool
+    /// Part of the text is hidden until someone taps it.
+    var hasSecret: Bool
     public var isForwarded: Bool
     /// The other side has it under the same ID, which reactions need.
     public var isShared: Bool
@@ -104,6 +108,8 @@ public struct Message: Identifiable, Equatable, Sendable {
         canDeleteForEveryone: Bool = false,
         isEditable: Bool = false,
         content: JSONValue? = nil,
+        mentionsUser: Bool = false,
+        hasSecret: Bool = false,
         isForwarded: Bool = false,
         isShared: Bool = false,
         reactions: [Reaction] = [],
@@ -125,6 +131,8 @@ public struct Message: Identifiable, Equatable, Sendable {
         self.canDeleteForEveryone = canDeleteForEveryone
         self.isEditable = isEditable
         self.content = content
+        self.mentionsUser = mentionsUser
+        self.hasSecret = hasSecret
         self.isForwarded = isForwarded
         self.isShared = isShared
         self.reactions = reactions

@@ -36,6 +36,8 @@
                             .accessibilityIdentifier("settings.preferences")
                             NavigationLink("Privacy and security") { PrivacyScreen(model: model) }
                                 .accessibilityIdentifier("settings.privacy")
+                            NavigationLink("Notifications") { NotificationScreen(model: model) }
+                                .accessibilityIdentifier("settings.notifications")
                             NavigationLink("Chat data") { ChatDataScreen(model: model) }
                                 .accessibilityIdentifier("settings.data")
                             NavigationLink("Network and servers") { NetworkScreen(model: model) }

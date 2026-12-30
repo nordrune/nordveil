@@ -142,6 +142,8 @@ public final class ShellModel {
     public internal(set) var isStaging = false
     public internal(set) var recording: VoiceRecording?
     public internal(set) var playback: VoicePlayback?
+    /// How new messages are reported while the app is closed.
+    public internal(set) var alerts: AlertOptions
     /// A backup is taking the place of the chats. Leaving the app gives up.
     public internal(set) var isImporting = false
     /// A download that waits for the user's word.
@@ -169,6 +171,7 @@ public final class ShellModel {
     @ObservationIgnored var playbackGeneration = 0
 
     let voice: VoiceTools?
+    let askForAlerts: @Sendable () async -> Bool
     let backend: any ChatBackend
     let authenticate: Authenticate
     let decode: DecodePicture
@@ -198,16 +201,20 @@ public final class ShellModel {
         lockDelay: LockDelay = .standard,
         incognitoByDefault: Bool = false,
         showsRouting: Bool = false,
+        alerts: AlertOptions = AlertOptions(),
         voice: VoiceTools? = nil,
         backend: any ChatBackend,
         authenticate: @escaping Authenticate,
         decode: @escaping DecodePicture = { _, _ in nil },
+        askForAlerts: @escaping @Sendable () async -> Bool = { false },
         waitForCore: @escaping @MainActor () async -> Void = {}
     ) {
         self.isCoreLinked = isCoreLinked
         self.incognitoByDefault = incognitoByDefault
         self.showsRouting = showsRouting
+        self.alerts = alerts
         self.voice = voice
+        self.askForAlerts = askForAlerts
         gate = PrivacyGate(requiresAuthentication: requiresAuthentication, lockDelay: lockDelay)
         self.backend = backend
         self.authenticate = authenticate

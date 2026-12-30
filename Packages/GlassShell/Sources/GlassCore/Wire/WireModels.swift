@@ -382,6 +382,7 @@ struct WireItem: Decodable {
         let status = try meta.sum("itemStatus").tag
         let reactions: Lossy<WireReaction>? = try fields.optional("reactions")
         let isEditable = try written?.canChangeText == true && meta.value("editable")
+        let format: Lossy<WireFormat>? = try? fields.optional("formattedText")
         message = Message(
             id: id,
             body: body,
@@ -397,6 +398,8 @@ struct WireItem: Decodable {
             isEditable: isEditable,
             content: isEditable && written?.type != "text"
                 ? try content.value("msgContent") : nil,
+            mentionsUser: try meta.optional("userMention") ?? false,
+            hasSecret: format?.elements.contains(where: \.isSecret) ?? false,
             isForwarded: meta.has("itemForwarded"),
             isShared: meta.has("itemSharedMsgId"),
             reactions: reactions?.elements.map(\.reaction) ?? [],
@@ -419,6 +422,16 @@ struct WireItem: Decodable {
         case "sndErrorAuth", "sndError", "sndWarning": .failed
         default: nil
         }
+    }
+}
+
+/// One piece of `formattedText`.
+private struct WireFormat: Decodable {
+    let isSecret: Bool
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        isSecret = fields.has("format") && (try? fields.sum("format").tag) == "secret"
     }
 }
 

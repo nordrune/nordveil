@@ -22,21 +22,27 @@ public enum ChatEvent: Equatable, Sendable {
 /// An event with the profile it belongs to. The core reports on all profiles at once.
 public struct CoreEvent: Equatable, Sendable {
     public let userID: Int64?
+    /// The user muted this profile, and it is not the active one.
+    public let isSilenced: Bool
     public let event: ChatEvent
 
-    public init(userID: Int64?, event: ChatEvent) {
+    public init(userID: Int64?, isSilenced: Bool = false, event: ChatEvent) {
         self.userID = userID
+        self.isSilenced = isSilenced
         self.event = event
     }
 
     public init(json: Data) {
         let reply = try? WireReply.decode(EventReply.self, from: json)
-        self.init(userID: reply?.userID, event: reply?.event ?? .other)
+        self.init(
+            userID: reply?.userID, isSilenced: reply?.isSilenced ?? false,
+            event: reply?.event ?? .other)
     }
 }
 
 private struct EventReply: WireBody {
     let userID: Int64?
+    let isSilenced: Bool
     let event: ChatEvent
 
     private enum Shape {
@@ -110,7 +116,11 @@ private struct EventReply: WireBody {
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: WireKey.self)
-        userID = try? fields.nestedContainer(keyedBy: WireKey.self, forKey: "user").value("userId")
+        let user = try? fields.nestedContainer(keyedBy: WireKey.self, forKey: "user")
+        userID = try? user?.value("userId")
+        isSilenced =
+            (try? user?.value("activeUser") as Bool?) == false
+            && (try? user?.value("showNtfs") as Bool?) != true
         guard let tag = decoder.codingPath.last?.stringValue, let shape = Self.shapes[tag] else {
             event = .other
             return

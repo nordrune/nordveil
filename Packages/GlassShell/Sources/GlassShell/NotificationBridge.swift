@@ -7,20 +7,28 @@
     public struct NotificationBridge: Sendable {
         public init() {}
 
-        public func requestPermission() async throws -> Bool {
-            try await UNUserNotificationCenter.current()
-                .requestAuthorization(options: [.alert, .sound, .badge])
+        @Sendable
+        public func requestPermission() async -> Bool {
+            (try? await UNUserNotificationCenter.current()
+                .requestAuthorization(options: [.alert, .sound])) ?? false
         }
 
-        public func post(_ alert: AlertContent, id: String, thread: String) async throws {
-            let content = UNMutableNotificationContent()
-            content.title = alert.title
-            content.body = alert.body
-            content.threadIdentifier = thread
-            content.sound = .default
-            try await UNUserNotificationCenter.current().add(
-                UNNotificationRequest(identifier: id, content: content, trigger: nil)
-            )
+        /// Returns at once, because the app may have no time left to wait.
+        public func post(_ alerts: [MessageAlert]) {
+            for alert in alerts {
+                let content = UNMutableNotificationContent()
+                content.title = alert.content.title
+                content.body = alert.content.body
+                content.threadIdentifier = alert.id
+                content.sound = .default
+                UNUserNotificationCenter.current().add(
+                    UNNotificationRequest(identifier: alert.id, content: content, trigger: nil))
+            }
+        }
+
+        /// Someone who opens the app has seen them.
+        public func removeAll() {
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         }
     }
 #endif

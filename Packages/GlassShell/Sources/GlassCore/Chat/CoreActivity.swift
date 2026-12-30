@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import Dispatch
+import Synchronization
 
 /// Tells when the core has stopped. A resume or a newer suspension releases everyone who still
 /// waits for an older one.
@@ -107,6 +108,22 @@ public final class CoreActivity {
             try? await client.resume()
             return nil
         }
+    }
+
+    /// Opens the database and starts the core without anyone looking. False when there is nothing to
+    /// receive for, or it failed.
+    func wake() async -> Bool {
+        resumeCount += 1
+        let isRunning = Mutex(false)
+        _ = await enqueue { [client, latch] in
+            await latch.willResume()
+            guard (try? await client.resume()) != nil, (try? await client.start()) != nil else {
+                return nil
+            }
+            isRunning.withLock { $0 = true }
+            return nil
+        }.value
+        return isRunning.withLock { $0 }
     }
 
     /// Returns when every stop and resume asked for so far has finished.
