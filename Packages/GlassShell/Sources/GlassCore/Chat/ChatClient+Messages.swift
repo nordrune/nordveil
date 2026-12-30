@@ -75,14 +75,24 @@ extension ChatClient {
         let photo = try await link.resizeImage(data, limit: Self.photoBytes)
         let preview = try await link.imageURI(data, limit: Self.previewCharacters)
         let isPNG = photo.starts(with: [0x89, 0x50, 0x4E, 0x47])
-        let source = try await link.storeFile(photo, name: FileName.photo(at: .now, isPNG: isPNG))
+        let source = try await link.storeFile(photo, name: FileName.photo(isPNG: isPNG))
         return StagedFile(
             source: source, kind: .photo(preview: preview), size: Int64(photo.count))
     }
 
-    public func stageFile(at url: URL) async throws -> StagedFile {
+    public func stageFullPhoto(_ photo: CleanImage) async throws -> StagedFile {
+        guard photo.data.count <= MessageFile.photoLimit else { throw ChatFailure.fileTooLarge }
+        let preview = try await link.imageURI(photo.data, limit: Self.previewCharacters)
+        try Task.checkCancellation()
+        let source = try await link.storeFile(
+            photo.data, name: FileName.photo(isPNG: photo.format == .png))
+        return StagedFile(
+            source: source, kind: .photo(preview: preview), size: Int64(photo.data.count))
+    }
+
+    public func stageFile(at url: URL, name: String) async throws -> StagedFile {
         let (source, size) = try await link.storeFile(
-            from: url, name: url.lastPathComponent, limit: MessageFile.sizeLimit)
+            from: url, name: name, limit: MessageFile.sizeLimit)
         return StagedFile(source: source, kind: .file, size: size)
     }
 
@@ -93,11 +103,11 @@ extension ChatClient {
     public func removeCapture(_ file: URL) async { await link.removeCapture(file) }
 
     public func stageVoice(at file: URL, seconds: Int) async throws -> StagedFile {
-        try await stage(file, name: FileName.voice(at: .now)) { .voice(seconds: seconds) }
+        try await stage(file, name: FileName.voice()) { .voice(seconds: seconds) }
     }
 
     public func stageVideo(at file: URL, _ clip: VideoClip) async throws -> StagedFile {
-        try await stage(file, name: FileName.video(at: .now)) { [link] in
+        try await stage(file, name: FileName.video()) { [link] in
             let preview = try await link.imageURI(clip.frame, limit: Self.previewCharacters)
             return .video(preview: preview, seconds: clip.seconds)
         }

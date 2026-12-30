@@ -109,9 +109,36 @@ private func transfers(_ who: String) -> [MessageFile] {
         #expect(FileName.unique("new", isTaken: taken.contains) == "new")
     }
 
-    @Test func photoNameSaysOnlyWhen() {
-        let date = Date(timeIntervalSince1970: 1_798_587_442)
-        #expect(FileName.photo(at: date, isPNG: false) == "IMG_20261229_233722.jpg")
+    @Test func ownNamesAreRandomAndTellNoTime() throws {
+        #expect(FileName.photo(isPNG: true, token: "0a") == "IMG_0a.png")
+        let names = (0..<500).flatMap { _ in
+            [FileName.photo(isPNG: false), FileName.voice(), FileName.video()]
+        }
+        #expect(Set(names).count == names.count)
+        #expect(
+            names.allSatisfy {
+                $0.wholeMatch(
+                    of: /IMG_[0-9a-f]{12}\.jpg|voice_[0-9a-f]{12}\.m4a|video_[0-9a-f]{12}\.mp4/)
+                    != nil
+            })
+        let digits = Set(names.flatMap { $0.split(separator: ".")[0].suffix(12) })
+        #expect(digits.count == 16, "Not only the ones a date has")
+    }
+
+    @Test func tokenComesFromItsGenerator() {
+        struct Same: RandomNumberGenerator { func next() -> UInt64 { 0 } }
+        var same = Same()
+        #expect(FileName.token(using: &same) == "000000000000")
+    }
+
+    @Test(arguments: [
+        ("trip.HEIC", ImageFormat.jpeg, "trip.jpg"), ("scan.v2.tiff", .png, "scan.v2.png"),
+        ("a.JPEG", .jpeg, "a.JPEG"), ("a.jpg", .png, "a.png"), ("a.png", .png, "a.png"),
+        ("notes v1.2", .jpeg, "notes v1.2.jpg"), ("plain", .png, "plain.png"),
+        ("../x/y.heif", .jpeg, "y.jpg"),
+    ])
+    func rewrittenImageKeepsItsStem(name: String, format: ImageFormat, expected: String) {
+        #expect(FileName.image(name, as: format) == expected)
     }
 
     @Test func stagedPhotoGetsItsKindFromTheCore() async throws {

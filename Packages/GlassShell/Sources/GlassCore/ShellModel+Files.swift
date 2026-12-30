@@ -48,26 +48,64 @@ struct PictureShelf {
 
 extension ShellModel {
     static let bubblePixels = 1_200
-    /// Longest side of a photo on the full screen, and of one that has to be converted.
-    public nonisolated static let screenPixels = 4_096
+    /// Longest side of a photo on the full screen.
+    static let screenPixels = 4_096
 
     // MARK: Composer
 
     /// Encrypts a photo and keeps it in the composer. `read` gets the bytes from the picker or the
     /// camera, and the picture shows as soon as they are there.
     public func attachPhoto(_ read: @escaping @Sendable () async throws -> Data) async {
-        await stage(
-            StagingJob(.photo) { job in
-                let data = try await read()
-                Task { await self.show(data, for: job) }
-                return try await self.backend.stagePhoto(data)
-            })
+        let photo = PhotoSource(read)
+        await stage(photoJob(photo, isFullSize: false), photo: photo)
     }
 
+    private func photoJob(_ photo: PhotoSource, isFullSize: Bool) -> StagingJob {
+        StagingJob(.photo) { job in
+            let data = try await photo.data()
+            Task { await self.show(data, for: job) }
+            // The other size may be wanted by now.
+            try Task.checkCancellation()
+            guard isFullSize else { return try await self.backend.stagePhoto(data) }
+            let image = try await self.images.cleanPhoto(data)
+            try Task.checkCancellation()
+            return try await self.backend.stageFullPhoto(image)
+        }
+    }
+
+    /// Photos can go in full size. For anything else there is no choice.
+    public var canChooseSize: Bool { photoSource != nil }
+
+    /// Encrypts the photo again in the other size, and deletes what there was. A message that is sent
+    /// right after this waits for the new one.
+    @discardableResult
+    public func setFullSize(_ isOn: Bool) -> Task<Void, Never>? {
+        guard let photoSource, isOn != isFullSize else { return nil }
+        isFullSize = isOn
+        dropStaged()
+        let job = photoJob(photoSource, isFullSize: isOn)
+        staging = job
+        return Task { await follow(job) }
+    }
+
+    /// Takes the place and the camera out of a still image first. Any other file goes as it is.
     public func attachFile(at url: URL) async {
+        let name = url.lastPathComponent
         await stage(
-            StagingJob(.file(name: url.lastPathComponent)) { _ in
-                try await self.backend.stageFile(at: url)
+            StagingJob(.file(name: name)) { _ in
+                let copy = try await self.backend.reserveCapture(name: "image")
+                let result: Result<StagedFile, any Error>
+                do {
+                    let format = try await self.images.cleanFile(at: url, into: copy)
+                    result = .success(
+                        try await self.backend.stageFile(
+                            at: format == nil ? url : copy,
+                            name: format.map { FileName.image(name, as: $0) } ?? name))
+                } catch {
+                    result = .failure(error)
+                }
+                await self.backend.removeCapture(copy)
+                return try result.get()
             })
     }
 
@@ -93,7 +131,9 @@ extension ShellModel {
     }
 
     /// Voice messages have a permission of their own, whatever the chat says about files.
-    func stage(_ job: StagingJob, isVoice: Bool = false) async {
+    func stage(
+        _ job: StagingJob, isVoice: Bool = false, photo: PhotoSource? = nil
+    ) async {
         guard selected?.canSend == true, isVoice || selected?.canSendFiles == true, !isStaging
         else {
             job.dispose(in: backend)
@@ -101,7 +141,13 @@ extension ShellModel {
         }
         discardAttachment()
         editTarget = nil
+        photoSource = photo
         staging = job
+        await follow(job)
+    }
+
+    /// Puts what the job makes into the composer, if that still waits for it.
+    private func follow(_ job: StagingJob) async {
         await perform("Could not attach this") {
             let result = await job.result()
             if self.staging === job, self.attachmentPicture == nil,
@@ -118,7 +164,12 @@ extension ShellModel {
             do {
                 self.attachment = try result.get()
             } catch {
-                self.attachmentPicture = nil
+                if self.isFullSize {
+                    // The photo itself may be fine, and the camera keeps no other copy.
+                    self.setFullSize(false)
+                } else {
+                    (self.photoSource, self.attachmentPicture) = (nil, nil)
+                }
                 job.dispose(in: self.backend)
                 await job.disposed()
                 throw error
@@ -128,6 +179,7 @@ extension ShellModel {
 
     /// Shows a picture beside the attachment it belongs to, wherever that is by now.
     private func show(_ data: Data, for job: StagingJob) async {
+        if staging === job, attachmentPicture != nil { return }
         let picture = await decoded(data, Self.bubblePixels)
         guard isLoaded else { return }
         if staging === job {
@@ -141,12 +193,19 @@ extension ShellModel {
     public func discardAttachment() {
         cancelRecording()
         attachmentGeneration += 1
+        dropStaged()
+        photoSource?.cancel()
+        (photoSource, isFullSize, attachmentPicture) = (nil, false, nil)
+    }
+
+    /// Deletes the encrypted file, or the one that is being made.
+    private func dropStaged() {
         staging?.dispose(in: backend)
         if let attachment {
             if isCurrent(attachment.source) { stopPlayback() }
             Task { [backend] in await backend.discard(attachment) }
         }
-        (staging, attachment, attachmentPicture) = (nil, nil, nil)
+        (staging, attachment) = (nil, nil)
     }
 
     // MARK: Transfers

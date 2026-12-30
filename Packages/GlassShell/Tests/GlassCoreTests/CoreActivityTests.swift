@@ -39,7 +39,7 @@ private struct Rig {
         self.activity = activity
         model = ShellModel(
             isCoreLinked: true, requiresAuthentication: false, backend: client,
-            authenticate: { true }, waitForCore: { await activity.settled() })
+            authenticate: { true }, images: FakeImages(), waitForCore: { await activity.settled() })
     }
 
     func verbs(after count: Int = 0) async -> [String] {

@@ -142,6 +142,10 @@ public final class ShellModel {
     /// What encrypts the next attachment. Nil once `attachment` is there.
     var staging: StagingJob?
     public var isStaging: Bool { staging != nil }
+    /// The photo in the composer, for sending it in the other size. Nil for any other attachment.
+    var photoSource: PhotoSource?
+    /// Sends the photo in full size. Every photo starts without.
+    public internal(set) var isFullSize = false
     /// What the user has sent and the core has not taken yet. See `ShellModel+Outgoing`.
     public internal(set) var outgoing: [OutgoingMessage] = []
     public internal(set) var recording: VoiceRecording?
@@ -188,6 +192,7 @@ public final class ShellModel {
     let backend: any ChatBackend
     let authenticate: Authenticate
     let decode: DecodePicture
+    let images: any ImageCleaner
     private let waitForCore: @MainActor () async -> Void
     /// Changes with a purge and with the active profile. Outdates everything about chats.
     private var contentGeneration = 0
@@ -217,6 +222,7 @@ public final class ShellModel {
         backend: any ChatBackend,
         authenticate: @escaping Authenticate,
         decode: @escaping DecodePicture = { _, _ in nil },
+        images: any ImageCleaner,
         askForAlerts: @escaping @Sendable () async -> Bool = { false },
         waitForCore: @escaping @MainActor () async -> Void = {}
     ) {
@@ -230,6 +236,7 @@ public final class ShellModel {
         self.backend = backend
         self.authenticate = authenticate
         self.decode = decode
+        self.images = images
         self.waitForCore = waitForCore
     }
 

@@ -151,7 +151,12 @@ actor SampleBackend: ChatBackend {
 
 extension SampleBackend {
     func stagePhoto(_ data: Data) async throws -> StagedFile { throw Self.unavailable }
-    func stageFile(at url: URL) async throws -> StagedFile { throw Self.unavailable }
+    func stageFullPhoto(_ photo: CleanImage) async throws -> StagedFile {
+        throw Self.unavailable
+    }
+    func stageFile(at url: URL, name: String) async throws -> StagedFile {
+        throw Self.unavailable
+    }
     func reserveCapture(name: String) async throws -> URL { throw Self.unavailable }
     func stageVoice(at file: URL, seconds: Int) async throws -> StagedFile {
         throw Self.unavailable

@@ -186,17 +186,40 @@ public enum FileName {
         return candidate()
     }
 
-    /// The name upstream's apps give a photo, in UTC. The original name can say where it is from.
-    public static func photo(at date: Date, isPNG: Bool) -> String {
-        "IMG_\(stamp(date)).\(isPNG ? "png" : "jpg")"
+    /// Names of what this app makes itself. Upstream's apps put the time in them, which would tell
+    /// when the photo was taken, so these are random.
+    static func photo(isPNG: Bool, token: String = token()) -> String {
+        "IMG_\(token).\(isPNG ? "png" : "jpg")"
     }
 
-    static func voice(at date: Date) -> String { "voice_\(stamp(date)).m4a" }
-    static func video(at date: Date) -> String { "video_\(stamp(date)).mp4" }
+    static func voice(token: String = token()) -> String { "voice_\(token).m4a" }
+    static func video(token: String = token()) -> String { "video_\(token).mp4" }
 
-    private static func stamp(_ date: Date) -> String {
-        let digits = date.formatted(.iso8601.dateSeparator(.omitted).timeSeparator(.omitted))
-            .filter(\.isNumber)
-        return "\(digits.prefix(8))_\(digits.dropFirst(8).prefix(6))"
+    /// 48 bits of the system's secure random numbers in 12 digits.
+    static func token() -> String {
+        var generator = SystemRandomNumberGenerator()
+        return token(using: &generator)
     }
+
+    static func token(using generator: inout some RandomNumberGenerator) -> String {
+        let digits = Array("0123456789abcdef")
+        return String((0..<12).map { _ in digits.randomElement(using: &generator)! })
+    }
+
+    /// The name of a picture that was written again in another format. Only the kind changes.
+    static func image(_ name: String, as format: ImageFormat) -> String {
+        let name = safe(name)
+        let kinds = format == .png ? ["png"] : ["jpg", "jpeg"]
+        let dot = name.lastIndex(of: ".")
+        let kind = dot.map { name[name.index(after: $0)...].lowercased() } ?? ""
+        if kinds.contains(kind) { return name }
+        let stem = dot.map { imageKinds.contains(kind) ? String(name[..<$0]) : name } ?? name
+        return "\(stem).\(kinds[0])"
+    }
+
+    private static let imageKinds: Set = [
+        "jpg", "jpeg", "jpe", "jfif", "png", "heic", "heif", "hif", "avif", "tif", "tiff", "gif",
+        "webp", "bmp", "ico", "jp2", "jxl", "psd", "tga", "exr", "dng", "arw", "cr2", "cr3", "nef",
+        "orf", "raf", "rw2",
+    ]
 }

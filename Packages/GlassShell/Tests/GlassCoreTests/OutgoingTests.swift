@@ -327,7 +327,7 @@ private struct Rig {
         self.activity = activity
         model = ShellModel(
             isCoreLinked: true, requiresAuthentication: false, backend: client,
-            authenticate: { true }, waitForCore: { await activity.settled() })
+            authenticate: { true }, images: FakeImages(), waitForCore: { await activity.settled() })
         activity.outgoing = model
         await comeBack(model)
         model.select(model.conversations.first { $0.canSend && !$0.ref.isNotes }?.id)

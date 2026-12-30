@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
+
+public enum ImageFormat: Sendable {
+    case jpeg
+    case png
+}
+
+/// A picture made again from its pixels, so nothing the camera wrote about it is left.
+public struct CleanImage: Equatable, Sendable {
+    public let data: Data
+    public let format: ImageFormat
+
+    public init(data: Data, format: ImageFormat) {
+        self.data = data
+        self.format = format
+    }
+}
+
+/// Takes everything but the pixels out of pictures. The app passes it in, because this package has
+/// no image types.
+public protocol ImageCleaner: Sendable {
+    /// Writes a still image upright and without metadata into `copy`. Nil when the file is anything
+    /// else, which then goes as it is. Throws for an image it cannot read, because that could hold a
+    /// place.
+    func cleanFile(at url: URL, into copy: URL) async throws -> ImageFormat?
+    /// A photo in full size, for `FileBackend.stageFullPhoto`.
+    func cleanPhoto(_ data: Data) async throws -> CleanImage
+}
+
+/// What `ImageCleaner` decides from the header of a file, and how it writes the picture.
+public enum ImageRule {
+    /// Upstream's Android app and the core refuse pictures with a side above 4320.
+    static let photoPixels = 4_096
+    static let filePixels = 8_192
+    /// Leaves room below what this app still opens as a photo.
+    public static let photoBytes = Int(MessageFile.photoLimit / 10 * 9)
+
+    public struct Attempt: Equatable, Sendable {
+        public let format: ImageFormat
+        /// From 0 to 1, only for JPEG.
+        public let quality: Double?
+        /// Longest side. A smaller picture keeps its size.
+        public let pixels: Int
+
+        static func jpeg(_ quality: Double, _ pixels: Int) -> Attempt {
+            Attempt(format: .jpeg, quality: quality, pixels: pixels)
+        }
+
+        static func png(_ pixels: Int) -> Attempt {
+            Attempt(format: .png, quality: nil, pixels: pixels)
+        }
+    }
+
+    /// Animations would lose their frames, and drawings their lines. A JPEG has only one picture for
+    /// people, and what follows it is a depth map or the like.
+    public static func needsCleaning(type: String, frames: Int) -> Bool {
+        switch type {
+        case "com.adobe.pdf", "public.svg-image": false
+        case "public.jpeg": true
+        default: frames <= 1
+        }
+    }
+
+    public static func fileAttempt(isPNG: Bool, hasAlpha: Bool) -> Attempt {
+        isPNG || hasAlpha ? .png(filePixels) : .jpeg(0.9, filePixels)
+    }
+
+    /// In the order to try them, until one is no larger than `photoBytes`. The last one always is.
+    public static func photoAttempts(isPNG: Bool, hasAlpha: Bool) -> [Attempt] {
+        if hasAlpha { return [photoPixels, 2_896, 2_048, 1_448].map(Attempt.png) }
+        let photos = [0.9, 0.8, 0.65, 0.5].map { Attempt.jpeg($0, photoPixels) }
+        return isPNG ? [.png(photoPixels)] + photos : photos
+    }
+}
+
+/// The bytes a photo in the composer is made of. They are read once and serve both sizes.
+@MainActor
+final class PhotoSource {
+    private let read: @Sendable () async throws -> Data
+    private var reading: Task<Data, any Error>?
+
+    init(_ read: @escaping @Sendable () async throws -> Data) { self.read = read }
+
+    /// Reads again after a failure.
+    func data() async throws -> Data {
+        let task = reading ?? Task { [read] in try await read() }
+        reading = task
+        do {
+            return try await task.value
+        } catch {
+            if reading == task { reading = nil }
+            throw error
+        }
+    }
+
+    func cancel() { reading?.cancel() }
+}

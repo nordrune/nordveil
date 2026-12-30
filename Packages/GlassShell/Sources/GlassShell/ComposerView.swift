@@ -344,6 +344,7 @@
                     Text("Preparing").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: Space.sm)
+                if model.canChooseSize { FullSizeToggle(model: model) }
                 CancelButton(title: "Remove attachment") { model.discardAttachment() }
             }
             .accessibilityElement(children: .contain)
@@ -384,6 +385,39 @@
                 _ = await model.saveEdit(edited)
                 isSaving = false
             }
+        }
+    }
+
+    /// Lies on the glass of the composer, so it has none itself.
+    private struct FullSizeToggle: View {
+        let model: ShellModel
+
+        var body: some View {
+            Button {
+                model.setFullSize(!model.isFullSize)
+            } label: {
+                Text("HD")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(
+                        model.isFullSize ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)
+                    )
+                    .padding(.horizontal, Space.sm)
+                    .padding(.vertical, Space.xs)
+                    .background(
+                        model.isFullSize
+                            ? AnyShapeStyle(.tint.opacity(GlassTint.bubble))
+                            : AnyShapeStyle(.quaternary),
+                        in: .capsule
+                    )
+                    .contentShape(.capsule.inset(by: -Space.sm))
+            }
+            .buttonStyle(.plain)
+            .sensoryFeedback(.selection, trigger: model.isFullSize)
+            .accessibilityLabel("Full size")
+            .accessibilityValue(model.isFullSize ? "On" : "Off")
+            .accessibilityHint("Sends the photo in high quality, without its place and camera data")
+            .accessibilityAddTraits(.isToggle)
+            .accessibilityIdentifier("composer.hdToggle")
         }
     }
 

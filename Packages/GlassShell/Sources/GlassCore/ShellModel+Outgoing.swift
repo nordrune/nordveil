@@ -41,6 +41,7 @@ extension ShellModel: OutgoingQueue {
                 ref: chat.ref, asGroup: chat.sendsAsGroup, owner: profile?.userID, job: staging,
                 file: attachment))
         (staging, attachment, attachmentPicture, replyTarget) = (nil, nil, nil, nil)
+        (photoSource, isFullSize) = (nil, false)
         drafts[chat.id] = nil
         deliverInTurn(lastOutgoingID)
         return lastOutgoingID

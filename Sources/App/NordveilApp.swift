@@ -56,6 +56,7 @@ struct NordveilApp: App {
             backend: backend,
             authenticate: DeviceOwner.authenticate,
             decode: ImagePicture.decode,
+            images: ImageStripper(),
             askForAlerts: notifications.requestPermission,
             waitForCore: { [activity] in await activity?.settled() }
         )

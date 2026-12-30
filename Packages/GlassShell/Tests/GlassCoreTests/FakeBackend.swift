@@ -61,6 +61,10 @@ actor FakeBackend: ChatBackend {
     private var accepted: Conversation?
     private var updated: ChatEntry?
     private(set) var approvals: [Bool] = []
+    /// Where the files came from.
+    private(set) var stagedURLs: [URL] = []
+    /// The files of the messages, in the order they were sent.
+    private(set) var sentFiles: [String] = []
     enum Sweep { case exports, everything }
     /// What purges deleted.
     private(set) var sweeps: [Sweep] = []
@@ -167,6 +171,7 @@ actor FakeBackend: ChatBackend {
     ) async throws -> [ChatEntry] {
         if asGroup { calls.append(.change("as group")) }
         try await record(.send(text, ref.id, quoting))
+        if let file { sentFiles.append(file.name) }
         return sent
     }
     func update(
@@ -200,9 +205,14 @@ actor FakeBackend: ChatBackend {
         try await record(.attach)
         return staged("IMG.jpg", photo: true)
     }
-    func stageFile(at url: URL) async throws -> StagedFile {
+    func stageFullPhoto(_ photo: CleanImage) async throws -> StagedFile {
+        try await record(.change("full size"))
+        return staged("HD.jpg", photo: true)
+    }
+    func stageFile(at url: URL, name: String) async throws -> StagedFile {
+        stagedURLs.append(url)
         try await record(.attach)
-        return staged(url.lastPathComponent)
+        return staged(name)
     }
     func reserveCapture(name: String) async throws -> URL {
         try await read("reserve")
@@ -518,16 +528,31 @@ extension FakeBackend {
     }
 }
 
+/// Takes every file for something else than an image, unless it is told otherwise.
+struct FakeImages: ImageCleaner {
+    var file: @Sendable (URL) async throws -> ImageFormat? = { _ in nil }
+    var photo: @Sendable () async throws -> Void = {}
+
+    func cleanFile(at url: URL, into copy: URL) async throws -> ImageFormat? {
+        try await file(url)
+    }
+    func cleanPhoto(_ data: Data) async throws -> CleanImage {
+        try await photo()
+        return CleanImage(data: data, format: .jpeg)
+    }
+}
+
 extension ShellModel {
     convenience init(
         backend: any ChatBackend, requiresAuthentication: Bool = false,
         authenticate: @escaping Authenticate = { true },
-        decode: @escaping DecodePicture = { _, _ in nil }, voice: VoiceTools? = nil,
+        decode: @escaping DecodePicture = { _, _ in nil },
+        images: any ImageCleaner = FakeImages(), voice: VoiceTools? = nil,
         askForAlerts: @escaping @Sendable () async -> Bool = { true }
     ) {
         self.init(
             isCoreLinked: true, requiresAuthentication: requiresAuthentication, voice: voice,
-            backend: backend, authenticate: authenticate, decode: decode,
+            backend: backend, authenticate: authenticate, decode: decode, images: images,
             askForAlerts: askForAlerts)
     }
 

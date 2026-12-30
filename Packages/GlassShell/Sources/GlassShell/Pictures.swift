@@ -21,6 +21,13 @@
 
         fileprivate static func thumbnail(_ data: Data, pixels: Int) -> CGImage? {
             let whole = [kCGImageSourceShouldCache: false] as CFDictionary
+            return CGImageSourceCreateWithData(data as CFData, whole)
+                .flatMap { thumbnail($0, pixels: pixels) }
+        }
+
+        /// The whole picture, upright and never enlarged. `Always` passes over the small picture in
+        /// the file, which can be cropped.
+        static func thumbnail(_ source: CGImageSource, pixels: Int) -> CGImage? {
             let options =
                 [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -28,9 +35,6 @@
                     kCGImageSourceShouldCacheImmediately: true,
                     kCGImageSourceThumbnailMaxPixelSize: pixels,
                 ] as CFDictionary
-            guard let source = CGImageSourceCreateWithData(data as CFData, whole) else {
-                return nil
-            }
             return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
         }
 
@@ -54,10 +58,7 @@
             if data.starts(with: [0xFF, 0xD8]) || data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
                 return data
             }
-            guard let image = ImagePicture.thumbnail(data, pixels: ShellModel.screenPixels) else {
-                throw ChatFailure.unreadableFile
-            }
-            return try encoded(image, as: .jpeg)
+            return try await ImageStripper().cleanPhoto(data).data
         }
 
         /// The middle of a picked photo for a profile. Other apps stretch what is not square.
@@ -77,13 +78,19 @@
         /// The core shrinks it further, to what fits into a profile.
         private static let squareSource = 1_024
 
-        static func encoded(_ image: CGImage, as type: UTType) throws -> Data {
+        /// Writes no metadata. `quality` is from 0 to 1.
+        static func encoded(
+            _ image: CGImage, as type: UTType, quality: Double? = nil
+        ) throws -> Data {
             let result = NSMutableData()
             guard
                 let target = CGImageDestinationCreateWithData(
                     result, type.identifier as CFString, 1, nil)
             else { throw ChatFailure.unreadableFile }
-            CGImageDestinationAddImage(target, image, nil)
+            let options = quality.map {
+                [kCGImageDestinationLossyCompressionQuality: $0] as CFDictionary
+            }
+            CGImageDestinationAddImage(target, image, options)
             guard CGImageDestinationFinalize(target) else { throw ChatFailure.unreadableFile }
             return result as Data
         }
