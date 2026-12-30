@@ -34,8 +34,9 @@ actor SampleBackend: ChatBackend {
             conversation: chat, messages: Self.messages, cursor: nil, hasOlder: false)
     }
 
-    func send(_ text: String, to ref: ConversationRef, quoting: Int64?) async throws -> [ChatEntry]
-    {
+    func send(
+        _ text: String, file: StagedFile?, to ref: ConversationRef, quoting: Int64?
+    ) async throws -> [ChatEntry] {
         guard let chat = chats.first(where: { $0.ref == ref }) else { throw ChatFailure.notFound }
         nextID += 1
         let message = Message(
@@ -52,6 +53,22 @@ actor SampleBackend: ChatBackend {
     }
 
     func markRead(_ ref: ConversationRef) async throws {}
+    func setUnread(_ isUnread: Bool, _ ref: ConversationRef) async throws {}
+    func update(_ id: Int64, in ref: ConversationRef, text: String) async throws -> ChatEntry? {
+        throw Self.unavailable
+    }
+    func react(
+        _ emoji: String, _ isOn: Bool, to id: Int64, in ref: ConversationRef
+    ) async throws -> ChatEntry? { throw Self.unavailable }
+    func forward(
+        _ ids: [Int64], from source: ConversationRef, to target: ConversationRef
+    ) async throws -> [ChatEntry] { throw Self.unavailable }
+    func info(of id: Int64, in ref: ConversationRef) async throws -> MessageInfo {
+        guard let message = Self.messages.first(where: { $0.id == id }) else {
+            throw ChatFailure.notFound
+        }
+        return MessageInfo(message: message)
+    }
     func remove(_ conversation: Conversation) async throws {
         chats.removeAll { $0.id == conversation.id }
     }
@@ -110,10 +127,29 @@ actor SampleBackend: ChatBackend {
                 lastActivity: .now.addingTimeInterval(-3_600), preview: messages[0], lastItemID: 2,
                 group: access),
             Conversation(
+                ref: .notes(1), name: "Notes to self",
+                lastActivity: .now.addingTimeInterval(-5_400)),
+            Conversation(
                 ref: .contact(2), name: "Sample request", status: .request(.contact(1)),
                 lastActivity: .now.addingTimeInterval(-7_200)),
         ]
     #endif
+}
+
+// MARK: Files
+
+extension SampleBackend {
+    func stagePhoto(_ data: Data) async throws -> StagedFile { throw Self.unavailable }
+    func stageFile(at url: URL) async throws -> StagedFile { throw Self.unavailable }
+    func discard(_ file: StagedFile) async {}
+    func receive(_ file: Int64, approvesServers: Bool) async throws -> ChatEntry {
+        throw Self.unavailable
+    }
+    func cancel(_ file: Int64) async throws -> ChatEntry? { throw Self.unavailable }
+    func contents(of source: FileSource) async throws -> Data { throw Self.unavailable }
+    func export(_ source: FileSource, name: String) async throws -> URL { throw Self.unavailable }
+    func removeExport(_ file: URL) async {}
+    func removeExports() async {}
 }
 
 // MARK: Profiles

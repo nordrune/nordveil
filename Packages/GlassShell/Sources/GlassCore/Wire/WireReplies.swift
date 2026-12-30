@@ -62,6 +62,103 @@ struct ItemsReply: WireBody {
     var entries: [ChatEntry] { chatItems.elements.compactMap(\.entry) }
 }
 
+/// Replies and events that carry one changed message.
+struct ItemReply: WireBody {
+    static let tags: Set = [
+        "chatItemUpdated", "chatItemNotChanged", "chatItemReaction", "rcvFileAccepted",
+        "rcvFileCancelled", "sndFileCancelled", "rcvFileAcceptedSndCancelled",
+    ]
+    /// Nil when the core names no message, as for a file its sender took back.
+    let entry: ChatEntry?
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        if fields.has("reaction") {
+            let reaction = try fields.nestedContainer(keyedBy: WireKey.self, forKey: "reaction")
+            let info: WireChatInfo = try reaction.value("chatInfo")
+            let item: WireItem = try reaction.nestedContainer(
+                keyedBy: WireKey.self, forKey: "chatReaction"
+            ).value("chatItem")
+            entry = info.conversation.map {
+                ChatEntry(conversation: $0, itemID: item.id, message: item.message)
+            }
+        } else {
+            let item: WireEntry? =
+                try fields.optional("chatItem") ?? fields.optional("chatItem_")
+            entry = item?.entry
+        }
+    }
+}
+
+struct ItemInfoReply: WireBody {
+    static let tags: Set = ["chatItemInfo"]
+
+    struct Version: Decodable {
+        let version: MessageInfo.Version
+
+        init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: WireKey.self)
+            version = MessageInfo.Version(
+                id: try fields.value("chatItemVersionId"),
+                text: try fields.value("msgContent", as: WireMessageContent.self).text,
+                date: try fields.date("itemVersionTs"))
+        }
+    }
+
+    struct MemberStatus: Decodable {
+        let member: Int64
+        let state: String
+
+        init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: WireKey.self)
+            member = try fields.value("groupMemberId")
+            state =
+                switch try fields.sum("memberDeliveryStatus").tag {
+                case "new": "Sending"
+                case "forwarded": "Passed on"
+                case "inactive": "Not connected"
+                case "sent": "Sent"
+                case "rcvd": "Delivered"
+                case "warning": "Delayed"
+                default: "Not delivered"
+                }
+        }
+    }
+
+    let message: Message?
+    let receivedAt: Date?
+    let versions: [MessageInfo.Version]
+    let members: [MemberStatus]
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        let entry = try fields.nestedContainer(keyedBy: WireKey.self, forKey: "chatItem")
+        message = try entry.value("chatItem", as: WireItem.self).message
+        let meta = try entry.nestedContainer(keyedBy: WireKey.self, forKey: "chatItem")
+            .nestedContainer(keyedBy: WireKey.self, forKey: "meta")
+        receivedAt = message?.isOutgoing == false ? try meta.date("createdAt") : nil
+        let info = try fields.nestedContainer(keyedBy: WireKey.self, forKey: "chatItemInfo")
+        versions = try info.value("itemVersions", as: Lossy<Version>.self).elements.map(\.version)
+        members =
+            try info.optional("memberDeliveryStatuses", as: Lossy<MemberStatus>.self)?.elements
+            ?? []
+    }
+}
+
+struct ReactionMembersReply: WireBody {
+    static let tags: Set = ["reactionMembers"]
+    struct Reactor: Decodable {
+        let groupMember: WireMember
+    }
+    let memberReactions: Lossy<Reactor>
+
+    var names: [String] {
+        memberReactions.elements.map {
+            $0.groupMember.memberCategory == "user" ? "You" : $0.groupMember.memberProfile.name
+        }
+    }
+}
+
 /// A deleted message is either gone or replaced by a marked copy.
 public enum MessageRemoval: Equatable, Sendable {
     case gone(ConversationRef, id: Int64)

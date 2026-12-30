@@ -47,6 +47,10 @@ public struct SheetContent: Equatable, Sendable {
     public internal(set) var operators: [ServerOperator] = []
     public internal(set) var servers: ServerList?
     public internal(set) var archive: ArchiveExport?
+    public internal(set) var message: MessageInfo?
+    public internal(set) var photo: OpenPhoto?
+    /// A decrypted copy, deleted when the sheet closes.
+    public internal(set) var file: URL?
 }
 
 /// Root state of the shell. Decrypted content lives only here and only while the gate allows it.
@@ -68,6 +72,10 @@ public final class ShellModel {
         case settings
         case contact(Int64)
         case group(Int64)
+        case message(Message.ID)
+        case forward(Message.ID)
+        case photo(Message.ID)
+        case file(Message.ID)
 
         public var id: Self { self }
     }
@@ -75,7 +83,7 @@ public final class ShellModel {
     public internal(set) var stage = Stage.starting
     public internal(set) var profile: ChatProfile?
     public internal(set) var conversations: [Conversation] = [] {
-        didSet { filter() }
+        didSet { filterList() }
     }
     public private(set) var sections = ChatList.Sections(requests: [], chats: [])
     public internal(set) var thread: ChatThread?
@@ -83,7 +91,10 @@ public final class ShellModel {
     public private(set) var busy: Set<Conversation.ID> = []
     public internal(set) var gate: PrivacyGate
     public var query = "" {
-        didSet { filter() }
+        didSet { filterList() }
+    }
+    public var filter = ChatList.Filter.all {
+        didSet { filterList() }
     }
     public var sheet: Sheet? {
         didSet { if sheet != oldValue { clearSheetContent() } }
@@ -91,6 +102,15 @@ public final class ShellModel {
     public var alert: ShellAlert?
     /// The message the composer answers.
     public var replyTarget: Message?
+    /// The message the composer replaces.
+    public var editTarget: Message?
+    /// Encrypted and ready to send. A purge deletes it, because it carries a readable preview.
+    public internal(set) var attachment: StagedFile?
+    public internal(set) var attachmentPicture: (any DecodedPicture)?
+    public internal(set) var isStaging = false
+    /// A download that waits for the user's word.
+    public var approval: FileApproval?
+    var shelf = PictureShelf()
 
     public internal(set) var content = SheetContent()
     public private(set) var isWorking = false
@@ -105,11 +125,16 @@ public final class ShellModel {
 
     let backend: any ChatBackend
     let authenticate: Authenticate
+    let decode: DecodePicture
     private let waitForCore: @MainActor () async -> Void
     /// Changes with a purge and with the active profile. Outdates everything about chats.
     private var contentGeneration = 0
     /// Changes when the sheet does. Outdates what the sheet was reading, but not a change it made.
     private(set) var sheetGeneration = 0
+    /// Changes when nobody waits for an attachment any more.
+    var attachmentGeneration = 0
+    /// The core has this one, or is about to refuse it.
+    var sendingAttachment: StagedFile?
     /// Changes when nobody waits for a backup any more.
     var archiveGeneration = 0
     /// Holds no result, because that would keep the passphrase in memory.
@@ -128,6 +153,7 @@ public final class ShellModel {
         incognitoByDefault: Bool = false,
         backend: any ChatBackend,
         authenticate: @escaping Authenticate,
+        decode: @escaping DecodePicture = { _, _ in nil },
         waitForCore: @escaping @MainActor () async -> Void = {}
     ) {
         self.isCoreLinked = isCoreLinked
@@ -135,6 +161,7 @@ public final class ShellModel {
         gate = PrivacyGate(requiresAuthentication: requiresAuthentication, lockDelay: lockDelay)
         self.backend = backend
         self.authenticate = authenticate
+        self.decode = decode
         self.waitForCore = waitForCore
     }
 
@@ -184,6 +211,7 @@ public final class ShellModel {
         sheet = nil
         alert = nil
         clearSheetContent()
+        Task { [backend] in await backend.removeExports() }
     }
 
     /// Drops the chats of the current profile, and every answer about them that is still on its way.
@@ -195,14 +223,25 @@ public final class ShellModel {
         mustReadAgain = false
         isMarkingRead = false
         conversations = []
-        thread = nil
         query = ""
-        replyTarget = nil
+        filter = .all
+        clearThread()
         busy = []
         stage = .starting
     }
 
+    /// Everything that belongs to the open chat.
+    private func clearThread() {
+        thread = nil
+        replyTarget = nil
+        editTarget = nil
+        approval = nil
+        shelf = PictureShelf()
+        discardAttachment()
+    }
+
     private func clearSheetContent() {
+        if let file = content.file { Task { [backend] in await backend.removeExport(file) } }
         if content.archive != nil { Task { [backend] in await backend.removeArchive() } }
         sheetGeneration += 1
         archiveGeneration += 1
@@ -338,7 +377,7 @@ public final class ShellModel {
         }
     }
 
-    private func apply(_ entry: ChatEntry) {
+    func apply(_ entry: ChatEntry) {
         var chat = upserted(entry.conversation)
         let isNew = entry.itemID > chat.lastItemID
         let isReading = isReading(chat.id)
@@ -395,8 +434,15 @@ public final class ShellModel {
         conversations = ChatList.sorted(next)
     }
 
-    private func filter() {
-        sections = ChatList.sections(conversations, matching: query)
+    /// Changes one chat in the list, if it is still there.
+    func edit(_ id: Conversation.ID, _ change: (inout Conversation) -> Void) {
+        guard var chat = conversations.first(where: { $0.id == id }) else { return }
+        change(&chat)
+        store(chat)
+    }
+
+    private func filterList() {
+        sections = ChatList.sections(conversations, matching: query, filter: filter)
     }
 
     // MARK: Thread
@@ -404,17 +450,13 @@ public final class ShellModel {
     public func select(_ id: Conversation.ID?) {
         guard id != selection else { return }
         selection = id
-        thread = nil
-        replyTarget = nil
+        clearThread()
         if let id { openThread(id) }
     }
 
     private func openThread(_ id: Conversation.ID) {
-        guard isLoaded, let chat = conversations.first(where: { $0.id == id }) else { return }
-        switch chat.ref {
-        case .pending, .request: return
-        case .contact, .group: break
-        }
+        guard isLoaded, let chat = conversations.first(where: { $0.id == id }), chat.ref.hasMessages
+        else { return }
         if thread?.id != id { thread = ChatThread(id: id) }
         markOpenThreadRead()
         Task {
@@ -439,8 +481,7 @@ public final class ShellModel {
     /// Reads the open chat again from nothing, after its messages were deleted.
     func forgetMessages(of id: Conversation.ID) {
         guard thread?.id == id else { return }
-        thread = nil
-        replyTarget = nil
+        clearThread()
         openThread(id)
     }
 
@@ -470,24 +511,20 @@ public final class ShellModel {
 
     /// One command at a time. Messages that arrive meanwhile are picked up by another round.
     private func markOpenThreadRead() {
-        guard let chat = selected, chat.unread > 0, isReading(chat.id), !isMarkingRead else {
-            return
-        }
-        switch chat.ref {
-        case .pending, .request: return
-        case .contact, .group: break
-        }
+        guard let chat = selected, chat.isUnread, chat.ref.hasMessages, isReading(chat.id),
+            !isMarkingRead
+        else { return }
         isMarkingRead = true
         let seen = chat.unread
         let generation = contentGeneration
         Task {
             var succeeded = false
             await perform(nil) {
-                try await self.current { try await self.backend.markRead(chat.ref) }
+                try await self.current { try await self.backend.read(chat) }
                 succeeded = true
-                if var read = self.conversations.first(where: { $0.id == chat.id }) {
-                    read.unread = max(0, read.unread - seen)
-                    self.store(read)
+                self.edit(chat.id) {
+                    $0.unread = max(0, $0.unread - seen)
+                    $0.isMarkedUnread = false
                 }
             }
             guard generation == contentGeneration else { return }
@@ -499,14 +536,46 @@ public final class ShellModel {
     /// Returns false when the message was not sent, so the composer keeps its text.
     public func send(_ text: String) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let chat = selected, chat.canSend else { return false }
+        guard let chat = selected, chat.canSend, !isStaging else { return false }
+        if let editTarget { return await save(text, as: editTarget, in: chat) }
+        let file = attachment
+        guard !text.isEmpty || file != nil, sendingAttachment == nil else { return false }
         let quoted = replyTarget?.id
-        return await perform("Message not sent") {
+        sendingAttachment = file
+        var isAccepted = false
+        let succeeded = await perform("Message not sent") {
             let entries = try await self.current {
-                try await self.backend.send(text, to: chat.ref, quoting: quoted)
+                let entries = try await self.backend.send(
+                    text, file: file, to: chat.ref, quoting: quoted)
+                isAccepted = true
+                return entries
             }
             if self.replyTarget?.id == quoted { self.replyTarget = nil }
             entries.forEach { self.apply($0) }
+        }
+        sendingAttachment = nil
+        if let file {
+            if attachment == file {
+                if isAccepted { (attachment, attachmentPicture) = (nil, nil) }
+            } else if !isAccepted {
+                await backend.discard(file)
+            }
+        }
+        return succeeded
+    }
+
+    private func save(_ text: String, as message: Message, in chat: Conversation) async -> Bool {
+        guard !text.isEmpty else { return false }
+        guard text != message.copyText else {
+            editTarget = nil
+            return true
+        }
+        return await perform("Message not changed") {
+            let entry = try await self.current {
+                try await self.backend.update(message.id, in: chat.ref, text: text)
+            }
+            if self.editTarget?.id == message.id { self.editTarget = nil }
+            if let entry { self.apply(entry) }
         }
     }
 

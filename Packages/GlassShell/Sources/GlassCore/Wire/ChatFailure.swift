@@ -25,6 +25,14 @@ public enum ChatFailure: Error, Equatable, Sendable {
     /// The connection is not in a state where the core does this.
     case notPossibleNow
     case invalidServers(String)
+    /// Servers the user never chose. They would see the IP address.
+    case unknownFileServers([String])
+    /// The sender took the file back, or a server no longer has it.
+    case fileGone
+    case fileTooLarge
+    case unreadableFile
+    case featureNotAllowed
+    case tooManyReactions
     case network
     case incompatibleGroupLink
     case other(String)
@@ -55,6 +63,13 @@ public enum ChatFailure: Error, Equatable, Sendable {
         case .roleTooLow: "Your role in this group does not allow this."
         case .notPossibleNow: "This is not possible right now. Try again when you are connected."
         case .invalidServers(let problems): problems
+        case .unknownFileServers(let hosts):
+            "The file is on servers you do not use: \(hosts.formatted())."
+        case .fileGone: "The sender deleted this file, or it has expired."
+        case .fileTooLarge: "This file is too large. The limit is 1 GB."
+        case .unreadableFile: "This file is damaged or has an unknown format."
+        case .featureNotAllowed: "The settings of this chat do not allow this."
+        case .tooManyReactions: "You can add up to three reactions to a message."
         case .network: "The server did not answer. Check your connection and try again."
         case .incompatibleGroupLink: "This group cannot be joined right now."
         case .other(let path): "The core reported an error (\(path))."
@@ -94,16 +109,34 @@ extension ChatFailure: Decodable {
         case "connectionIncognitoChangeProhibited": .identityIsFixed
         case "contactIncognitoCantInvite", "groupIncognitoCantInvite": .incognitoCannotInvite
         case "contactNotActive", "groupMemberNotActive": .notPossibleNow
-        case "commandError" where isIncognitoRefusal(detail): .incognitoNotAllowed
+        case "invalidChatItemUpdate", "invalidChatItemDelete", "fileAlreadyReceiving", "fileCancel":
+            .notPossibleNow
+        case "fileCancelled": .fileGone
+        case "fileSize": .fileTooLarge
+        case "fileNotApproved":
+            .unknownFileServers(hosts((try? detail.value("unknownServers")) ?? []))
+        case "commandError": refusal((try? detail.value("message")) ?? "")
         default: .other(tag)
         }
     }
 
-    /// The core has no case for this one, only text. The text is compared and never shown.
-    private static func isIncognitoRefusal(_ detail: WireFields) -> Bool {
-        let message: String = (try? detail.value("message")) ?? ""
-        return message.hasPrefix("incognito not allowed")
+    /// The core has no cases for these, only text. The text is compared and never shown.
+    private static func refusal(_ message: String) -> ChatFailure {
+        if message.hasPrefix("incognito not allowed")
             || message.hasSuffix("cannot be accepted incognito")
+        {
+            .incognitoNotAllowed
+        } else if message.hasPrefix("feature not allowed") {
+            .featureNotAllowed
+        } else if message == "too many reactions" {
+            .tooManyReactions
+        } else {
+            .other("commandError")
+        }
+    }
+
+    private static func hosts(_ servers: [String]) -> [String] {
+        Set(servers.map { ServerAddress($0)?.name ?? "unknown" }).sorted()
     }
 
     private static func store(_ tag: String) -> ChatFailure {

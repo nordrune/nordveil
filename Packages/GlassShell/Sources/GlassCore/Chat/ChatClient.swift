@@ -16,11 +16,28 @@ public protocol CoreLink: Sendable {
     func removeArchive() async
     /// Only for showing it to the owner beside a backup.
     func databasePassphrase() async throws -> String
+
+    /// Encrypts into the core's folder, under `name` or the next free one.
+    func storeFile(_ data: Data, name: String) async throws -> FileSource
+    /// The same for a file outside the app. Nothing decrypted is written on the way.
+    func storeFile(from url: URL, limit: Int64) async throws -> (source: FileSource, size: Int64)
+    func removeFile(_ source: FileSource) async
+    /// Decrypts into memory only.
+    func readFile(_ source: FileSource) async throws -> Data
+    /// Decrypts into a protected temporary file.
+    func exportFile(_ source: FileSource, name: String) async throws -> URL
+    func removeExport(_ file: URL) async
+    func removeExports() async
+    func resizeImage(_ data: Data, limit: Int32) async throws -> Data
+    func imageURI(_ data: Data, limit: Int32) async throws -> String
 }
 
 /// `ChatBackend` on the real core. Holds the user ID and nothing else.
 public actor ChatClient: ChatBackend {
     static let pageSize = 60
+    /// Sizes of upstream's apps: the photo, and the picture inside the message.
+    static let photoBytes: Int32 = 261_120
+    static let previewCharacters: Int32 = 14_000
     /// Upstream's app gives sends and receipts the same time to finish.
     static let suspendGraceMicroseconds = 15_000_000
 
@@ -204,12 +221,6 @@ public actor ChatClient: ChatBackend {
             cursor: chat.items.first?.id,
             hasOlder: chat.items.count >= Self.pageSize
         )
-    }
-
-    public func send(
-        _ text: String, to ref: ConversationRef, quoting: Int64?
-    ) async throws -> [ChatEntry] {
-        try await ask(.send(ref, text: text, quoting: quoting), ItemsReply.self).entries
     }
 
     public func delete(

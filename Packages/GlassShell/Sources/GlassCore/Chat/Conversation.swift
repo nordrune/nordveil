@@ -9,6 +9,8 @@ public enum ConversationRef: Hashable, Sendable {
     case pending(Int64)
     /// A contact request that the core stores without a contact.
     case request(Int64)
+    /// The user's own notes. They never leave the device.
+    case notes(Int64)
 
     public var id: String {
         switch self {
@@ -16,6 +18,19 @@ public enum ConversationRef: Hashable, Sendable {
         case .group(let id): "#\(id)"
         case .pending(let id): ":\(id)"
         case .request(let id): "<@\(id)"
+        case .notes(let id): "*\(id)"
+        }
+    }
+
+    public var isNotes: Bool {
+        if case .notes = self { true } else { false }
+    }
+
+    /// False for connections that have no messages yet.
+    public var hasMessages: Bool {
+        switch self {
+        case .contact, .group, .notes: true
+        case .pending, .request: false
         }
     }
 }
@@ -73,7 +88,12 @@ public struct Conversation: Identifiable, Equatable, Sendable {
     public var group: GroupAccess?
     /// The other side knows us by a random name.
     public var isIncognito: Bool
-    public var isMuted: Bool
+    /// The record a mute changes. Nil where the core has none.
+    public var settings: ChatSettings?
+    /// The user put the chat aside as unread. Reading its messages does not clear it in the core.
+    public var isMarkedUnread: Bool
+    public var canReact: Bool
+    public var canSendFiles: Bool
 
     public init(
         ref: ConversationRef,
@@ -86,7 +106,10 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         lastItemID: Int64 = 0,
         group: GroupAccess? = nil,
         isIncognito: Bool = false,
-        isMuted: Bool = false
+        settings: ChatSettings? = nil,
+        isMarkedUnread: Bool = false,
+        canReact: Bool = true,
+        canSendFiles: Bool = true
     ) {
         self.ref = ref
         self.name = name
@@ -98,11 +121,16 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         self.lastItemID = lastItemID
         self.group = group
         self.isIncognito = isIncognito
-        self.isMuted = isMuted
+        self.settings = settings
+        self.isMarkedUnread = isMarkedUnread
+        self.canReact = canReact
+        self.canSendFiles = canSendFiles
     }
 
     public var id: String { ref.id }
     public var canSend: Bool { status == .ready }
+    public var isMuted: Bool { settings?.alerts == ChatSettings.Alerts.none }
+    public var isUnread: Bool { unread > 0 || isMarkedUnread }
 
     public var pendingRequest: Request? {
         if case .request(let request) = status { request } else { nil }
@@ -126,7 +154,8 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         case .prepared, .unsentInvite: "Not connected yet"
         case .connecting: preview?.summary ?? "Connecting"
         case .closed(let reason): preview?.summary ?? reason
-        case .ready, .readOnly: preview?.summary ?? "No messages yet"
+        case .ready, .readOnly:
+            preview?.summary ?? (ref.isNotes ? "Only on this device" : "No messages yet")
         }
     }
 
@@ -134,6 +163,7 @@ public struct Conversation: Identifiable, Equatable, Sendable {
     public func updated(from info: Conversation) -> Conversation {
         var next = info
         next.unread = unread
+        next.isMarkedUnread = isMarkedUnread
         next.preview = preview
         next.lastItemID = lastItemID
         next.lastActivity = max(lastActivity, info.lastActivity)
@@ -223,14 +253,52 @@ public enum ChatList {
         public let chats: [Conversation]
     }
 
-    public static func sections(_ all: [Conversation], matching query: String) -> Sections {
+    public enum Filter: CaseIterable, Sendable {
+        case all
+        case unread
+        case direct
+        case groups
+
+        public var title: String {
+            switch self {
+            case .all: "All"
+            case .unread: "Unread"
+            case .direct: "Direct"
+            case .groups: "Groups"
+            }
+        }
+
+        public var emptyTitle: String {
+            switch self {
+            case .all: "No chats"
+            case .unread: "No unread chats"
+            case .direct: "No direct chats"
+            case .groups: "No groups"
+            }
+        }
+
+        func accepts(_ chat: Conversation) -> Bool {
+            switch (self, chat.ref) {
+            case (.all, _): true
+            case (.unread, _): chat.isUnread || chat.pendingRequest != nil
+            case (.direct, .contact), (.direct, .pending), (.direct, .request): true
+            case (.groups, .group): true
+            case (.direct, _), (.groups, _): false
+            }
+        }
+    }
+
+    public static func sections(
+        _ all: [Conversation], matching query: String, filter: Filter = .all
+    ) -> Sections {
         let words = query.split(whereSeparator: \.isWhitespace)
         let shown = all.filter { chat in
-            words.allSatisfy { word in
-                chat.name.localizedStandardContains(word)
-                    || chat.detail?.localizedStandardContains(word) == true
-                    || chat.preview?.summary.localizedStandardContains(word) == true
-            }
+            filter.accepts(chat)
+                && words.allSatisfy { word in
+                    chat.name.localizedStandardContains(word)
+                        || chat.detail?.localizedStandardContains(word) == true
+                        || chat.preview?.summary.localizedStandardContains(word) == true
+                }
         }
         return Sections(
             requests: shown.filter { $0.pendingRequest != nil },

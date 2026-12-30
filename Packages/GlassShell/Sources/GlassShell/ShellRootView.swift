@@ -29,18 +29,40 @@
             .background(.black)
             .shellAlert(model, isActive: model.sheet == nil)
             .privacyShield(model)
-            .sheet(item: $model.sheet) { sheet in
-                sheetContent(sheet)
-                    .environment(\.layoutMetrics, metrics)
-                    .shellAlert(model, isActive: true)
-                    .privacyShield(model)
-            }
+            .sheet(item: sheet(fullScreen: false)) { layer($0) }
+            #if os(iOS)
+                .fullScreenCover(item: sheet(fullScreen: true)) { layer($0) }
+            #endif
             .sheet(isPresented: needsProfile) {
                 OnboardingView(model: model)
                     .environment(\.layoutMetrics, metrics)
                     .interactiveDismissDisabled()
                     .privacyShield(model)
             }
+        }
+
+        private func layer(_ sheet: ShellModel.Sheet) -> some View {
+            sheetContent(sheet)
+                .environment(\.layoutMetrics, metrics)
+                .shellAlert(model, isActive: true)
+                .privacyShield(model)
+        }
+
+        /// A photo gets the whole screen, and everything else a sheet.
+        private func sheet(fullScreen: Bool) -> Binding<ShellModel.Sheet?> {
+            Binding {
+                model.sheet.flatMap { isFullScreen($0) == fullScreen ? $0 : nil }
+            } set: { next in
+                if let sheet = model.sheet, isFullScreen(sheet) == fullScreen { model.sheet = next }
+            }
+        }
+
+        private func isFullScreen(_ sheet: ShellModel.Sheet) -> Bool {
+            #if os(iOS)
+                if case .photo = sheet { true } else { false }
+            #else
+                false
+            #endif
         }
 
         @ViewBuilder
@@ -51,6 +73,10 @@
             case .settings: SettingsSheet(model: model)
             case .contact(let id): ContactSheet(model: model, contactID: id)
             case .group(let id): GroupSheet(model: model, groupID: id)
+            case .message(let id): MessageInfoSheet(model: model, messageID: id)
+            case .forward(let id): ForwardSheet(model: model, messageID: id)
+            case .photo(let id): PhotoScreen(model: model, messageID: id)
+            case .file(let id): FileScreen(model: model, messageID: id)
             }
         }
 

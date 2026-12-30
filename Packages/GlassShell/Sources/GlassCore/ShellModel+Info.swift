@@ -9,9 +9,7 @@ extension ShellModel {
     public func set(_ settings: ChatSettings, for chat: Conversation) async {
         await work("Could not change the setting") { generation in
             try await self.current { try await self.backend.set(settings, for: chat.ref) }
-            var updated = chat
-            updated.isMuted = settings.alerts == .none
-            self.upsert(updated)
+            self.edit(chat.id) { $0.settings = settings }
             try await self.readInfo(chat.ref, for: generation)
         }
     }
@@ -32,7 +30,7 @@ extension ShellModel {
             content.contact = try await currentSheet { try await self.backend.contact(id) }
         case .group(let id):
             content.group = try await currentSheet { try await self.backend.group(id) }
-        case .pending, .request: break
+        case .pending, .request, .notes: break
         }
     }
 

@@ -141,11 +141,16 @@ struct WireContact: Decodable {
         self.profile = profile
         settings = ChatSettings(raw: try fields.value("chatSettings"))
         preferences = ChatPreferences(raw: try fields.value("userPreferences"))
+        let merged: JSONValue? = try fields.optional("mergedPreferences")
+        func allows(_ feature: ChatFeature) -> Bool {
+            merged?[feature.rawValue]?["enabled"]?["forUser"]?.bool ?? true
+        }
         conversation = Conversation(
             ref: .contact(id), name: profile.name, detail: profile.detail, status: status,
             lastActivity: fields.has("chatTs")
                 ? try fields.date("chatTs") : try fields.date("updatedAt"),
-            isIncognito: connection?.isIncognito ?? false, isMuted: settings.alerts == .none)
+            isIncognito: connection?.isIncognito ?? false, settings: settings,
+            canReact: allows(.reactions), canSendFiles: allows(.files))
     }
 }
 
@@ -158,6 +163,7 @@ struct WireMember: Decodable {
 
     let groupMemberId: Int64
     let memberRole: String
+    let memberCategory: String
     let blockedByAdmin: Bool
     let memberContactProfileId: Int64
     let memberStatus: String
@@ -239,7 +245,9 @@ struct WireGroup: Decodable {
             status: status,
             lastActivity: fields.has("chatTs")
                 ? try fields.date("chatTs") : try fields.date("updatedAt"),
-            group: access, isIncognito: access.isIncognito, isMuted: settings.alerts == .none)
+            group: access, isIncognito: access.isIncognito, settings: settings,
+            canReact: preferences.allows(.reactions, for: access.role),
+            canSendFiles: preferences.allows(.files, for: access.role))
     }
 }
 
@@ -282,7 +290,18 @@ struct WireContactRequest: Decodable {
     }
 }
 
-/// `ChatInfo`. Nil for private notes, group support chats, and kinds newer than this app.
+struct WireNoteFolder: Decodable {
+    let conversation: Conversation
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        conversation = Conversation(
+            ref: .notes(try fields.value("noteFolderId")), name: "Notes to self",
+            lastActivity: try fields.date("chatTs"), canReact: false)
+    }
+}
+
+/// `ChatInfo`. Nil for group support chats and kinds newer than this app.
 struct WireChatInfo: Decodable {
     let conversation: Conversation?
 
@@ -301,6 +320,9 @@ struct WireChatInfo: Decodable {
         case "contactRequest":
             let request: WireContactRequest = try fields.value("contactRequest")
             conversation = request.conversation
+        case "local":
+            let notes: WireNoteFolder = try fields.value("noteFolder")
+            conversation = notes.conversation
         default:
             conversation = nil
         }
@@ -327,33 +349,37 @@ struct WireItem: Decodable {
             return
         }
         let itemText: String = try meta.value("itemText")
+        let written: WireMessageContent? =
+            ["sndMsgContent", "rcvMsgContent"].contains(tag) ? try content.value("msgContent") : nil
+        let direction: WireDirection = try fields.value("chatDir")
+        let file = (try? fields.optional("file", as: WireFile.self))?.file(of: direction)
         let body: Message.Body =
             switch tag {
-            case "sndMsgContent", "rcvMsgContent":
-                try content.value("msgContent", as: WireMessageContent.self)
-                    .body(fileName: try? Self.fileName(fields))
+            case _ where written != nil: written?.body(fileName: file?.name) ?? .text("")
             case _ where Self.settingTags.contains(tag): .setting(itemText)
             default: .notice(itemText.prefix(1).uppercased() + itemText.dropFirst())
             }
-        let direction: WireDirection = try fields.value("chatDir")
         let status = try meta.sum("itemStatus").tag
+        let reactions: Lossy<WireReaction>? = try fields.optional("reactions")
         message = Message(
             id: id,
             body: body,
             isOutgoing: direction.isOutgoing,
             sender: direction.member,
             sentAt: try meta.date("itemTs"),
-            delivery: Self.delivery(status),
+            delivery: direction.isLocal ? nil : Self.delivery(status),
             quote: try fields.optional("quotedItem", as: WireQuote.self)?.quote,
             isUnread: status == "rcvNew",
             isEdited: try meta.value("itemEdited"),
             isDeleted: meta.has("itemDeleted") || tag == "sndDeleted" || tag == "rcvDeleted",
-            canDeleteForEveryone: try meta.value("deletable")
+            canDeleteForEveryone: try meta.value("deletable"),
+            isEditable: try written?.type == "text" && meta.value("editable"),
+            isForwarded: meta.has("itemForwarded"),
+            isShared: meta.has("itemSharedMsgId"),
+            reactions: reactions?.elements.map(\.reaction) ?? [],
+            file: file,
+            preview: written?.image.flatMap(DataURI.contents)
         )
-    }
-
-    private static func fileName(_ fields: WireFields) throws -> String {
-        try fields.nestedContainer(keyedBy: WireKey.self, forKey: "file").value("fileName")
     }
 
     private static func delivery(_ status: String) -> Message.Delivery? {
@@ -367,13 +393,85 @@ struct WireItem: Decodable {
     }
 }
 
+/// `CIReactionCount`. Kinds without an emoji are left out.
+struct WireReaction: Decodable {
+    let reaction: Reaction
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: WireKey.self)
+        let kind = try fields.nestedContainer(keyedBy: WireKey.self, forKey: "reaction")
+        reaction = Reaction(
+            emoji: try kind.value("emoji"), isMine: try fields.value("userReacted"),
+            count: try fields.value("totalReacted"))
+    }
+}
+
+/// `CIFile`.
+struct WireFile: Decodable {
+    private let fields: Fields
+    private let status: String
+    private let progress: Double
+
+    private struct Fields: Decodable {
+        let fileId: Int64
+        let fileName: String
+        let fileSize: Int64
+        let fileProtocol: String
+    }
+
+    private let source: FileSource?
+    private let isRefused: Bool
+
+    /// States in which the contents are on this device. A cancelled download keeps its source.
+    private static let loaded: Set = [
+        "sndStored", "sndTransfer", "sndComplete", "sndCancelled", "sndError", "sndWarning",
+        "rcvComplete",
+    ]
+
+    init(from decoder: any Decoder) throws {
+        fields = try Fields(from: decoder)
+        let container = try decoder.container(keyedBy: WireKey.self)
+        let (tag, detail) = try container.sum("fileStatus")
+        status = tag
+        source =
+            Self.loaded.contains(tag)
+            ? try? container.optional("fileSource", as: FileSource.self) : nil
+        isRefused = container.has("fileProhibited")
+        let done: Double? = try detail.optional(
+            tag == "sndTransfer" ? "sndProgress" : "rcvProgress")
+        let total: Double? = try detail.optional(tag == "sndTransfer" ? "sndTotal" : "rcvTotal")
+        progress = total.map { $0 > 0 ? min(1, max(0, (done ?? 0) / $0)) : 0 } ?? 0
+    }
+
+    func file(of direction: WireDirection) -> MessageFile {
+        MessageFile(
+            id: fields.fileId, name: fields.fileName, size: fields.fileSize,
+            isOutgoing: direction.isOutgoing, transfer: transfer, source: source,
+            isRefused: isRefused)
+    }
+
+    private var transfer: MessageFile.Transfer {
+        switch status {
+        case "sndStored": fields.fileProtocol == "local" ? .done : .waiting
+        case "sndTransfer", "rcvTransfer": .moving(progress)
+        case "sndComplete", "rcvComplete": .done
+        case "sndCancelled", "rcvCancelled": .cancelled
+        case "rcvInvitation", "rcvAborted": .offered
+        case "rcvAccepted", "sndWarning", "rcvWarning": .waiting
+        default: .failed
+        }
+    }
+}
+
 struct WireDirection: Decodable {
     let isOutgoing: Bool
+    let isLocal: Bool
     let member: String?
 
     init(from decoder: any Decoder) throws {
         let (tag, fields) = try decoder.container(keyedBy: WireKey.self).sum()
         isOutgoing = ["directSnd", "groupSnd", "localSnd"].contains(tag)
+        isLocal = tag == "localSnd" || tag == "localRcv"
         member =
             tag == "groupRcv"
             ? try fields.value("groupMember", as: WireMember.self).memberProfile.name : nil
@@ -385,11 +483,13 @@ struct WireMessageContent: Decodable {
     let type: String
     let text: String
     let duration: Int?
+    let image: String?
 
     private enum CodingKeys: CodingKey {
         case type
         case text
         case duration
+        case image
     }
 
     init(from decoder: any Decoder) throws {
@@ -397,6 +497,7 @@ struct WireMessageContent: Decodable {
         type = try fields.decode(String.self, forKey: .type)
         text = try fields.decodeIfPresent(String.self, forKey: .text) ?? ""
         duration = try fields.decodeIfPresent(Int.self, forKey: .duration)
+        image = try? fields.decodeIfPresent(String.self, forKey: .image)
     }
 
     func body(fileName: String?) -> Message.Body {
@@ -470,6 +571,7 @@ struct WireChat: Decodable {
             return
         }
         chat.unread = try stats.value("unreadCount")
+        chat.isMarkedUnread = try stats.value("unreadChat")
         chat.lastItemID = items.map(\.id).max() ?? 0
         if let message = items.last?.message {
             chat.lastActivity = max(chat.lastActivity, message.sentAt)

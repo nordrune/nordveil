@@ -26,6 +26,7 @@
                 }
             }
             .oledList()
+            .safeAreaBar(edge: .top) { if hasChats { FilterBar(filter: $model.filter) } }
             .shellSoftTopEdge()
             .refreshable { await model.refresh() }
             .overlay { placeholder }
@@ -36,7 +37,12 @@
                 removalTitle, isPresented: isRemoving, titleVisibility: .visible
             ) {
                 Button(removalAction, role: .destructive) {
-                    if let removal { model.remove(removal) }
+                    guard let removal else { return }
+                    if removal.ref.isNotes {
+                        Task { await model.clear(removal) }
+                    } else {
+                        model.remove(removal)
+                    }
                 }
             }
             .onChange(of: model.gate.showsContent) { _, shown in
@@ -57,12 +63,52 @@
             }
             .buttonStyle(.plain)
             .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden, edges: .top)
+            .listRowSeparator(
+                chat.id == model.sections.chats.first?.id ? .hidden : .automatic, edges: .top
+            )
+            .swipeActions(edge: .leading) { unreadButton(chat).tint(.accentColor) }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                Button("Delete", systemImage: "trash", role: .destructive) { removalID = chat.id }
+                removeButton(chat)
+                muteButton(chat).tint(.gray)
+            }
+            .contextMenu {
+                unreadButton(chat)
+                muteButton(chat)
+                removeButton(chat)
             }
             .accessibilityIdentifier("shell.conversation.\(chat.id)")
         }
+
+        @ViewBuilder
+        private func unreadButton(_ chat: Conversation) -> some View {
+            if chat.ref.hasMessages {
+                Button(
+                    chat.isUnread ? "Mark read" : "Mark unread",
+                    systemImage: chat.isUnread ? "message" : "message.badge"
+                ) { model.toggleUnread(chat) }
+                .accessibilityIdentifier("chat.unread.\(chat.id)")
+            }
+        }
+
+        @ViewBuilder
+        private func muteButton(_ chat: Conversation) -> some View {
+            if chat.settings != nil {
+                Button(
+                    chat.isMuted ? "Unmute" : "Mute",
+                    systemImage: chat.isMuted ? "bell" : "bell.slash"
+                ) { model.toggleMute(chat) }
+                .accessibilityIdentifier("chat.mute.\(chat.id)")
+            }
+        }
+
+        private func removeButton(_ chat: Conversation) -> some View {
+            Button(
+                chat.ref.isNotes ? "Clear" : "Delete", systemImage: "trash", role: .destructive
+            ) { removalID = chat.id }
+        }
+
+        /// Notes are always there, so they do not count.
+        private var hasChats: Bool { model.conversations.contains { !$0.ref.isNotes } }
 
         @ToolbarContentBuilder
         private var toolbar: some ToolbarContent {
@@ -95,21 +141,27 @@
                         .shellGlassButton()
                         .accessibilityIdentifier("shell.retry")
                 }
-            case .ready where !model.isCoreLinked && model.conversations.isEmpty:
+            case .ready where !model.isCoreLinked && !hasChats:
                 ContentUnavailableView(
                     "Core not linked",
                     systemImage: "shippingbox",
                     description: Text("Run make core, then make gen.")
                 )
-            case .ready where model.conversations.isEmpty:
+            case .ready where !hasChats:
                 ContentUnavailableView {
                     Label("No chats yet", systemImage: "bubble")
                 } actions: {
                     Button("Connect") { model.sheet = .connect }
+                        .controlSize(.large)
                         .shellGlassButton(prominent: true)
                 }
             case .ready where model.sections.requests.isEmpty && model.sections.chats.isEmpty:
-                ContentUnavailableView.search
+                if model.query.isEmpty {
+                    ContentUnavailableView(
+                        model.filter.emptyTitle, systemImage: "bubble")
+                } else {
+                    ContentUnavailableView.search
+                }
             case .ready:
                 EmptyView()
             }
@@ -133,11 +185,49 @@
             case .group: "Delete \(removal.name) and its messages from this device?"
             case .pending: "Delete this link? It stops working."
             case .contact, .request: "Delete \(removal.name) and all messages?"
+            case .notes: "Delete all notes? There is no other copy."
             }
         }
 
         private var removalAction: String {
             removal?.group?.mustLeaveBeforeDelete == true ? "Leave and delete" : "Delete"
+        }
+    }
+
+    private struct FilterBar: View {
+        @Environment(\.layoutMetrics) private var metrics
+        @Binding var filter: ChatList.Filter
+
+        var body: some View {
+            GlassEffectContainer(spacing: Space.sm) {
+                HStack(spacing: Space.sm) {
+                    ForEach(ChatList.Filter.allCases, id: \.self) { choice in
+                        Button {
+                            filter = choice
+                        } label: {
+                            Text(choice.title)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(
+                                    filter == choice
+                                        ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)
+                                )
+                                .lineLimit(1)
+                                .padding(.horizontal, Space.md)
+                                .padding(.vertical, Space.sm)
+                                .shellGlassPill(isSelected: filter == choice)
+                                .padding(.vertical, Space.xs)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(filter == choice ? .isSelected : [])
+                        .accessibilityIdentifier("filter.\(choice)")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // List rows start this much further in than the gutter.
+            .padding(.horizontal, metrics.gutter + Space.xs)
+            .sensoryFeedback(.selection, trigger: filter)
         }
     }
 
@@ -187,6 +277,10 @@
                                 .background(.tint, in: .capsule)
                                 .foregroundStyle(.black)
                                 .accessibilityLabel("\(conversation.unread) unread")
+                        } else if conversation.isMarkedUnread {
+                            Circle().fill(.tint)
+                                .frame(width: Space.md, height: Space.md)
+                                .accessibilityLabel("Marked unread")
                         }
                     }
                 }
@@ -209,7 +303,7 @@
                 }
             }
             .font(.caption)
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(.secondary)
         }
     }
 

@@ -17,6 +17,11 @@ enum Fixture {
     /// Profiles, settings, servers, and the info screens.
     static let settingsLines = load("settings-v7.1.10")
 
+    /// Edits, reactions, forwarding, message info, and notes.
+    static let messageLines = load("messages-v7.1.10")
+    /// Photos and files, sent, received, and cancelled.
+    static let fileLines = load("files-v7.1.10")
+
     private static func load(_ name: String) -> [Line] {
         let url = Bundle.module.url(
             forResource: name, withExtension: "jsonl", subdirectory: "Fixtures")!
@@ -53,6 +58,19 @@ enum Fixture {
         return (last ? matches.last : matches.first)!.json
     }
 
+    static func message(_ prefix: String, last: Bool = false) -> Data {
+        pick(messageLines, prefix, last)
+    }
+
+    static func file(_ prefix: String, last: Bool = false) -> Data {
+        pick(fileLines, prefix, last)
+    }
+
+    private static func pick(_ lines: [Line], _ prefix: String, _ last: Bool) -> Data {
+        let matches = lines.filter { $0.command?.hasPrefix(prefix) == true }
+        return (last ? matches.last : matches.first)!.json
+    }
+
     static func event(_ tag: String, who: String? = nil) -> ChatEvent {
         let line = lines.first {
             $0.command == nil && $0.tag == tag && (who == nil || $0.who == who)
@@ -75,6 +93,26 @@ func message(
         id: id, body: .text(text), isOutgoing: outgoing,
         sentAt: Date(timeIntervalSince1970: 1_000 + Double(id)), delivery: delivery,
         isUnread: unread)
+}
+
+func staged(_ name: String, photo: Bool = false) -> StagedFile {
+    StagedFile(
+        source: FileSource(name: name, key: "k", nonce: "n"),
+        kind: photo ? .photo(preview: "data:image/jpg;base64,AAAA") : .file, size: 1)
+}
+
+func attachment(
+    _ id: Int64, _ kind: Message.Attachment = .photo, _ transfer: MessageFile.Transfer = .done,
+    size: Int64 = 9, outgoing: Bool = false, preview: Data? = nil
+) -> Message {
+    var message = message(id, outgoing: outgoing)
+    message.body = .attachment(kind, caption: "")
+    message.preview = preview
+    message.file = MessageFile(
+        id: id * 10, name: "a.jpg", size: size, isOutgoing: outgoing, transfer: transfer,
+        source: transfer == .done || outgoing
+            ? FileSource(name: "a.jpg", key: "k", nonce: "n") : nil)
+    return message
 }
 
 func entry(_ chat: Conversation, _ message: Message) -> ChatEntry {

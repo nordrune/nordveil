@@ -27,9 +27,17 @@ public enum WireCommand: Equatable, Sendable {
 
     case chats(user: Int64)
     case chat(ConversationRef, before: Int64?, count: Int)
-    case send(ConversationRef, text: String, quoting: Int64?)
+    case send(ConversationRef, text: String, quoting: Int64?, file: StagedFile? = nil)
+    case updateMessage(ConversationRef, id: Int64, text: String)
+    case react(ConversationRef, id: Int64, emoji: String, Bool)
+    case reactionMembers(user: Int64, group: Int64, id: Int64, emoji: String)
+    case forward(to: ConversationRef, from: ConversationRef, ids: [Int64])
+    case messageInfo(ConversationRef, id: Int64)
+    case receiveFile(Int64, approvesServers: Bool)
+    case cancelFile(Int64)
     case deleteMessages(ConversationRef, ids: [Int64], forEveryone: Bool)
     case markRead(ConversationRef)
+    case setUnread(ConversationRef, Bool)
     case deleteChat(ConversationRef)
     case clearChat(ConversationRef)
     case setChatSettings(ConversationRef, JSONValue)
@@ -125,13 +133,29 @@ public enum WireCommand: Equatable, Sendable {
         case .chat(let ref, nil, let count): "/_get chat \(ref.id) count=\(count)"
         case .chat(let ref, let before?, let count):
             "/_get chat \(ref.id) before=\(before) count=\(count)"
-        case .send(let ref, let text, let quoting):
-            "/_send \(ref.id) live=off ttl=default sign=off json "
-                + Self.json([ComposedMessage(quotedItemId: quoting, msgContent: .init(text: text))])
+        case .send(let ref, let text, let quoting, let file):
+            (ref.isNotes
+                ? "/_create \(ref.id) json "
+                : "/_send \(ref.id) live=off ttl=default sign=off json ")
+                + Self.json([ComposedMessage(text: text, quoting: quoting, file: file)])
+        case .updateMessage(let ref, let id, let text):
+            "/_update item \(ref.id) \(id) live=off json "
+                + Self.json(UpdatedMessage(msgContent: .init(text: text)))
+        case .react(let ref, let id, let emoji, let on):
+            "/_reaction \(ref.id) \(id) \(Self.onOff(on)) \(Self.json(EmojiReaction(emoji: emoji)))"
+        case .reactionMembers(let user, let group, let id, let emoji):
+            "/_reaction members \(user) #\(group) \(id) \(Self.json(EmojiReaction(emoji: emoji)))"
+        case .forward(let target, let source, let ids):
+            "/_forward \(target.id) \(source.id) \(Self.list(ids)) ttl=default"
+        case .messageInfo(let ref, let id): "/_get item info \(ref.id) \(id)"
+        case .receiveFile(let id, let approves):
+            "/freceive \(id) approved_relays=\(Self.onOff(approves)) encrypt=on"
+        case .cancelFile(let id): "/fcancel \(id)"
         case .deleteMessages(let ref, let ids, let forEveryone):
-            "/_delete item \(ref.id) \(ids.map(String.init).joined(separator: ",")) "
+            "/_delete item \(ref.id) \(Self.list(ids)) "
                 + (forEveryone ? "broadcast" : "internal")
         case .markRead(let ref): "/_read chat \(ref.id)"
+        case .setUnread(let ref, let on): "/_unread chat \(ref.id) \(Self.onOff(on))"
         case .deleteChat(let ref): "/_delete \(ref.id) full notify=on"
         case .clearChat(let ref): "/_clear chat \(ref.id)"
         case .setChatSettings(let ref, let settings):
@@ -217,6 +241,10 @@ public enum WireCommand: Equatable, Sendable {
         }
     }
 
+    private static func list(_ ids: [Int64]) -> String {
+        ids.map(String.init).joined(separator: ",")
+    }
+
     private static func onOff(_ on: Bool) -> String { on ? "on" : "off" }
 
     private static func incognito(_ on: Bool) -> String { "incognito=\(onOff(on))" }
@@ -294,13 +322,40 @@ private struct GroupProfile: Encodable {
     let groupPreferences = Preferences(history: .init(enable: "on"))
 }
 
-private struct ComposedMessage: Encodable {
-    struct Content: Encodable {
-        let type = "text"
-        let text: String
-    }
+private struct MessageContent: Encodable {
+    let type: String
+    let text: String
+    let image: String?
 
+    init(text: String, file: StagedFile? = nil) {
+        self.text = text
+        switch file?.kind {
+        case nil: (type, image) = ("text", nil)
+        case .file: (type, image) = ("file", nil)
+        case .photo(let preview): (type, image) = ("image", preview)
+        }
+    }
+}
+
+private struct ComposedMessage: Encodable {
+    let fileSource: FileSource?
     let quotedItemId: Int64?
-    let msgContent: Content
+    let msgContent: MessageContent
     let mentions: [String: Int64] = [:]
+
+    init(text: String, quoting: Int64?, file: StagedFile?) {
+        fileSource = file?.source
+        quotedItemId = quoting
+        msgContent = MessageContent(text: text, file: file)
+    }
+}
+
+private struct UpdatedMessage: Encodable {
+    let msgContent: MessageContent
+    let mentions: [String: Int64] = [:]
+}
+
+private struct EmojiReaction: Encodable {
+    let type = "emoji"
+    let emoji: String
 }

@@ -91,6 +91,28 @@ struct CoreStorage {
         CorePaths(files: path("files"), temporary: path("temp"), assets: path("assets"))
     }
 
+    /// Nil for anything but a plain name, so a record can never point outside the folder.
+    func file(named name: String) -> URL? {
+        guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { return nil }
+        return root.appending(path: "files").appending(path: name)
+    }
+
+    /// An empty file under `name` or the next free one, so two attachments never share a name.
+    func reserveFile(named name: String) throws -> URL {
+        let folder = root.appending(path: "files")
+        let free = FileName.unique(FileName.safe(name)) {
+            FileManager.default.fileExists(
+                atPath: folder.appending(path: $0).path(percentEncoded: false))
+        }
+        let file = folder.appending(path: free)
+        guard
+            FileManager.default.createFile(
+                atPath: file.path(percentEncoded: false), contents: nil, attributes: Self.protection
+            )
+        else { throw CocoaError(.fileWriteUnknown) }
+        return file
+    }
+
     /// Files inherit the folder's protection. This also covers ones made before it was set.
     func protect() throws {
         let names = try FileManager.default.contentsOfDirectory(
@@ -99,6 +121,9 @@ struct CoreStorage {
             try FileManager.default.setAttributes(Self.protection, ofItemAtPath: path(name))
         }
     }
+
+    /// Decrypted copies for the share sheet, readable only while the device is unlocked.
+    static let exportFolder = URL.temporaryDirectory.appending(path: "export")
 
     /// One backup at a time, outside the App Group.
     static let archiveFolder = URL.temporaryDirectory.appending(path: "backup")

@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
+
+/// A decoded picture. This package has no image types, so the app passes in the decoder, and the
+/// model keeps what comes out. That way a purge drops it with everything else.
+public protocol DecodedPicture: AnyObject, Sendable {}
+
+/// Turns encoded bytes into a picture with no side longer than the given pixels. Runs off the main
+/// actor.
+public typealias DecodePicture = @Sendable (Data, Int) -> (any DecodedPicture)?
+
+/// The photo on the full screen, with the bytes to share.
+public struct OpenPhoto: Equatable, Sendable {
+    public let picture: any DecodedPicture
+    public let data: Data
+    public let name: String
+
+    public static func == (left: OpenPhoto, right: OpenPhoto) -> Bool {
+        left.picture === right.picture && left.name == right.name
+    }
+}
+
+/// A download that needs the user's word first.
+public struct FileApproval: Equatable, Sendable {
+    public let message: Message
+    public let hosts: [String]
+}
+
+/// Decoded pictures of the open chat. The oldest go first when there are too many.
+struct PictureShelf {
+    static let limit = 60
+    private(set) var pictures: [Message.ID: (picture: any DecodedPicture, isPreview: Bool)] = [:]
+    private var order: [Message.ID] = []
+
+    func needs(_ id: Message.ID, preview: Bool) -> Bool {
+        guard let known = pictures[id] else { return true }
+        return known.isPreview && !preview
+    }
+
+    mutating func add(_ picture: any DecodedPicture, for id: Message.ID, isPreview: Bool) {
+        guard needs(id, preview: isPreview) else { return }
+        pictures[id] = (picture, isPreview)
+        order.removeAll { $0 == id }
+        order.append(id)
+        if order.count > Self.limit { pictures[order.removeFirst()] = nil }
+    }
+}
+
+extension ShellModel {
+    static let bubblePixels = 1_200
+    /// Longest side of a photo on the full screen, and of one that has to be converted.
+    public nonisolated static let screenPixels = 4_096
+
+    // MARK: Composer
+
+    /// Encrypts a picked photo and keeps it in the composer. `read` gets the bytes from the picker.
+    public func attachPhoto(_ read: @escaping @Sendable () async throws -> Data) async {
+        await stage { try await self.backend.stagePhoto(read()) }
+    }
+
+    public func attachFile(at url: URL) async {
+        await stage { try await self.backend.stageFile(at: url) }
+    }
+
+    private func stage(_ work: @escaping () async throws -> StagedFile) async {
+        guard selected?.canSend == true, selected?.canSendFiles == true, !isStaging else { return }
+        discardAttachment()
+        editTarget = nil
+        isStaging = true
+        let generation = attachmentGeneration
+        await perform("Could not attach this") {
+            let result: Result<StagedFile, any Error>
+            do { result = .success(try await work()) } catch { result = .failure(error) }
+            var picture: (any DecodedPicture)?
+            if let preview = try? result.get().preview {
+                picture = await self.decoded(preview, Self.bubblePixels)
+            }
+            guard generation == self.attachmentGeneration else {
+                if case .success(let late) = result { await self.backend.discard(late) }
+                throw CancellationError()
+            }
+            self.isStaging = false
+            self.attachment = try result.get()
+            self.attachmentPicture = picture
+        }
+    }
+
+    /// Also outdates one that is still being encrypted. The core owns a file that is being sent.
+    public func discardAttachment() {
+        attachmentGeneration += 1
+        isStaging = false
+        if let attachment, attachment != sendingAttachment {
+            Task { [backend] in await backend.discard(attachment) }
+        }
+        (attachment, attachmentPicture) = (nil, nil)
+    }
+
+    // MARK: Transfers
+
+    /// Asks first when the file is on servers the user never chose.
+    public func receive(_ message: Message, approvesServers: Bool = false) async {
+        guard let file = message.file, file.canReceive else { return }
+        await perform("Could not get the file") {
+            do {
+                self.apply(
+                    try await self.current {
+                        try await self.backend.receive(file.id, approvesServers: approvesServers)
+                    })
+            } catch ChatFailure.unknownFileServers(let hosts) {
+                self.approval = FileApproval(message: message, hosts: hosts)
+            }
+        }
+    }
+
+    public func cancelTransfer(_ message: Message) async {
+        guard let file = message.file, file.canCancel else { return }
+        await perform("Could not cancel") {
+            let entry = try await self.current { try await self.backend.cancel(file.id) }
+            if let entry { self.apply(entry) }
+        }
+    }
+
+    /// The one thing a tap on an attachment does.
+    public func open(_ message: Message) async {
+        guard let file = message.file else { return }
+        if file.source != nil {
+            let isPhoto = message.attachment == .photo && file.size <= MessageFile.photoLimit
+            sheet = isPhoto ? .photo(message.id) : .file(message.id)
+        } else if file.canReceive {
+            await receive(message)
+        } else if file.canCancel {
+            await cancelTransfer(message)
+        }
+    }
+
+    // MARK: Pictures
+
+    public func picture(for id: Message.ID) -> (any DecodedPicture)? { shelf.pictures[id]?.picture }
+
+    /// The small picture at once, and the photo itself when it is on this device.
+    public func loadPicture(for message: Message) async {
+        if let preview = message.preview, shelf.needs(message.id, preview: true) {
+            await shelve(message.id, isPreview: true) { preview }
+        }
+        guard message.attachment == .photo, let file = message.file, let source = file.source,
+            file.size <= MessageFile.photoLimit, shelf.needs(message.id, preview: false)
+        else { return }
+        await shelve(message.id, isPreview: false) {
+            try await self.backend.contents(of: source)
+        }
+    }
+
+    private func shelve(
+        _ id: Message.ID, isPreview: Bool, _ read: @escaping () async throws -> Data
+    ) async {
+        let chat = selection
+        await perform(nil) {
+            let picture = try await self.current {
+                await self.decoded(try await read(), Self.bubblePixels)
+            }
+            guard let picture, chat == self.selection else { return }
+            self.shelf.add(picture, for: id, isPreview: isPreview)
+        }
+    }
+
+    private func decoded(_ data: Data, _ pixels: Int) async -> (any DecodedPicture)? {
+        await Task.detached(priority: .userInitiated) { [decode] in decode(data, pixels) }.value
+    }
+
+    private func openFile(_ id: Message.ID) throws -> (file: MessageFile, source: FileSource) {
+        guard let file = thread?.messages.first(where: { $0.id == id })?.file,
+            let source = file.source
+        else { throw ChatFailure.notFound }
+        return (file, source)
+    }
+
+    public func loadPhoto(_ id: Message.ID) async {
+        await perform("Could not open the photo") {
+            let (file, source) = try self.openFile(id)
+            let photo = try await self.currentSheet {
+                let data = try await self.backend.contents(of: source)
+                return await self.decoded(data, Self.screenPixels).map {
+                    OpenPhoto(picture: $0, data: data, name: FileName.safe(file.name))
+                }
+            }
+            guard let photo else { throw ChatFailure.unreadableFile }
+            self.content.photo = photo
+        }
+    }
+
+    /// Decrypts a copy for other apps to read. It is deleted with the sheet.
+    public func loadFile(_ id: Message.ID) async {
+        let generation = sheetGeneration
+        await perform("Could not open the file") {
+            let (file, source) = try self.openFile(id)
+            let copy = try await self.backend.export(source, name: file.name)
+            guard generation == self.sheetGeneration else {
+                await self.backend.removeExport(copy)
+                throw CancellationError()
+            }
+            self.content.file = copy
+        }
+    }
+}

@@ -12,6 +12,14 @@ public enum Space {
     public static let control: CGFloat = 40
 }
 
+/// Longest sides of a photo.
+public enum PhotoSize {
+    public static let bubbleWidth: CGFloat = 260
+    public static let bubbleHeight: CGFloat = 320
+    /// In the composer.
+    public static let staged: CGFloat = 56
+}
+
 public enum Radius {
     public static let field: CGFloat = 10
     public static let card: CGFloat = 16

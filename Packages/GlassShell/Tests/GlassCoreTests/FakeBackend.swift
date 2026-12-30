@@ -26,6 +26,10 @@ actor FakeBackend: ChatBackend {
         case page(String, Int64?)
         case send(String, String, Int64?)
         case markRead(String)
+        case attach
+        /// The name of the staged file.
+        case discard(String)
+        case removeExport
         case remove(String)
         case accept(String, incognito: Bool)
         case connect(incognito: Bool)
@@ -51,6 +55,8 @@ actor FakeBackend: ChatBackend {
     private var holds: [Call: Hold] = [:]
     private var sent: [ChatEntry] = []
     private var accepted: Conversation?
+    private var updated: ChatEntry?
+    private(set) var approvals: [Bool] = []
 
     init(
         conversations: [Conversation] = [],
@@ -72,6 +78,8 @@ actor FakeBackend: ChatBackend {
     func set(conversations: [Conversation]) { list = conversations }
     func set(page: MessagePage, before cursor: Int64? = nil) { pages[cursor] = page }
     func set(sent: [ChatEntry]) { self.sent = sent }
+    /// The answer to edits, reactions, and file commands.
+    func set(updated: ChatEntry?) { self.updated = updated }
     func set(accepted: Conversation) { self.accepted = accepted }
     func add(profile: ChatProfile) { users.append(profile) }
     func set(contact: ContactDetails) { details = contact }
@@ -119,11 +127,65 @@ actor FakeBackend: ChatBackend {
                 hasOlder: false)
     }
 
-    func send(_ text: String, to ref: ConversationRef, quoting: Int64?) async throws -> [ChatEntry]
-    {
+    func send(
+        _ text: String, file: StagedFile?, to ref: ConversationRef, quoting: Int64?
+    ) async throws -> [ChatEntry] {
         try await record(.send(text, ref.id, quoting))
         return sent
     }
+    func update(_ id: Int64, in ref: ConversationRef, text: String) async throws -> ChatEntry? {
+        try await record(.change("update \(ref.id) \(id) \(text)"))
+        return updated
+    }
+    func react(
+        _ emoji: String, _ isOn: Bool, to id: Int64, in ref: ConversationRef
+    ) async throws -> ChatEntry? {
+        try await record(.change("react \(ref.id) \(id) \(emoji) \(isOn)"))
+        return updated
+    }
+    func forward(
+        _ ids: [Int64], from source: ConversationRef, to target: ConversationRef
+    ) async throws -> [ChatEntry] {
+        try await record(.change("forward \(ids) \(source.id) \(target.id)"))
+        return sent
+    }
+    func info(of id: Int64, in ref: ConversationRef) async throws -> MessageInfo {
+        try await read("info \(id)")
+        return MessageInfo(message: GlassCoreTests.message(id))
+    }
+    func setUnread(_ isUnread: Bool, _ ref: ConversationRef) async throws {
+        try await record(.change("unread \(ref.id) \(isUnread)"))
+    }
+
+    func stagePhoto(_ data: Data) async throws -> StagedFile {
+        try await record(.attach)
+        return staged("IMG.jpg", photo: true)
+    }
+    func stageFile(at url: URL) async throws -> StagedFile {
+        try await record(.attach)
+        return staged(url.lastPathComponent)
+    }
+    func discard(_ file: StagedFile) async { try? await record(.discard(file.name)) }
+    func receive(_ file: Int64, approvesServers: Bool) async throws -> ChatEntry {
+        approvals.append(approvesServers)
+        if !approvesServers { try await record(.change("receive \(file)")) }
+        guard let updated else { throw ChatFailure.fileGone }
+        return updated
+    }
+    func cancel(_ file: Int64) async throws -> ChatEntry? {
+        try await record(.change("cancel \(file)"))
+        return updated
+    }
+    func contents(of source: FileSource) async throws -> Data {
+        try await read("contents")
+        return Data(source.filePath.utf8)
+    }
+    func export(_ source: FileSource, name: String) async throws -> URL {
+        try await read("export")
+        return URL(filePath: "/tmp/\(name)")
+    }
+    func removeExport(_ file: URL) async { try? await record(.removeExport) }
+    func removeExports() async {}
 
     func delete(
         _ ids: [Int64], in ref: ConversationRef, forEveryone: Bool
@@ -315,11 +377,12 @@ extension FakeBackend {
 extension ShellModel {
     convenience init(
         backend: any ChatBackend, requiresAuthentication: Bool = false,
-        authenticate: @escaping Authenticate = { true }
+        authenticate: @escaping Authenticate = { true },
+        decode: @escaping DecodePicture = { _, _ in nil }
     ) {
         self.init(
             isCoreLinked: true, requiresAuthentication: requiresAuthentication, backend: backend,
-            authenticate: authenticate)
+            authenticate: authenticate, decode: decode)
     }
 
     /// Waits for work the model started on its own, and fails the test instead of hanging. Checks

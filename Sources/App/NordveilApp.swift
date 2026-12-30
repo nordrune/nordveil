@@ -39,6 +39,7 @@ struct NordveilApp: App {
                 incognitoByDefault: defaults.bool(forKey: Self.incognitoKey),
                 backend: backend,
                 authenticate: DeviceOwner.authenticate,
+                decode: ImagePicture.decode,
                 waitForCore: { [activity] in await activity?.settled() }
             ))
     }

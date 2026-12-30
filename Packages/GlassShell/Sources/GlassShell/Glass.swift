@@ -21,6 +21,15 @@
             glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
         }
 
+        /// One choice in a floating row. Group the row in one `GlassEffectContainer`.
+        public func shellGlassPill(isSelected: Bool) -> some View {
+            glassEffect(
+                isSelected
+                    ? .regular.tint(.accentColor.opacity(GlassTint.selected)).interactive()
+                    : .regular.interactive(),
+                in: .capsule)
+        }
+
         /// Lets content dissolve under the top controls instead of meeting an opaque bar.
         public func shellSoftTopEdge() -> some View {
             scrollEdgeEffectStyle(.soft, for: .top)

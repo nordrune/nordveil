@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#if canImport(SwiftUI)
+    import GlassCore
+    import SwiftUI
+
+    /// A photo or a file card inside a bubble. One tap gets it, stops it, or opens it.
+    struct AttachmentView: View {
+        let model: ShellModel
+        let message: Message
+        let attachment: Message.Attachment
+
+        var body: some View {
+            Button {
+                Task { await model.open(message) }
+            } label: {
+                if message.preview != nil || model.picture(for: message.id) != nil {
+                    PhotoTile(model: model, message: message, attachment: attachment)
+                } else {
+                    FileCard(attachment: attachment, file: message.file)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .accessibilityHint(hint)
+            .accessibilityIdentifier("attachment.\(message.id)")
+            .task(id: message.file?.source) { await model.loadPicture(for: message) }
+        }
+
+        private var label: String {
+            [attachment.label, message.file?.detail].compactMap(\.self).joined(separator: ", ")
+        }
+
+        private var hint: String {
+            guard let file = message.file else { return "" }
+            return file.source != nil
+                ? "Opens it" : file.canReceive ? "Downloads it" : file.canCancel ? "Cancels it" : ""
+        }
+    }
+
+    private struct PhotoTile: View {
+        let model: ShellModel
+        let message: Message
+        let attachment: Message.Attachment
+
+        var body: some View {
+            Color.clear
+                .aspectRatio(aspect, contentMode: .fit)
+                .frame(maxWidth: PhotoSize.bubbleWidth, maxHeight: PhotoSize.bubbleHeight)
+                .overlay {
+                    if let picture = model.picture(for: message.id) {
+                        PictureImage(picture: picture).scaledToFill()
+                    }
+                }
+                .clipShape(.rect(cornerRadius: Radius.field))
+                .overlay { badge }
+                .overlay(alignment: .bottomLeading) {
+                    if let file = message.file, file.transfer != .done {
+                        Text(file.detail)
+                            .font(.caption2.monospacedDigit())
+                            .padding(.horizontal, Space.sm)
+                            .padding(.vertical, Space.xxs)
+                            .background(.black.opacity(Self.scrim), in: .capsule)
+                            .padding(Space.sm)
+                    }
+                }
+                .contentShape(.rect)
+        }
+
+        /// Dark enough to read white symbols on any photo.
+        private static let scrim = 0.6
+
+        private var aspect: CGFloat {
+            min(2, max(0.5, message.preview.flatMap(ImagePicture.aspect) ?? 1))
+        }
+
+        @ViewBuilder
+        private var badge: some View {
+            if let file = message.file, file.source == nil {
+                TransferSymbol(file: file, idle: attachment.symbol)
+                    .background(.black.opacity(Self.scrim), in: .circle)
+            } else if attachment == .video {
+                Image(systemName: "play.fill")
+                    .frame(width: Space.control, height: Space.control)
+                    .background(.black.opacity(Self.scrim), in: .circle)
+            }
+        }
+    }
+
+    private struct FileCard: View {
+        let attachment: Message.Attachment
+        let file: MessageFile?
+
+        var body: some View {
+            HStack(spacing: Space.md) {
+                if let file {
+                    TransferSymbol(file: file, idle: attachment.symbol)
+                        .background(.quaternary, in: .circle)
+                } else {
+                    Image(systemName: attachment.symbol)
+                }
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    Text(attachment.label).lineLimit(2).truncationMode(.middle)
+                    if let file {
+                        Text(file.detail).font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.vertical, Space.xxs)
+            .contentShape(.rect)
+        }
+    }
+
+    /// What a tap does now, with a ring for the progress.
+    private struct TransferSymbol: View {
+        let file: MessageFile
+        let idle: String
+
+        var body: some View {
+            Image(systemName: symbol)
+                .font(.callout.weight(.semibold))
+                .frame(width: Space.control, height: Space.control)
+                .overlay {
+                    if let progress = file.progress {
+                        Circle()
+                            .trim(from: 0, to: progress)
+                            .stroke(.tint, lineWidth: Space.xxs)
+                            .rotationEffect(.degrees(-90))
+                            .animation(.linear, value: progress)
+                    }
+                }
+        }
+
+        private var symbol: String {
+            if file.source != nil { return idle }
+            return switch file.transfer {
+            case .offered: file.isRefused ? "nosign" : "arrow.down"
+            case .waiting, .moving: "xmark"
+            case .done: idle
+            case .cancelled, .failed: "exclamationmark"
+            }
+        }
+    }
+
+    /// Reactions under a bubble. They are content, so they have no glass.
+    struct ReactionBar: View {
+        let message: Message
+        /// Empty where the user cannot react.
+        let choices: [String]
+        let toggle: (String) -> Void
+
+        var body: some View {
+            HStack(spacing: Space.xs) {
+                ForEach(message.reactions) { reaction in
+                    Button {
+                        toggle(reaction.emoji)
+                    } label: {
+                        HStack(spacing: Space.xs) {
+                            Text(Reaction.label(reaction.emoji))
+                            if reaction.count > 1 {
+                                Text(reaction.count, format: .number).monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .font(.caption)
+                        .padding(.horizontal, Space.sm)
+                        .padding(.vertical, Space.xs)
+                        .background(
+                            reaction.isMine
+                                ? AnyShapeStyle(.tint.opacity(GlassTint.bubble))
+                                : AnyShapeStyle(.quaternary),
+                            in: .capsule
+                        )
+                        .contentShape(.capsule.inset(by: -Space.sm))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!choices.contains(reaction.emoji))
+                    .accessibilityLabel("\(Reaction.label(reaction.emoji)), \(reaction.count)")
+                    .accessibilityAddTraits(reaction.isMine ? .isSelected : [])
+                    .accessibilityIdentifier("reaction.\(message.id).\(reaction.emoji)")
+                }
+            }
+        }
+    }
+#endif

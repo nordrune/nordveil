@@ -4,7 +4,7 @@ import Foundation
 public struct Message: Identifiable, Equatable, Sendable {
     public enum Body: Equatable, Sendable {
         case text(String)
-        /// Media this app does not open yet, with its caption.
+        /// A photo or another file, with its caption.
         case attachment(Attachment, caption: String)
         /// A line from the core, such as a member joining.
         case notice(String)
@@ -69,6 +69,15 @@ public struct Message: Identifiable, Equatable, Sendable {
     public var isEdited: Bool
     public var isDeleted: Bool
     public var canDeleteForEveryone: Bool
+    /// Our own plain text, while the core still accepts a new version.
+    public var isEditable: Bool
+    public var isForwarded: Bool
+    /// The other side has it under the same ID, which reactions need.
+    public var isShared: Bool
+    public var reactions: [Reaction]
+    public var file: MessageFile?
+    /// The small picture inside the message, encoded.
+    public var preview: Data?
 
     public init(
         id: Int64,
@@ -81,7 +90,13 @@ public struct Message: Identifiable, Equatable, Sendable {
         isUnread: Bool = false,
         isEdited: Bool = false,
         isDeleted: Bool = false,
-        canDeleteForEveryone: Bool = false
+        canDeleteForEveryone: Bool = false,
+        isEditable: Bool = false,
+        isForwarded: Bool = false,
+        isShared: Bool = false,
+        reactions: [Reaction] = [],
+        file: MessageFile? = nil,
+        preview: Data? = nil
     ) {
         self.id = id
         self.body = body
@@ -94,6 +109,16 @@ public struct Message: Identifiable, Equatable, Sendable {
         self.isEdited = isEdited
         self.isDeleted = isDeleted
         self.canDeleteForEveryone = canDeleteForEveryone
+        self.isEditable = isEditable
+        self.isForwarded = isForwarded
+        self.isShared = isShared
+        self.reactions = reactions
+        self.file = file
+        self.preview = preview
+    }
+
+    public var attachment: Attachment? {
+        if case .attachment(let attachment, _) = body { attachment } else { nil }
     }
 
     /// Text to copy or quote. Nil when there is nothing a person wrote.
@@ -112,8 +137,6 @@ public struct Message: Identifiable, Equatable, Sendable {
         }
     }
 
-    public var canReply: Bool { isBubble && !isDeleted }
-
     public var summary: String {
         if isDeleted { return "Deleted message" }
         let line =
@@ -126,13 +149,15 @@ public struct Message: Identifiable, Equatable, Sendable {
         return line
     }
 
-    /// Newer copy of the same message, without letting an older send status win.
+    /// Newer copy of the same message, without letting an older send or file status win.
     public func replacing(_ old: Message) -> Message {
-        guard let new = delivery, let previous = old.delivery, new != .failed,
-            previous.rawValue > new.rawValue, previous != .failed
-        else { return self }
         var next = self
-        next.delivery = previous
+        if let file, let previous = old.file { next.file = file.replacing(previous) }
+        if let new = delivery, let previous = old.delivery, new != .failed,
+            previous.rawValue > new.rawValue, previous != .failed
+        {
+            next.delivery = previous
+        }
         return next
     }
 }

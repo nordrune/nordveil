@@ -47,14 +47,14 @@
             return switch chat.ref {
             case .contact(let id): .contact(id)
             case .group(let id): .group(id)
-            case .pending, .request: nil
+            case .pending, .request, .notes: nil
             }
         }
     }
 
     private struct MessageList: View {
         @Environment(\.layoutMetrics) private var metrics
-        let model: ShellModel
+        @Bindable var model: ShellModel
 
         var body: some View {
             ScrollView {
@@ -88,38 +88,105 @@
                 if isNearTop { model.loadOlder() }
             }
             .privacySensitive()
+            .question(approvalTitle, isPresented: asksForApproval, model: model) {
+                if let approval = model.approval {
+                    Button("Download anyway") {
+                        Task { await model.receive(approval.message, approvesServers: true) }
+                    }
+                }
+            }
+        }
+
+        private var approvalTitle: String {
+            "This file is on servers you do not use: \((model.approval?.hosts ?? []).formatted()). "
+                + "They would see your IP address."
+        }
+
+        private var asksForApproval: Binding<Bool> {
+            Binding {
+                model.approval != nil
+            } set: { shown in
+                if !shown { model.approval = nil }
+            }
         }
 
         private func bubble(_ message: Message, showsSender: Bool) -> some View {
-            MessageBubble(message: message, showsSender: showsSender)
-                .equatable()
-                .contextMenu {
-                    if message.canReply, model.selected?.canSend == true {
-                        Button("Reply", systemImage: "arrowshape.turn.up.left") {
-                            model.replyTarget = message
-                        }
-                    }
-                    if let text = message.copyText {
-                        Button("Copy", systemImage: "doc.on.doc") { Clipboard.copy(text) }
-                    }
-                    Menu("Delete", systemImage: "trash") {
-                        Button("Delete for me", role: .destructive) {
-                            model.delete(message, forEveryone: false)
-                        }
-                        if message.isOutgoing, message.canDeleteForEveryone {
-                            Button("Delete for everyone", role: .destructive) {
-                                model.delete(message, forEveryone: true)
-                            }
-                        }
+            let actions = model.actions(for: message)
+            return VStack(
+                alignment: message.isOutgoing ? .trailing : .leading, spacing: Space.xs
+            ) {
+                MessageBubble(model: model, message: message, showsSender: showsSender)
+                    .equatable()
+                    .contextMenu { if let actions { menu(message, actions) } }
+                if !message.reactions.isEmpty, !message.isDeleted {
+                    ReactionBar(message: message, choices: actions?.reactions ?? []) {
+                        model.react($0, to: message)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: message.isOutgoing ? .trailing : .leading)
+            }
+            .frame(maxWidth: .infinity, alignment: message.isOutgoing ? .trailing : .leading)
+        }
+
+        @ViewBuilder
+        private func menu(_ message: Message, _ actions: MessageActions) -> some View {
+            if !actions.reactions.isEmpty {
+                ControlGroup {
+                    ForEach(actions.reactions, id: \.self) { emoji in
+                        Button(Reaction.label(emoji)) { model.react(emoji, to: message) }
+                            .menuActionDismissBehavior(.enabled)
+                            .accessibilityIdentifier("react.\(emoji)")
+                    }
+                }
+                .controlGroupStyle(.palette)
+            }
+            if actions.canReply {
+                Button("Reply", systemImage: "arrowshape.turn.up.left") { model.reply(to: message) }
+            }
+            if actions.canEdit {
+                Button("Edit", systemImage: "pencil") { model.beginEditing(message) }
+            }
+            if let text = message.copyText {
+                Button("Copy", systemImage: "doc.on.doc") { Clipboard.copy(text) }
+            }
+            if actions.canForward {
+                Button("Forward", systemImage: "arrowshape.turn.up.right") {
+                    model.sheet = .forward(message.id)
+                }
+            }
+            Button("Info", systemImage: "info.circle") { model.sheet = .message(message.id) }
+            if let file = message.file, file.canCancel {
+                Button(
+                    file.isOutgoing ? "Stop sending" : "Stop download", systemImage: "xmark",
+                    role: .destructive
+                ) {
+                    Task { await model.cancelTransfer(message) }
+                }
+            }
+            if actions.canDeleteForEveryone {
+                Menu("Delete", systemImage: "trash") {
+                    Button("Delete for me", role: .destructive) {
+                        model.delete(message, forEveryone: false)
+                    }
+                    Button("Delete for everyone", role: .destructive) {
+                        model.delete(message, forEveryone: true)
+                    }
+                }
+            } else {
+                Button("Delete", systemImage: "trash", role: .destructive) {
+                    model.delete(message, forEveryone: false)
+                }
+            }
         }
     }
 
     private struct MessageBubble: View, Equatable {
+        let model: ShellModel
         let message: Message
         let showsSender: Bool
+
+        nonisolated static func == (left: MessageBubble, right: MessageBubble) -> Bool {
+            left.message == right.message && left.showsSender == right.showsSender
+        }
 
         var body: some View {
             VStack(alignment: .leading, spacing: Space.xxs) {
@@ -129,6 +196,11 @@
                         .foregroundStyle(.tint)
                 }
                 VStack(alignment: .leading, spacing: Space.xs) {
+                    if message.isForwarded {
+                        Label("Forwarded", systemImage: "arrowshape.turn.up.right")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                     if let quote = message.quote, !message.isDeleted {
                         QuoteBar(sender: quote.sender, text: quote.text)
                     }
@@ -157,7 +229,7 @@
             } else {
                 switch message.body {
                 case .attachment(let attachment, let caption):
-                    Label(attachment.label, systemImage: attachment.symbol)
+                    AttachmentView(model: model, message: message, attachment: attachment)
                     if !caption.isEmpty { Text(Links.attributed(caption)) }
                 case .text(let text), .notice(let text), .setting(let text):
                     Text(Links.attributed(text))
@@ -192,7 +264,7 @@
             }
         }
 
-        fileprivate var label: String {
+        var label: String {
             switch self {
             case .sending: "Sending"
             case .sent: "Sent"

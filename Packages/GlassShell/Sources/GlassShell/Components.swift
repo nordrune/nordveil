@@ -279,6 +279,7 @@
             switch conversation.ref {
             case .group: "person.2.fill"
             case .pending: "link"
+            case .notes: "note.text"
             case .contact, .request: nil
             }
         }

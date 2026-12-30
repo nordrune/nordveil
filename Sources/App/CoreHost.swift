@@ -14,10 +14,18 @@ actor CoreHost: CoreLink {
     private var opening: Task<CorePaths, any Error>?
     /// Network status the core has not accepted yet, because the store was closed.
     private var unsentNetwork: NetworkInfo?
+    private let exports = TemporaryExports(
+        root: CoreStorage.exportFolder,
+        protection: [.protectionKey: FileProtectionType.complete])
 
     init(session: CoreSession) {
         self.session = session
         (events, output) = AsyncStream.makeStream()
+        // What was still being shared when the app ended.
+        Task {
+            await removeArchive()
+            await removeExports()
+        }
     }
 
     func open() async throws -> CorePaths {
@@ -78,9 +86,85 @@ actor CoreHost: CoreLink {
         try DatabaseKeychain.key(for: CoreStorage.prepare()).rawValue
     }
 
+    // MARK: Files
+
+    func storeFile(_ data: Data, name: String) async throws -> FileSource {
+        try await store(as: name) { [session] in try await session.writeFile(data, to: $0) }
+    }
+
+    func storeFile(from url: URL, limit: Int64) async throws -> (source: FileSource, size: Int64) {
+        let isScoped = url.startAccessingSecurityScopedResource()
+        defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
+        try await Self.download(url)
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true, let size = values.fileSize else {
+            throw ChatFailure.unreadableFile
+        }
+        guard size <= limit else { throw ChatFailure.fileTooLarge }
+        let source = try await store(as: url.lastPathComponent) { [session] in
+            try await session.encryptFile(from: url.path(percentEncoded: false), to: $0)
+        }
+        return (source, Int64(size))
+    }
+
+    /// Waits until a cloud provider has the file on this device. Blocks, so it runs elsewhere.
+    private static func download(_ url: URL) async throws {
+        try await Task.detached {
+            var problem: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: url, error: &problem) { _ in }
+            if let problem { throw problem }
+        }.value
+    }
+
+    private func store(
+        as name: String, _ encrypt: (String) async throws -> FileKey
+    ) async throws -> FileSource {
+        let file = try CoreStorage.prepare().reserveFile(named: name)
+        do {
+            let key = try await encrypt(file.path(percentEncoded: false))
+            return FileSource(name: file.lastPathComponent, key: key.key, nonce: key.nonce)
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
+    }
+
+    func removeFile(_ source: FileSource) {
+        guard let file = try? CoreStorage.prepare().file(named: source.filePath) else { return }
+        try? FileManager.default.removeItem(at: file)
+    }
+
+    func readFile(_ source: FileSource) async throws -> Data {
+        try await session.readFile(at: path(of: source), key: FileKey(source))
+    }
+
+    func exportFile(_ source: FileSource, name: String) async throws -> URL {
+        let path = try path(of: source)
+        return try await exports.make(name: name) { [session] copy in
+            try await session.decryptFile(
+                at: path, key: FileKey(source), to: copy.path(percentEncoded: false))
+        }
+    }
+
+    func removeExport(_ file: URL) async { await exports.remove(file) }
+    func removeExports() async { await exports.removeAll() }
+
+    func resizeImage(_ data: Data, limit: Int32) async throws -> Data {
+        try await session.resizeImage(data, limit: limit)
+    }
+
+    func imageURI(_ data: Data, limit: Int32) async throws -> String {
+        try await session.imageURI(data, limit: limit)
+    }
+
+    private func path(of source: FileSource) throws -> String {
+        guard let file = try CoreStorage.prepare().file(named: source.filePath) else {
+            throw ChatFailure.unreadableFile
+        }
+        return file.path(percentEncoded: false)
+    }
+
     private func openStore() async throws -> CorePaths {
-        // A backup that was still being shared when the app ended.
-        removeArchive()
         let storage = try CoreStorage.prepare()
         let key = try DatabaseKeychain.key(for: storage)
         try await session.open(
@@ -122,6 +206,12 @@ actor CoreHost: CoreLink {
             (try? await exchange(WireCommand.networkInfo(info).text)) != nil
         else { return }
         if unsentNetwork == info { unsentNetwork = nil }
+    }
+}
+
+extension FileKey {
+    fileprivate init(_ source: FileSource) {
+        self.init(key: source.cryptoArgs.fileKey, nonce: source.cryptoArgs.fileNonce)
     }
 }
 

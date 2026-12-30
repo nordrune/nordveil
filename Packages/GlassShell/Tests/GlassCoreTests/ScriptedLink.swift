@@ -72,6 +72,28 @@ actor ScriptedLink: CoreLink {
     func removeArchive() async { await log("archive remove") }
     func databasePassphrase() async throws -> String { "00ff" }
 
+    /// What `resizeImage` returns.
+    static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D])
+
+    func storeFile(_ data: Data, name: String) async throws -> FileSource {
+        await log("store \(data.count)")
+        return FileSource(name: name, key: "k", nonce: "n")
+    }
+    func storeFile(from url: URL, limit: Int64) async throws -> (source: FileSource, size: Int64) {
+        (FileSource(name: url.lastPathComponent, key: "k", nonce: "n"), 7)
+    }
+    func removeFile(_ source: FileSource) async { await log("remove \(source.filePath)") }
+    func readFile(_ source: FileSource) async throws -> Data { Data() }
+    func exportFile(_ source: FileSource, name: String) async throws -> URL {
+        URL(filePath: "/tmp/\(name)")
+    }
+    func removeExport(_ file: URL) async {}
+    func removeExports() async {}
+    func resizeImage(_ data: Data, limit: Int32) async throws -> Data { Self.png }
+    func imageURI(_ data: Data, limit: Int32) async throws -> String {
+        "data:image/jpg;base64,AAAA"
+    }
+
     func answer(_ prefix: String, with reply: Data) { replies.insert((prefix, reply), at: 0) }
 
     func exchange(_ command: String) async throws -> Data {

@@ -22,10 +22,11 @@ private func failure(_ json: Data) -> ChatFailure? {
     #expect(version.versionInfo.version == "7.1.7.0")
 }
 
-@Test func freshProfileShowsNoPresetCardsOrNotes() throws {
+@Test func freshProfileShowsOnlyNotes() throws {
     let reply = try WireReply.decode(ChatsReply.self, from: Fixture.reply("/_get chats", who: "B"))
     #expect(reply.chats.elements.count == 2)
-    #expect(reply.conversations.isEmpty)
+    #expect(reply.conversations.map(\.ref) == [.notes(1)])
+    #expect(reply.conversations[0].summary == "Only on this device")
 }
 
 @Test func listShowsContactAndPendingGroupInvitation() throws {

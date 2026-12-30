@@ -2,7 +2,9 @@
 import Foundation
 
 /// Everything the shell asks of a chat engine.
-public protocol ChatBackend: ProfileBackend, ContactBackend, GroupBackend, NetworkBackend {
+public protocol ChatBackend: MessageBackend, FileBackend, ProfileBackend, ContactBackend,
+    GroupBackend, NetworkBackend
+{
     /// Changes the engine reports on its own, for every profile. One consumer.
     var events: AsyncStream<CoreEvent> { get }
 
@@ -11,13 +13,6 @@ public protocol ChatBackend: ProfileBackend, ContactBackend, GroupBackend, Netwo
     func version() async throws -> String
 
     func conversations() async throws -> [Conversation]
-    func page(of ref: ConversationRef, before cursor: Int64?) async throws -> MessagePage
-    func send(_ text: String, to ref: ConversationRef, quoting: Int64?) async throws -> [ChatEntry]
-    func delete(
-        _ ids: [Int64], in ref: ConversationRef, forEveryone: Bool
-    ) async throws
-        -> [MessageRemoval]
-    func markRead(_ ref: ConversationRef) async throws
     func remove(_ conversation: Conversation) async throws
     func clear(_ ref: ConversationRef) async throws
     func set(_ settings: ChatSettings, for ref: ConversationRef) async throws
@@ -31,6 +26,45 @@ public protocol ChatBackend: ProfileBackend, ContactBackend, GroupBackend, Netwo
     func setIncognito(_ incognito: Bool, connection: Int64) async throws -> Conversation
     func offer(for link: ConnectLink) async throws -> ConnectOffer
     func connect(_ offer: ConnectOffer, incognito: Bool) async throws -> Conversation
+}
+
+public protocol MessageBackend: Sendable {
+    func page(of ref: ConversationRef, before cursor: Int64?) async throws -> MessagePage
+    func send(
+        _ text: String, file: StagedFile?, to ref: ConversationRef, quoting: Int64?
+    ) async throws -> [ChatEntry]
+    func update(_ id: Int64, in ref: ConversationRef, text: String) async throws -> ChatEntry?
+    func react(
+        _ emoji: String, _ isOn: Bool, to id: Int64, in ref: ConversationRef
+    ) async throws -> ChatEntry?
+    func forward(
+        _ ids: [Int64], from source: ConversationRef, to target: ConversationRef
+    ) async throws -> [ChatEntry]
+    func info(of id: Int64, in ref: ConversationRef) async throws -> MessageInfo
+    func delete(
+        _ ids: [Int64], in ref: ConversationRef, forEveryone: Bool
+    ) async throws
+        -> [MessageRemoval]
+    func markRead(_ ref: ConversationRef) async throws
+    /// The user's own mark. `markRead` leaves it in place.
+    func setUnread(_ isUnread: Bool, _ ref: ConversationRef) async throws
+}
+
+public protocol FileBackend: Sendable {
+    /// Shrinks and encrypts a photo for the next message.
+    func stagePhoto(_ data: Data) async throws -> StagedFile
+    func stageFile(at url: URL) async throws -> StagedFile
+    /// Deletes a staged file that was not sent.
+    func discard(_ file: StagedFile) async
+
+    func receive(_ file: Int64, approvesServers: Bool) async throws -> ChatEntry
+    func cancel(_ file: Int64) async throws -> ChatEntry?
+    /// Decrypts into memory only.
+    func contents(of source: FileSource) async throws -> Data
+    /// Decrypts into a temporary file for the viewer and the share sheet.
+    func export(_ source: FileSource, name: String) async throws -> URL
+    func removeExport(_ file: URL) async
+    func removeExports() async
 }
 
 /// The user's own profiles, and the address of the active one.

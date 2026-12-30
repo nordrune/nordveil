@@ -42,7 +42,7 @@ private struct EventReply: WireBody {
     private enum Shape {
         case newItems
         case updatedItems
-        case updatedItem
+        case item
         case deletions
         case contact(WireKey)
         case group(WireKey, connection: WireKey?)
@@ -55,7 +55,23 @@ private struct EventReply: WireBody {
     private static let shapes: [String: Shape] = [
         "newChatItems": .newItems,
         "chatItemsStatusesUpdated": .updatedItems,
-        "chatItemUpdated": .updatedItem,
+        "chatItemUpdated": .item,
+        "chatItemReaction": .item,
+        "rcvFileDescrReady": .item,
+        "rcvFileAccepted": .item,
+        "rcvFileStart": .item,
+        "rcvFileProgressXFTP": .item,
+        "rcvFileComplete": .item,
+        "rcvFileSndCancelled": .item,
+        "rcvFileWarning": .item,
+        "rcvFileError": .item,
+        "sndFileStart": .item,
+        "sndFileProgressXFTP": .item,
+        "sndFileComplete": .item,
+        "sndFileCompleteXFTP": .item,
+        "sndFileRcvCancelled": .item,
+        "sndFileWarning": .item,
+        "sndFileError": .item,
         "chatItemsDeleted": .deletions,
         "groupChatItemsDeleted": .groupItemsDeleted,
         "contactConnecting": .contact("contact"),
@@ -104,9 +120,8 @@ private struct EventReply: WireBody {
             event = .newMessages(try ItemsReply(from: decoder).entries)
         case .updatedItems:
             event = .updatedMessages(try ItemsReply(from: decoder).entries)
-        case .updatedItem:
-            let item: WireEntry = try fields.value("chatItem")
-            event = .updatedMessages([item.entry].compactMap(\.self))
+        case .item:
+            event = try ItemReply(from: decoder).entry.map { .updatedMessages([$0]) } ?? .other
         case .deletions:
             event = .removedMessages(try DeletionsReply(from: decoder).removals)
         case .contact(let key):
