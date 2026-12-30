@@ -486,17 +486,30 @@
         private struct VideoPlayerView: UIViewControllerRepresentable {
             let file: URL
 
+            @MainActor
+            final class Coordinator {
+                /// Our turn with the audio session, while we have it.
+                var turn: Int?
+            }
+
+            func makeCoordinator() -> Coordinator { Coordinator() }
+
             func makeUIViewController(context: Context) -> AVPlayerViewController {
                 let controller = AVPlayerViewController()
                 controller.player = AVPlayer(
                     playerItem: AVPlayerItem(asset: VideoReader.local(file)))
                 // A floating picture would stay on the screen after the chat is covered.
                 controller.allowsPictureInPicturePlayback = false
-                Task { [weak controller] in
+                Task { [weak controller, coordinator = context.coordinator] in
                     // There is no player any more when the screen was closed meanwhile.
                     guard controller?.player != nil else { return }
-                    try? await AudioSession.use(.playback, mode: .moviePlayback, options: [])
-                    controller?.player?.play()
+                    let turn = try? await AudioSession.use(
+                        .playback, mode: .moviePlayback, options: [])
+                    guard let player = controller?.player else {
+                        return AudioSession.release(turn)
+                    }
+                    coordinator.turn = turn
+                    player.play()
                 }
                 return controller
             }
@@ -504,11 +517,11 @@
             func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {}
 
             static func dismantleUIViewController(
-                _ controller: AVPlayerViewController, coordinator: ()
+                _ controller: AVPlayerViewController, coordinator: Coordinator
             ) {
                 controller.player?.pause()
                 controller.player = nil
-                AudioSession.release()
+                AudioSession.release(coordinator.turn)
             }
         }
     #endif

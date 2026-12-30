@@ -484,9 +484,8 @@
 
         /// Leaves the audio alone when a voice message has it by now.
         private func releaseSound() {
-            guard let soundTurn else { return }
-            self.soundTurn = nil
-            if soundTurn == AudioSession.turn { AudioSession.release() }
+            AudioSession.release(soundTurn)
+            soundTurn = nil
         }
 
         func setZoom(_ value: Double) {

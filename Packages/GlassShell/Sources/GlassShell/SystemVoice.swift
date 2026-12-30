@@ -22,7 +22,7 @@ public enum SystemVoice {
     enum AudioSession {
         private static let queue = DispatchQueue(label: "audio.session", qos: .userInitiated)
         /// Changes with every `use`. Whoever releases late checks that nobody came after.
-        @MainActor private(set) static var turn = 0
+        @MainActor private static var turn = 0
 
         /// On the main actor like its callers, so it takes its place in the queue when it is called
         /// and a later `release` stays behind it. Returns the turn it took, because `turn` may have
@@ -46,6 +46,12 @@ public enum SystemVoice {
                 }
             }
             return claimed
+        }
+
+        /// Leaves the audio alone when someone else has it by now. Nil had no turn.
+        @MainActor
+        static func release(_ turn: Int?) {
+            if let turn, turn == self.turn { release() }
         }
 
         /// Music of other apps goes on.
