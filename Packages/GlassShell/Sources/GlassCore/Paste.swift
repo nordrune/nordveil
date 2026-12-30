@@ -151,7 +151,7 @@ public enum PasteRule {
     /// the user copied. `own` are the folders of this app.
     public static func isForeign(_ file: URL, own: [URL]) -> Bool {
         func parts(_ url: URL) -> [String] {
-            let parts = url.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+            let parts = url.resolvingSymlinksInPath().standardizedFileURL.pathComponents
             return parts.starts(with: ["/", "private"]) ? ["/"] + parts.dropFirst(2) : parts
         }
         let place = parts(file)
@@ -175,7 +175,11 @@ public final class PasteLoad<Value: Sendable>: Sendable {
         let load = PasteLoad()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                load.state.withLock { $0.continuation = continuation }
+                let isTooLate = load.state.withLock { state in
+                    if !state.isCancelled { state.continuation = continuation }
+                    return state.isCancelled
+                }
+                if isTooLate { return continuation.resume(throwing: CancellationError()) }
                 let progress = start(load)
                 let isCancelled = load.state.withLock { state in
                     state.progress = progress

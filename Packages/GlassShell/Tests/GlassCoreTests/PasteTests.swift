@@ -137,7 +137,26 @@ private let json = PasteType(
         #expect(PasteRule.isForeign(try #require(URL(string: link)), own: own) == isForeign)
     }
 
-    enum GivenUp: CaseIterable { case whileStarting, whileLoading }
+    /// The system follows a link before it goes up, so `..` can lead from a shared folder into ours.
+    @Test func ownFileBehindALinkIsNotRead() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let own = root.appending(path: "own")
+        let shared = root.appending(path: "shared")
+        for folder in [own.appending(path: "core"), shared] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        for folder in [own, shared] {
+            try Data([1]).write(to: folder.appending(path: "chat_chat.db"))
+        }
+        try FileManager.default.createSymbolicLink(
+            at: shared.appending(path: "link"), withDestinationURL: own.appending(path: "core"))
+        let link = URL(filePath: shared.path + "/link/../chat_chat.db")
+        #expect(!PasteRule.isForeign(link, own: [own]))
+        #expect(PasteRule.isForeign(shared.appending(path: "chat_chat.db"), own: [own]))
+    }
+
+    enum GivenUp: CaseIterable { case beforeStarting, whileStarting, whileLoading }
 
     @MainActor
     @Test(arguments: GivenUp.allCases)
@@ -146,17 +165,23 @@ private let json = PasteType(
         let copies = Mutex(0)
         let started = Mutex<PasteLoad<Void>?>(nil)
         let reading = Task { @MainActor in
+            if when == .beforeStarting { withUnsafeCurrentTask { $0?.cancel() } }
             try await PasteLoad<Void>.value { load in
                 started.withLock { $0 = load }
-                if when == .whileStarting { withUnsafeCurrentTask { $0?.cancel() } }
+                switch when {
+                case .beforeStarting: load.answer { copies.withLock { $0 += 1 } }
+                case .whileStarting: withUnsafeCurrentTask { $0?.cancel() }
+                case .whileLoading: break
+                }
                 return progress
             }
         }
-        while started.withLock({ $0 == nil }) { await Task.yield() }
+        while when != .beforeStarting, started.withLock({ $0 == nil }) { await Task.yield() }
         reading.cancel()
         started.withLock(\.self)?.answer { copies.withLock { $0 += 1 } }
         await #expect(throws: CancellationError.self) { try await reading.value }
-        #expect(progress.isCancelled && copies.withLock(\.self) == 0)
+        #expect(copies.withLock(\.self) == 0)
+        #expect(progress.isCancelled == (when != .beforeStarting), "Never started when too late")
     }
 
     @Test func secondAnswerIsIgnored() async throws {

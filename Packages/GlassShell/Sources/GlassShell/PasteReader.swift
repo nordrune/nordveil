@@ -69,14 +69,15 @@
 
         @MainActor
         private static func linkedFile(from provider: NSItemProvider) async throws -> URL {
-            try await PasteLoad.value { load in
+            let link = try await PasteLoad.value { load in
                 provider.loadObject(ofClass: URL.self) { @Sendable link, error in
                     load.answer {
                         guard let link else { throw error ?? ChatFailure.unreadableFile }
-                        return try copy(link)
+                        return link
                     }
                 }
             }
+            return try await copy(link)
         }
 
         /// The databases and attachments are in the App Group, outside the home folder.
@@ -89,24 +90,35 @@
                 + (shared.map { [$0] } ?? [])
         }
 
-        /// Links inside a folder of another app resolve only while it is open to this one.
-        private static func copy(_ link: URL) throws -> URL {
-            let isScoped = link.startAccessingSecurityScopedResource()
-            defer { if isScoped { link.stopAccessingSecurityScopedResource() } }
+        /// The coordinator blocks its thread while a cloud provider fetches the file, until the paste
+        /// is given up. Links inside a folder of another app resolve only while it is open to this one.
+        @MainActor
+        private static func copy(_ link: URL) async throws -> URL {
             let own = ownFolders
-            guard PasteRule.isForeign(link, own: own) else { throw ChatFailure.unreadableFile }
-            var result: Result<URL, any Error>?
-            var problem: NSError?
-            NSFileCoordinator().coordinate(readingItemAt: link, error: &problem) { file in
-                result = Result {
-                    guard PasteRule.isForeign(file, own: own),
-                        try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
-                    else { throw ChatFailure.unreadableFile }
-                    return try Captures.keep(file, name: file.lastPathComponent)
+            // Apple lets any thread cancel a coordinator.
+            nonisolated(unsafe) let coordinator = NSFileCoordinator()
+            return try await PasteLoad.value { load in
+                let progress = Progress(totalUnitCount: 1)
+                progress.cancellationHandler = { coordinator.cancel() }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let isScoped = link.startAccessingSecurityScopedResource()
+                    defer { if isScoped { link.stopAccessingSecurityScopedResource() } }
+                    guard PasteRule.isForeign(link, own: own) else {
+                        return load.answer { throw ChatFailure.unreadableFile }
+                    }
+                    var problem: NSError?
+                    coordinator.coordinate(readingItemAt: link, error: &problem) { file in
+                        load.answer {
+                            let values = try file.resourceValues(forKeys: [.isRegularFileKey])
+                            guard PasteRule.isForeign(file, own: own), values.isRegularFile == true
+                            else { throw ChatFailure.unreadableFile }
+                            return try Captures.keep(file, name: file.lastPathComponent)
+                        }
+                    }
+                    load.answer { throw problem ?? ChatFailure.unreadableFile }
                 }
+                return progress
             }
-            guard let result else { throw problem ?? ChatFailure.unreadableFile }
-            return try result.get()
         }
 
         /// Animations and drawings go as files.
