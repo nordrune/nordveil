@@ -11,9 +11,7 @@ extension ShellModel {
             try await self.current { try await self.backend.set(options) }
             self.privacy = options
             self.revealed = []
-            if !options.keepsDrafts {
-                self.drafts = self.drafts.filter { $0.key == self.selection }
-            }
+            if options.keepsDrafts { self.draftsChanged() } else { self.stopKeepingDrafts() }
         }
     }
 
@@ -50,6 +48,8 @@ extension ShellModel {
         await work("Could not delete all files") { generation in
             try await self.current { await self.drainOutgoing() }
             self.discardAttachment()
+            self.dropHeldFiles()
+            self.showDraftLines()
             self.removeOutgoing { $0.attachment != nil }
             var failure: (any Error)?
             do {

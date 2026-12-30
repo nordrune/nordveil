@@ -96,7 +96,9 @@
                 ConversationRow(
                     model: model,
                     conversation: chat,
+                    draft: model.draftLines[chat.id],
                     hidesMessage: !model.privacy.showsPreviews && chat.summaryQuotesMessage,
+                    hidesDraft: !model.privacy.showsPreviews,
                     isSelected: metrics.allowsSplit && model.selection == chat.id,
                     isBusy: model.busy.contains(chat.id)
                 )
@@ -349,12 +351,15 @@
     private struct ConversationRow: View, Equatable {
         let model: ShellModel
         let conversation: Conversation
+        let draft: String?
         let hidesMessage: Bool
+        let hidesDraft: Bool
         let isSelected: Bool
         let isBusy: Bool
 
         nonisolated static func == (left: ConversationRow, right: ConversationRow) -> Bool {
-            left.conversation == right.conversation && left.hidesMessage == right.hidesMessage
+            left.conversation == right.conversation && left.draft == right.draft
+                && left.hidesMessage == right.hidesMessage && left.hidesDraft == right.hidesDraft
                 && left.isSelected == right.isSelected && left.isBusy == right.isBusy
         }
 
@@ -385,7 +390,9 @@
                     }
                     HStack(alignment: .firstTextBaseline) {
                         Group {
-                            if hidesMessage {
+                            if let draft {
+                                draftLine(draft)
+                            } else if hidesMessage {
                                 HiddenLine()
                             } else {
                                 Text(conversation.summary)
@@ -416,6 +423,12 @@
             .padding(.vertical, Space.xs)
             .contentShape(.rect)
             .privacySensitive()
+        }
+
+        private func draftLine(_ draft: String) -> Text {
+            let label = Text("Draft:").foregroundStyle(.tint)
+            return hidesDraft
+                ? Text("Draft").foregroundStyle(.tint) : Text("\(label) \(Text(verbatim: draft))")
         }
     }
 

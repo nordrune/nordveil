@@ -165,6 +165,21 @@
                 initialValue: model.editTarget?.editText ?? model.drafts[conversation.id] ?? "")
         }
 
+        private var waitingText: String {
+            model.editTarget?.editText ?? model.drafts[conversation.id] ?? ""
+        }
+
+        /// The model has every keystroke before the next event, which can be that the app is left. The
+        /// draft waits while the field holds an old message.
+        private var typedText: Binding<String> {
+            Binding {
+                text
+            } set: { next in
+                text = next
+                if model.editTarget == nil { model.drafts[conversation.id] = next }
+            }
+        }
+
         var body: some View {
             HStack(alignment: .bottom, spacing: Space.sm) {
                 // Outside the container: the interactive glass in it takes the touches of a menu
@@ -187,14 +202,11 @@
             .onAppear {
                 if model.editTarget != nil || model.replyTarget != nil { isFocused = true }
             }
-            // The draft waits while the field holds an old message.
-            .onChange(of: text) { _, next in
-                if model.editTarget == nil { model.drafts[conversation.id] = next }
-            }
             .onChange(of: model.editTarget?.id) { _, target in
-                text = model.editTarget?.editText ?? model.drafts[conversation.id] ?? ""
+                text = waitingText
                 if target != nil { isFocused = true }
             }
+            .onChange(of: model.draftResets) { text = waitingText }
             .onChange(of: model.replyTarget?.id) { _, target in
                 if target != nil { isFocused = true }
             }
@@ -248,7 +260,7 @@
                 }
                 if model.attachment != nil || model.isStaging { staged }
                 ComposerField(
-                    model: model, text: $text, isFocused: $isFocused, maxLines: maxLines)
+                    model: model, text: typedText, isFocused: $isFocused, maxLines: maxLines)
             }
             .padding(.horizontal, Space.lg)
             .padding(.vertical, Space.md)

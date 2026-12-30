@@ -164,11 +164,20 @@ public final class ShellModel {
     }
     public var alert: ShellAlert?
     /// The message the composer answers.
-    public var replyTarget: Message?
+    public var replyTarget: Message? {
+        didSet {
+            awaitedReply = nil
+            draftsChanged()
+        }
+    }
+    /// The reply of a draft, until the core has given its message back.
+    @ObservationIgnored var awaitedReply: Message.ID?
     /// The message the composer replaces.
     public var editTarget: Message?
-    /// Encrypted and ready to send. A purge deletes it, because it carries a readable preview.
-    public internal(set) var attachment: StagedFile?
+    /// Encrypted and ready to send. It waits with the draft when the chat or the app is left.
+    public internal(set) var attachment: StagedFile? {
+        didSet { draftsChanged() }
+    }
     public internal(set) var attachmentPicture: (any DecodedPicture)?
     /// What encrypts the next attachment. Nil once `attachment` is there.
     var staging: StagingJob?
@@ -213,9 +222,20 @@ public final class ShellModel {
     /// First choice wherever the user picks a name for a new chat.
     public var incognitoByDefault: Bool
 
-    /// Text the user typed and has not sent, by conversation. Kept in memory only, until
-    /// an explicit lock.
-    @ObservationIgnored public var drafts: [Conversation.ID: String] = [:]
+    /// Text the user typed and has not sent, by conversation. It stays until an explicit lock, and
+    /// `DraftStore` has a copy for the next launch.
+    @ObservationIgnored public var drafts: [Conversation.ID: String] = [:] {
+        didSet { draftsChanged() }
+    }
+    /// Drafts of the chats that are not open, for the list.
+    public internal(set) var draftLines: [Conversation.ID: String] = [:]
+    /// Changes when the open chat loses its draft without the composer.
+    public internal(set) var draftResets = 0
+    @ObservationIgnored var held: [Conversation.ID: HeldDraft] = [:]
+    /// The profile of the drafts in memory. Nil until they were read.
+    @ObservationIgnored var draftOwner: Int64?
+    @ObservationIgnored var isDraftSaveDue = false
+    let draftKeeper: DraftKeeper?
 
     /// The chat list beside the thread.
     public var split: SplitState
@@ -272,6 +292,7 @@ public final class ShellModel {
         showsRouting: Bool = false,
         alerts: AlertOptions = AlertOptions(),
         split: SplitState = SplitState(),
+        drafts: (any DraftStore)? = nil,
         voice: VoiceTools? = nil,
         backend: any ChatBackend,
         authenticate: @escaping Authenticate,
@@ -287,6 +308,7 @@ public final class ShellModel {
         self.showsRouting = showsRouting
         self.alerts = alerts
         self.split = split
+        draftKeeper = drafts.map(DraftKeeper.init)
         self.voice = voice
         self.askForAlerts = askForAlerts
         gate = PrivacyGate(requiresAuthentication: requiresAuthentication, lockDelay: lockDelay)
@@ -333,10 +355,12 @@ public final class ShellModel {
     /// Covers and purges before returning. The task finishes any prompt or load that follows.
     @discardableResult
     public func send(_ event: PrivacyGate.Event) -> Task<Void, Never>? {
+        // At once, because iOS may end the app without another word.
+        if case .phase(let phase, _) = event, phase != .active { saveDrafts(waits: true) }
         let effects = gate.reduce(event)
         if effects.contains(.purgePlaintext) { purge() }
         if effects.contains(.discardDrafts) {
-            drafts = [:]
+            forgetDrafts()
             removeOutgoing { $0.failure != nil }
         }
         if effects.contains(.authenticate) {
@@ -374,6 +398,7 @@ public final class ShellModel {
         mustReadAgain = false
         isMarkingRead = false
         conversations = []
+        draftLines = [:]
         tags = []
         avatars = AvatarShelf()
         subscriptions = nil
@@ -387,6 +412,7 @@ public final class ShellModel {
 
     /// Everything that belongs to the open chat.
     private func clearThread() {
+        holdDraft()
         thread = nil
         encryptionRead?.cancel()
         threadEncryption = nil
@@ -430,9 +456,13 @@ public final class ShellModel {
             privacy = try await current { try await self.backend.privacy() }
             listen()
             guard let profile else {
+                // The Keychain outlives a deleted app, and with it the drafts of chats that are gone.
+                forgetDrafts()
+                draftOwner = nil
                 stage = .needsProfile
                 return
             }
+            try await loadDrafts(of: profile.userID)
             self.profile = profile
             try await readList()
         } catch is CancellationError {
@@ -446,9 +476,10 @@ public final class ShellModel {
 
     /// Shows the chats of another profile. Nil means that none is left.
     func adopt(_ next: ChatProfile?) async {
+        forgetDrafts()
+        draftOwner = next?.userID
         forgetChats()
         selection = nil
-        drafts = [:]
         removeOutgoing { _ in true }
         profile = next
         guard next != nil else {
@@ -471,9 +502,10 @@ public final class ShellModel {
     func showRestoredStore() async {
         let isShown = gate.showsContent
         sheet = nil
+        forgetDrafts()
+        draftOwner = nil
         forgetChats()
         selection = nil
-        drafts = [:]
         removeOutgoing { _ in true }
         profile = nil
         if isShown { await load() }
@@ -481,10 +513,11 @@ public final class ShellModel {
 
     /// The chats of all profiles are deleted. The open sheet stays, because it says so.
     func showErasedStore() {
+        forgetDrafts()
+        draftOwner = nil
         forgetChats()
         clearSheetContent()
         selection = nil
-        drafts = [:]
         removeOutgoing { _ in true }
         profile = nil
         privacy = PrivacyOptions()
@@ -532,6 +565,7 @@ public final class ShellModel {
         isLoaded = true
         stage = .ready
         replayBacklog()
+        forgetDraftsOfLostChats()
         if let selection {
             if selected == nil {
                 select(nil)
@@ -539,6 +573,7 @@ public final class ShellModel {
                 openThread(selection)
             }
         }
+        showDraftLines()
         mustRemoveLeftovers = false
         resumeOutgoing()
     }
@@ -700,15 +735,17 @@ public final class ShellModel {
     public func select(_ id: Conversation.ID?) {
         guard id != selection else { return }
         if !privacy.keepsDrafts, let selection { drafts[selection] = nil }
-        selection = id
         clearThread()
+        selection = id
         if let id { openThread(id) }
+        showDraftLines()
     }
 
     private func openThread(_ id: Conversation.ID) {
         guard isLoaded, let chat = conversations.first(where: { $0.id == id }), chat.ref.hasMessages
         else { return }
         if thread?.id != id { thread = ChatThread(id: id) }
+        takeUpDraft(of: chat)
         refreshEncryption()
         markOpenThreadRead()
         // What is shown now is read again, because some of it may be deleted.
@@ -840,7 +877,7 @@ public final class ShellModel {
         act(on: chat, "Could not delete the chat") {
             try await self.current { try await self.backend.remove(chat) }
             self.conversations.removeAll { $0.id == chat.id }
-            self.drafts[chat.id] = nil
+            self.forgetDraft(of: chat.id)
             self.removeOutgoing { $0.chat == chat.id }
             if self.selection == chat.id { self.select(nil) }
         }

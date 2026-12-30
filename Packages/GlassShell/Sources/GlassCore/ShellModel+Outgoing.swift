@@ -36,7 +36,7 @@ extension ShellModel: OutgoingQueue {
                     Message.Quote(
                         messageID: $0.id, sender: $0.isOutgoing ? "You" : $0.sender ?? chat.name,
                         text: $0.copyText ?? $0.summary)
-                },
+                } ?? awaitedReply.map { Message.Quote(messageID: $0, sender: nil, text: "") },
                 attachment: attachment?.attachment ?? staging?.kind, picture: attachmentPicture,
                 ref: chat.ref, asGroup: chat.sendsAsGroup, owner: profile?.userID, job: staging,
                 file: attachment))
@@ -44,6 +44,7 @@ extension ShellModel: OutgoingQueue {
         (photoSource, isFullSize) = (nil, false)
         closeDraft()
         drafts[chat.id] = nil
+        saveDrafts()
         deliverInTurn(lastOutgoingID)
         return lastOutgoingID
     }

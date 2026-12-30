@@ -58,6 +58,8 @@ struct NordveilApp: App {
                 preferredWidth: (defaults.object(forKey: Self.listWidthKey) as? Double)
                     .map { CGFloat($0) },
                 isCollapsed: defaults.bool(forKey: Self.listHiddenKey)),
+            // The sample chats have no store, and their drafts must not wait for real ones.
+            drafts: lifecycle == nil ? nil : DraftKeychain(),
             voice: SystemVoice.tools(),
             backend: backend,
             authenticate: DeviceOwner.authenticate,

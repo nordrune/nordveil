@@ -34,7 +34,13 @@ extension ShellModel {
             self.stopPlayback()
             self.isImporting = true
             defer { self.isImporting = false }
-            skipped = try await self.backend.importArchive(from: url, passphrase: passphrase)
+            let owner = self.pauseDrafts()
+            do {
+                skipped = try await self.backend.importArchive(from: url, passphrase: passphrase)
+            } catch {
+                self.resumeDrafts(of: owner)
+                throw error
+            }
         }
         guard let skipped else { return nil }
         await showRestoredStore()

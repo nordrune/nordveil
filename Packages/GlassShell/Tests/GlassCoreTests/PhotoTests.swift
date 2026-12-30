@@ -148,7 +148,7 @@ private func opened(_ backend: FakeBackend, _ images: FakeImages = FakeImages())
     }
 
     @Test(arguments: [true, false])
-    func purgeDeletesEitherSize(isReady: Bool) async {
+    func purgeKeepsOnlyAPhotoThatIsReady(isReady: Bool) async {
         let model = await opened(backend)
         await model.attachPhoto { Data([1]) }
         let hold = await backend.hold(.change("full size"))
@@ -163,8 +163,11 @@ private func opened(_ backend: FakeBackend, _ images: FakeImages = FakeImages())
         #expect(!model.canChooseSize && !model.isFullSize && !model.isStaging)
         hold.release()
         await change?.value
-        #expect(await backend.logged(.discard("HD.jpg")))
         #expect(model.attachment == nil && model.alert == nil)
+        if !isReady { #expect(await backend.logged(.discard("HD.jpg"))) }
+        await model.send(.phase(.active, at: now))?.value
+        #expect(model.attachment?.name == (isReady ? "HD.jpg" : nil))
+        #expect(!model.canChooseSize, "The original did not wait")
     }
 
     @Test func nextPhotoStartsSmallAgain() async {

@@ -266,8 +266,11 @@ extension ShellModel {
     public var draftPreview: DraftPreview? {
         guard attachmentPicture != nil else { return nil }
         if photoSource != nil { return .photo }
-        if case .video = attachment?.kind { return .video }
-        return nil
+        return switch attachment?.kind {
+        case .photo: .photo
+        case .video: .video
+        case .voice, .file, nil: nil
+        }
     }
 
     public func openDraft() {
@@ -282,9 +285,18 @@ extension ShellModel {
     }
 
     public func loadDraft() async {
-        if let photoSource {
+        if draftPreview == .photo {
+            let (photoSource, source) = (photoSource, attachment?.source)
             await loadPhoto {
-                let data = try await photoSource.data()
+                // The original is gone once the app was left, but the encrypted copy is not.
+                let data =
+                    if let photoSource {
+                        try await photoSource.data()
+                    } else if let source {
+                        try await self.backend.contents(of: source)
+                    } else {
+                        throw ChatFailure.unreadableFile
+                    }
                 return await self.decoded(data, Self.screenPixels).map {
                     OpenPhoto(picture: $0, data: nil, name: "Photo")
                 }

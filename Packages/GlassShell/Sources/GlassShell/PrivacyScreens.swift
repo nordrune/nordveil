@@ -44,9 +44,10 @@
                     Text("Chats")
                 } footer: {
                     Text(
-                        "Drafts stay in memory only. Without them, unsent text is gone when you open "
-                            + "another chat. Link tracking is removed from what you send, copy, and "
-                            + "share.")
+                        "Drafts stay in the Keychain of this device until you send or delete them. "
+                            + "“Lock now” deletes them all. Without them, unsent text is gone when "
+                            + "you open another chat. Link tracking is removed from what you send, "
+                            + "copy, and share.")
                 }
                 .disabled(model.isWorking)
                 Section {

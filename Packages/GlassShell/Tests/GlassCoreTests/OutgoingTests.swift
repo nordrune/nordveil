@@ -89,7 +89,7 @@ private func isKept(_ file: String, by backend: FakeBackend) async -> Bool {
     }
 
     @Test(arguments: [true, false])
-    func submittedMessageOutlivesItsScreenAndADraftDoesNot(isPurge: Bool) async {
+    func submittedMessageAndTheNextDraftOutliveTheScreen(isPurge: Bool) async {
         let model = await opened(backend)
         let hold = await backend.hold(.attach)
         let attach = Task { await model.attachPhoto { Data([1]) } }
@@ -98,14 +98,20 @@ private func isKept(_ file: String, by backend: FakeBackend) async -> Bool {
         await model.attachFile(at: pdf)
         if isPurge { model.send(.phase(.background, at: now)) } else { model.select("@2") }
         #expect(model.attachment == nil && model.outgoing.count == 1)
-        #expect(await backend.logged(.discard("a.pdf")))
         hold.release()
         await attach.value
         await model.drainOutgoing()
         #expect(await sends(backend) == ["@1 on its way"])
         #expect(await isKept("IMG.jpg", by: backend))
         #expect(model.outgoing.isEmpty && model.alert == nil)
-        if isPurge { #expect(model.conversations.isEmpty && model.thread == nil) }
+        #expect(await isKept("a.pdf", by: backend))
+        if isPurge {
+            #expect(model.conversations.isEmpty && model.thread == nil)
+            await comeBack(model)
+        } else {
+            model.select("@1")
+        }
+        #expect(model.attachment?.name == "a.pdf")
     }
 
     @Test func purgeSparesOnlyTheFilesOfASubmittedVideo() async {

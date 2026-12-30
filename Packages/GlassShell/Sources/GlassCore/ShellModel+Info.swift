@@ -18,6 +18,7 @@ extension ShellModel {
     public func clear(_ chat: Conversation) async {
         await work("Could not clear the chat") { _ in
             try await self.current { try await self.backend.clear(chat.ref) }
+            self.forgetDraft(of: chat.id)
             self.forgetMessages(of: chat.id)
             await self.refresh()
         }

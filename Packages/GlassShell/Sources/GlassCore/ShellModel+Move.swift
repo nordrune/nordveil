@@ -91,6 +91,7 @@ extension ShellModel {
                 await self.drainOutgoing()
                 try self.requireMove(generation)
                 self.discardAttachment()
+                self.dropHeldFiles()
                 self.stopPlayback()
                 let archive = try await self.backend.prepareMoveExport()
                 try self.requireMove(generation)
@@ -172,6 +173,7 @@ extension ShellModel {
     }
 
     private func eraseStore() async -> Bool {
+        _ = pauseDrafts()
         do {
             try await backend.eraseStoreAfterMove()
         } catch {

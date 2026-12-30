@@ -119,7 +119,8 @@ private func at(_ id: Int64, _ second: Double, _ text: String = "hi") -> Message
 
     @Test func onlyAnExplicitLockDiscardsDrafts() async {
         let model = ShellModel(
-            backend: FakeBackend(conversations: [conversation(1)]), authenticate: { true })
+            backend: FakeBackend(conversations: [conversation(1), conversation(2)]),
+            authenticate: { true })
         await model.send(.phase(.active, at: now))?.value
         model.drafts = ["@1": "half a thought", "@2": "another"]
         model.send(.lockTapped)

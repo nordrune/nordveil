@@ -112,8 +112,8 @@ public struct MessageFile: Identifiable, Equatable, Sendable {
 }
 
 /// An encrypted attachment that waits in the composer.
-public struct StagedFile: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable {
+public struct StagedFile: Codable, Equatable, Sendable {
+    public enum Kind: Codable, Equatable, Sendable {
         /// With the small picture that is sent inside the message, as a data URI.
         case photo(preview: String)
         case video(preview: String, seconds: Int)
