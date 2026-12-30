@@ -39,6 +39,25 @@ Found by running v7.1.10. Check these again when the pin moves.
 - `/_app suspend` on a stopped core makes the next `/_start` hang forever. `ChatClient.isRunning` prevents that.
 - The active profile can be deleted only when it is the last one. The core then has to be stopped, like in upstream's app.
 
+- `/_reaction` takes one character of `👍👎😀😂😢❤🚀✅`, with no variation selector after the heart, and at most three from one person on one message. Anything else is a parse error. `Reaction.choices` holds the list.
+- Notes (`*<id>`) refuse reactions, replies, chat settings, and `/_delete`. `/_clear chat` empties them.
+- `/_read chat` leaves the user's own unread mark. `/_unread chat <ref> off` clears it.
+- `/_update item` with the same text answers `chatItemNotChanged`. A forwarded message is never `editable`.
+- `/_forward` drops a file that is not on this device and still reports success, or sends nothing when there is no caption either. `MessageActions` offers forwarding only with the file.
+- `/_get item info` reports delivery for each member. The protocol has no read receipts.
+- A cancelled download goes back to `rcvInvitation` and keeps its `fileSource`, so only the status says whether a file is here. The first `rcvFileStart` reports 0 of 1.
+
+### Photos and files
+
+The core encrypts every attachment with its own key, and this app only passes names, keys, and bytes. Those functions are not commands but C functions, so they go through `CoreTransport` like the rest.
+
+- **Send a photo:** the picker's bytes stay in memory. `chat_resize_image` makes a JPEG or PNG of at most 255 KB and `chat_resize_image_uri` the preview inside the message. Both start from the pixels, so location and camera data are gone. `chat_write_file` encrypts the photo into the core's `files` folder.
+- **Send a file:** `chat_encrypt_file` reads the picked file and writes the encrypted one. The limit is 1 GB.
+- **Before sending**, `ShellModel.attachment` holds the encrypted file. Removing it, leaving the chat, or a purge deletes that file, unless the core has accepted it.
+- **Receive:** nothing is downloaded on its own. The preview shows first, a tap sends `/freceive`, and another one `/fcancel`. When the file is on servers the user never chose and nothing hides the IP address, the core refuses with `fileNotApproved` and the app asks.
+- **Look at a photo:** `chat_read_file` decrypts into memory, and nothing is written. `ShellModel` keeps the decoded pictures, at most 60 and only of the open chat. A photo above 20 MB opens as a file.
+- **Open or share a file:** `chat_decrypt_file` writes a copy for the viewer and other apps. `TemporaryExports` gives each a folder in `tmp/export` with complete protection, and deletes it when the sheet closes, on a purge, and at launch. One that is still being written is deleted as soon as it is done. The viewer shows only kinds that cannot load anything from a server (`FileName.hasSafePreview`). The others can be shared.
+
 ### Startup and background
 
 1. `CoreStorage` creates `Nordveil` in the App Group container: readable after first unlock, excluded from backups. See [Storage](#storage).
@@ -177,6 +196,7 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 - Closing or changing a sheet outdates what it was still reading (`sheetGeneration`). A change it already sent still reaches the chat list.
 - A backup needs Face ID or the passcode each time. The core writes it to the temporary folder, encrypted with the database passphrase from the Keychain, which the shell shows beside it. The file is deleted when the screen closes, on a purge, and at launch. Leaving while the prompt or the export is still running abandons it, and the finished file is deleted at once.
 - A load that finishes after a purge is discarded. Events that arrive while content is purged are dropped, because the core has them on disk.
+- Decoded pictures, the open photo, message info, and a waiting attachment go with a purge too. The photo is shared from memory.
 - Unsent drafts are the exception: `ShellModel` keeps them in memory through a purge, so switching apps does not lose text. An explicit **Lock now** discards them.
 - `AlertContent` limits what message text reaches the system's notification store, outside the app's own memory.
 - Swift cannot reliably wipe strings from memory. Purging releases them and no more.
@@ -202,8 +222,9 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 ## Not built yet
 
 - Notifications, and any delivery while the app is closed.
-- Sending or opening photos, files, and voice messages. They show as a label.
-- Calls, reactions, editing, and private notes. The preferences for calls and reactions can be set, because they tell contacts what to expect.
+- Recording voice messages and sending videos as videos. Received ones open in the file viewer.
+- Editing the caption of a photo or file, and forwarding several messages at once.
+- Calls. The preference can be set, because it tells contacts what to expect.
 - Restoring a backup, and choosing the database passphrase.
 - Hidden profiles, profile pictures, and verifying group members.
 - A screen for the server operators' conditions of use, which upstream's app shows during onboarding. The core does not enforce them.
