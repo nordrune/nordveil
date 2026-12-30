@@ -9,9 +9,11 @@ import StoreKit
 @MainActor
 final class CallKitBridge: NSObject, CallSystem {
     var perform: (@MainActor (CallSystemAction) -> Bool)?
-    /// False until the storefront is known, and in China, where apps must not use CallKit.
-    private(set) var isAvailable = false
+    /// False in China, where apps must not use CallKit. Without an App Store account there is no
+    /// storefront to forbid it.
+    var isAvailable: Bool { get async { await storefront.value } }
 
+    private let storefront = Task { await Storefront.current?.countryCode != "CHN" }
     private let audio: CallAudio
     private let controller = CXCallController()
     private lazy var provider: CXProvider = {
@@ -33,11 +35,6 @@ final class CallKitBridge: NSObject, CallSystem {
     init(audio: CallAudio) {
         self.audio = audio
         super.init()
-        Task {
-            if let country = await Storefront.current?.countryCode {
-                isAvailable = country != "CHN"
-            }
-        }
     }
 
     func ring(_ call: IncomingCall, name: String?) async -> Bool {
@@ -50,15 +47,16 @@ final class CallKitBridge: NSObject, CallSystem {
         }
     }
 
-    func start(_ id: UUID, contact: Int64, name: String?, media: CallMedia) {
+    func start(_ id: UUID, contact: Int64, name: String?, media: CallMedia) async -> Bool {
+        // Made here at the latest, because the system refuses the calls of an app without one.
+        let provider = provider
         let update = Self.update(contact: name == nil ? nil : contact, name: name, media: media)
         let action = CXStartCallAction(
             call: id, handle: update.remoteHandle ?? CXHandle(type: .generic, value: ""))
         action.isVideo = media == .video
-        Task {
-            guard await submit(action) else { return }
-            provider.reportCall(with: id, updated: update)
-        }
+        guard await submit(action) else { return false }
+        provider.reportCall(with: id, updated: update)
+        return true
     }
 
     func request(_ action: CallSystemAction) async -> Bool {

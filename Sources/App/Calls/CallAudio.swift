@@ -17,6 +17,8 @@ final class CallAudio {
     private var report: (([CallRoute], CallRoute.ID?) -> Void)?
     private var isVideo = false
     private var wantsSpeaker = false
+    /// The user asked for the speaker, so it also wins over headphones.
+    private var isSpeakerChosen = false
     /// CallKit can turn the session on before the call has opened its microphone.
     private var isSystemActive = false
 
@@ -27,6 +29,7 @@ final class CallAudio {
         self.report = report
         self.isVideo = isVideo
         wantsSpeaker = isVideo
+        isSpeakerChosen = false
         // In the queue, so that closing the call before cannot undo it.
         Self.queue.async { [isEnabled = !usesSystem || isSystemActive] in
             let session = RTCAudioSession.sharedInstance()
@@ -88,6 +91,7 @@ final class CallAudio {
 
     func select(_ route: CallRoute.ID) {
         wantsSpeaker = route == Self.speakerID
+        isSpeakerChosen = wantsSpeaker
         Self.queue.async { [wantsSpeaker] in
             let session = RTCAudioSession.sharedInstance()
             session.lockForConfiguration()
@@ -103,8 +107,9 @@ final class CallAudio {
     }
 
     private func configure(activates: Bool) {
-        let hasOther = Self.externalInput != nil
-        Self.queue.async { [isVideo, wantsSpeaker] in
+        // Headphones win over the speaker that a video call would use.
+        let usesSpeaker = wantsSpeaker && (isSpeakerChosen || Self.externalInput == nil)
+        Self.queue.async { [isVideo] in
             let session = RTCAudioSession.sharedInstance()
             session.lockForConfiguration()
             defer { session.unlockForConfiguration() }
@@ -112,8 +117,7 @@ final class CallAudio {
                 .playAndRecord, mode: isVideo ? .videoChat : .voiceChat,
                 options: [.allowBluetoothHFP, .allowBluetoothA2DP, .allowAirPlay])
             if activates { try? session.setActive(true) }
-            // Headphones win over the speaker that a video call would use.
-            try? session.overrideOutputAudioPort(wantsSpeaker && !hasOther ? .speaker : .none)
+            try? session.overrideOutputAudioPort(usesSpeaker ? .speaker : .none)
         }
     }
 

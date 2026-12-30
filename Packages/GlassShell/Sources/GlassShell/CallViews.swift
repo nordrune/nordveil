@@ -40,7 +40,9 @@
         func body(content: Content) -> some View {
             content
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    if let calls = model.calls, let call = calls.active, calls.isMinimized {
+                    if let calls = model.calls, let call = calls.active, calls.isMinimized,
+                        !model.gate.isCovered
+                    {
                         CallPill(calls: calls, call: call)
                     }
                 }
@@ -90,7 +92,7 @@
                 CallButton("Decline", symbol: "phone.down.fill", fill: .red, id: "decline") {
                     calls.decline(call.id)
                 }
-                if call.media == .video {
+                if offersCamera(call) {
                     CallButton(
                         "Accept without camera", symbol: "phone.fill", id: "acceptAudio"
                     ) {
@@ -98,10 +100,10 @@
                     }
                 }
                 CallButton(
-                    "Accept", symbol: call.media == .video ? "video.fill" : "phone.fill",
+                    "Accept", symbol: offersCamera(call) ? "video.fill" : "phone.fill",
                     fill: .green, id: "accept"
                 ) {
-                    calls.accept(call.id, withCamera: call.media == .video)
+                    calls.accept(call.id, withCamera: offersCamera(call))
                 }
             }
             .padding(Space.md)
@@ -113,6 +115,10 @@
         }
 
         private var isAnonymous: Bool { model.gate.isLocked }
+
+        private func offersCamera(_ call: IncomingCall) -> Bool {
+            call.media == .video && !model.gate.isLocked
+        }
 
         private func detail(_ call: IncomingCall) -> String {
             let kind = call.media == .video ? "Video call" : "Voice call"
@@ -173,8 +179,10 @@
                     VStack(spacing: Space.md) {
                         header
                         Spacer(minLength: 0)
-                        if call.phase == .confirming { question }
-                        if !call.isOver { CallControls(calls: calls, call: call) }
+                        if call.phase == .confirming, !model.gate.isLocked { question }
+                        if !call.isOver {
+                            CallControls(calls: calls, call: call, isLocked: model.gate.isLocked)
+                        }
                     }
                     .padding(.horizontal, metrics.gutter)
                     .padding(.vertical, Space.md)
@@ -299,6 +307,8 @@
     private struct CallControls: View {
         let calls: CallCenter
         let call: ActiveCall
+        /// The camera can only be turned off then, because its picture is hidden.
+        let isLocked: Bool
 
         var body: some View {
             HStack(spacing: Space.sm) {
@@ -309,14 +319,16 @@
                 ) {
                     calls.setMuted(!call.isMuted)
                 }
-                CallButton(
-                    call.isCameraOn ? "Turn camera off" : "Turn camera on",
-                    symbol: call.isCameraOn ? "video.fill" : "video.slash.fill",
-                    isOn: call.isCameraOn, size: CallSize.control, id: "camera"
-                ) {
-                    calls.setCamera(!call.isCameraOn)
+                if call.isCameraOn || !isLocked {
+                    CallButton(
+                        call.isCameraOn ? "Turn camera off" : "Turn camera on",
+                        symbol: call.isCameraOn ? "video.fill" : "video.slash.fill",
+                        isOn: call.isCameraOn, size: CallSize.control, id: "camera"
+                    ) {
+                        calls.setCamera(!call.isCameraOn)
+                    }
                 }
-                if call.isCameraOn {
+                if call.isCameraOn, !isLocked {
                     CallButton(
                         "Flip camera", symbol: "arrow.triangle.2.circlepath.camera.fill",
                         size: CallSize.control, id: "flip", action: calls.flipCamera)

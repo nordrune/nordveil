@@ -89,11 +89,12 @@
                         }
                     } else {
                         Section {
-                            ForEach(settings.ownServers.indices, id: \.self) { index in
+                            ForEach(Array(settings.ownServers.enumerated()), id: \.offset) {
+                                _, server in
                                 NavigationLink {
-                                    CallServerForm(model: model, index: index)
+                                    CallServerForm(model: model, saved: server)
                                 } label: {
-                                    row(settings.ownServers[index])
+                                    row(server)
                                 }
                             }
                         } header: {
@@ -101,7 +102,7 @@
                         }
                     }
                     Section {
-                        NavigationLink("Add a server") { CallServerForm(model: model, index: nil) }
+                        NavigationLink("Add a server") { CallServerForm(model: model, saved: nil) }
                             .accessibilityIdentifier("calls.addServer")
                         if !settings.ownServers.isEmpty || settings.hasUnreadableServers {
                             Button("Use the preset servers", role: .destructive) {
@@ -131,25 +132,21 @@
     private struct CallServerForm: View {
         @Environment(\.dismiss) private var dismiss
         let model: ShellModel
-        /// Nil adds one.
-        let index: Int?
+        /// Nil adds one. Kept as state, because the list behind this screen changes with a save.
+        @State private var saved: IceServer?
         @State private var server: IceServer
         @State private var port: String
 
-        init(model: ShellModel, index: Int?) {
+        init(model: ShellModel, saved: IceServer?) {
             self.model = model
-            self.index = index
-            let saved = index.flatMap { index in
-                model.content.callSettings?.ownServers.indices.contains(index) == true
-                    ? model.content.callSettings?.ownServers[index] : nil
-            }
+            _saved = State(initialValue: saved)
             let server = saved ?? IceServer(transport: .tcp)
             _server = State(initialValue: server)
             _port = State(initialValue: String(server.port))
         }
 
         var body: some View {
-            ScreenList(title: index == nil ? "Add a server" : "Call server") {
+            ScreenList(title: saved == nil ? "Add a server" : "Call server") {
                 Section {
                     Picker("Type", selection: $server.scheme) {
                         ForEach(IceServer.Scheme.allCases, id: \.self) {
@@ -184,8 +181,8 @@
                         Text("Kept in the encrypted database, and in your backups.")
                     }
                 }
-                if index != nil {
-                    Button("Delete server", role: .destructive) { save { $0.remove(at: $1) } }
+                if saved != nil {
+                    Button("Delete server", role: .destructive) { save(nil) }
                         .accessibilityIdentifier("calls.server.delete")
                 }
             }
@@ -193,8 +190,7 @@
             .disabled(model.isWorking)
             .toolbar {
                 SaveButton(model: model, isEnabled: edited != nil) {
-                    guard let edited else { return }
-                    save { $1 < $0.count ? $0[$1] = edited : $0.append(edited) }
+                    if let edited { save(edited) }
                 }
             }
         }
@@ -209,12 +205,9 @@
             return next.isValid ? next : nil
         }
 
-        private func save(_ change: (inout [IceServer], Int) -> Void) {
+        private func save(_ next: IceServer?) {
             guard var settings = model.content.callSettings else { return }
-            var servers = settings.ownServers
-            let place = index.map { min($0, servers.count) } ?? servers.count
-            change(&servers, place)
-            settings.setServers(servers)
+            settings.replaceServer(saved, with: next)
             Task { if await model.set(settings) { dismiss() } }
         }
     }

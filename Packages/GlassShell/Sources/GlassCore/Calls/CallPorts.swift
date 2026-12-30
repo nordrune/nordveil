@@ -79,7 +79,8 @@ public typealias CallSessionData = (description: SessionDescription, candidates:
 /// `CancellationError`.
 @MainActor
 public protocol CallEngine: AnyObject {
-    /// Asks for the microphone, and for the camera when `media` is video, and opens them.
+    /// Asks for the microphone, and for the camera when `media` is video, and opens them. The
+    /// controls below already count while it waits for an answer.
     func prepare(
         _ id: UUID, media: CallMedia, usesSystem: Bool,
         report: @escaping @MainActor (CallEngineEvent) -> Void
@@ -101,7 +102,7 @@ public protocol CallEngine: AnyObject {
 
     func setMuted(_ id: UUID, _ isMuted: Bool)
     func setCamera(_ id: UUID, _ isOn: Bool)
-    func flipCamera(_ id: UUID)
+    func flipCamera(_ id: UUID, toFront isFront: Bool)
     func select(_ id: UUID, route: CallRoute.ID)
     /// Closes the connection, the microphone, and the camera at once.
     func stop(_ id: UUID)
@@ -121,13 +122,14 @@ public enum CallSystemAction: Equatable, Sendable {
 public protocol CallSystem: AnyObject {
     /// Returns false when there is nothing left to do it with.
     var perform: (@MainActor (CallSystemAction) -> Bool)? { get set }
-    /// False where the system screen must not be used at all.
-    var isAvailable: Bool { get }
+    /// False where the system screen must not be used at all. Waits until that is known.
+    var isAvailable: Bool { get async }
 
     /// `name` is nil when the system must not learn who it is. Returns false when the system
     /// refuses, for example because of a Focus.
     func ring(_ call: IncomingCall, name: String?) async -> Bool
-    func start(_ id: UUID, contact: Int64, name: String?, media: CallMedia)
+    /// Returns false when the system refuses. It turns on no sound for that call then.
+    func start(_ id: UUID, contact: Int64, name: String?, media: CallMedia) async -> Bool
     /// Asks the system to do it, which comes back through `perform`. False when it will not.
     func request(_ action: CallSystemAction) async -> Bool
     func didConnect(_ id: UUID)

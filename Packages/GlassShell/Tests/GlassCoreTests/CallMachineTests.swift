@@ -82,8 +82,7 @@ extension [CallMachine.Effect] {
     @Test(arguments: [CallMedia.audio, .video])
     func goesFromInvitationToHangUp(media: CallMedia) {
         var call = Driver()
-        #expect(
-            call(.start(UUID(), ann, media)) == [.disarm(.farewell), .started, .prepare(media)])
+        #expect(call(.start(UUID(), ann, media)) == [.disarm(.farewell), .prepare])
         #expect(call.phase == .preparing)
         #expect(call.machine.active?.isCameraOn == (media == .video))
 
@@ -227,8 +226,7 @@ extension [CallMachine.Effect] {
 
         #expect(
             call(.accept(theirs.id, withCamera: withCamera)) == [
-                .disarm(.farewell), .disarm(.ringing(theirs.id)),
-                .prepare(withCamera ? .video : .audio),
+                .disarm(.farewell), .disarm(.ringing(theirs.id)), .prepare,
             ])
         #expect(call.machine.incoming.isEmpty)
         #expect(call.machine.active?.isCameraOn == withCamera)
@@ -303,7 +301,7 @@ extension [CallMachine.Effect] {
         let effects = call(.accept(theirs.id, withCamera: false))
         #expect(effects.first == .stopEngine(first))
         #expect(effects.contains(.send(3, .end)))
-        #expect(effects.last == .prepare(.audio))
+        #expect(effects.last == .prepare)
         #expect(call.machine.active?.peer == bo)
     }
 
@@ -331,7 +329,7 @@ extension [CallMachine.Effect] {
         var call = Driver()
         let theirs = ringing(media: .audio)
         call(.wire(.invitation(theirs)))
-        #expect(call(.start(UUID(), ann, .audio)).last == .prepare(.audio))
+        #expect(call(.start(UUID(), ann, .audio)).last == .prepare)
         #expect(call.machine.active?.id == theirs.id)
         #expect(call.machine.active?.direction == .incoming)
     }
@@ -413,7 +411,7 @@ extension [CallMachine.Effect] {
         #expect(call(.mute(true)).isEmpty)
         #expect(call(.flipCamera).isEmpty, "there is no camera to flip")
         #expect(call(.camera(true)) == [.setCamera(true)])
-        #expect(call(.flipCamera) == [.flipCamera])
+        #expect(call(.flipCamera) == [.flipCamera(toFront: false)])
         #expect(call.machine.active?.usesFrontCamera == false)
         #expect(call.machine.active?.showsVideo == true)
         call(.engine(.cameraUnavailable))

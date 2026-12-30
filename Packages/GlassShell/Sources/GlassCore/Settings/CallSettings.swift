@@ -129,6 +129,16 @@ public struct CallSettings: Equatable, Sendable {
         hasUnreadableServers = false
     }
 
+    /// Without `old` this adds one, and without `new` it deletes one. Finds `old` by its value,
+    /// because its place can have changed since it was shown.
+    public mutating func replaceServer(_ old: IceServer?, with new: IceServer?) {
+        var servers = ownServers
+        let place = old.flatMap(servers.firstIndex)
+        if let place { servers.remove(at: place) }
+        if let new, !servers.contains(new) { servers.insert(new, at: place ?? servers.count) }
+        setServers(servers)
+    }
+
     public var servers: [IceServer] { ownServers.isEmpty ? IceServer.presets : ownServers }
 
     /// Why no call can connect with these.

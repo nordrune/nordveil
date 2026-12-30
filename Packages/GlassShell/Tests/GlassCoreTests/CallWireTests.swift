@@ -337,6 +337,21 @@ private let candidate = IceCandidate(
         #expect(CallSettings(settings: saved) == settings)
     }
 
+    /// A second tap arrives after the list has changed.
+    @Test func serversAreFoundByValue() {
+        let (a, b, c) = (
+            IceServer(scheme: .stun, host: "a"), IceServer(scheme: .stun, host: "b"),
+            IceServer(scheme: .stun, host: "c")
+        )
+        var settings = CallSettings()
+        for server in [a, b, b] { settings.replaceServer(nil, with: server) }
+        #expect(settings.ownServers == [a, b])
+        for _ in 0..<2 { settings.replaceServer(a, with: c) }
+        #expect(settings.ownServers == [c, b])
+        for _ in 0..<2 { settings.replaceServer(b, with: nil) }
+        #expect(settings.ownServers == [c])
+    }
+
     /// Falling back to the presets would send the call to servers nobody chose.
     @Test func unreadableServersStopCallsAndAreKept() {
         var saved = JSONValue.object(["webrtcICEServers": .array([.string("turnx:?")])])

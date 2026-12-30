@@ -49,7 +49,9 @@ private final class FakeEngine: CallEngine {
     ) async throws -> CallSessionData? { nil }
     func setMuted(_ id: UUID, _ isMuted: Bool) { log.append("mute \(isMuted)") }
     func setCamera(_ id: UUID, _ isOn: Bool) { log.append("camera \(isOn)") }
-    func flipCamera(_ id: UUID) { log.append("flip") }
+    func flipCamera(_ id: UUID, toFront isFront: Bool) {
+        log.append(isFront ? "front" : "back")
+    }
     func select(_ id: UUID, route: CallRoute.ID) { log.append("route \(route)") }
     func stop(_ id: UUID) { log.append("stop") }
 }
@@ -59,14 +61,17 @@ private final class FakeSystem: CallSystem, CallRinger {
     var perform: (@MainActor (CallSystemAction) -> Bool)?
     var isAvailable = true
     var accepts = true
+    var hold: Hold?
     private(set) var log: [String] = []
 
     func ring(_ call: IncomingCall, name: String?) async -> Bool {
         log.append("ring \(name ?? "-")")
         return accepts
     }
-    func start(_ id: UUID, contact: Int64, name: String?, media: CallMedia) {
+    func start(_ id: UUID, contact: Int64, name: String?, media: CallMedia) async -> Bool {
         log.append("start \(name ?? "-")")
+        if let hold { await hold.pass() }
+        return accepts
     }
     func request(_ action: CallSystemAction) async -> Bool {
         log.append("request")
@@ -237,6 +242,33 @@ private struct Stage {
         #expect(await stage.backend.callCommands.isEmpty)
     }
 
+    @Test func turningTheCameraOffWhileTheEngineOpensKeepsItOff() async {
+        let stage = await Stage()
+        let hold = Hold()
+        stage.engine.hold = hold
+        stage.center.start(chat, media: .video)
+        await hold.reached()
+        stage.center.setCamera(false)
+        stage.engine.report?(.cameraUnavailable)
+        hold.release()
+        #expect(await stage.phase(.calling))
+        #expect(stage.engine.log == ["prepare video", "camera false", "camera false"])
+    }
+
+    /// iOS may suspend the app as soon as the sound is over.
+    @Test func theAppIsToldBeforeTheSoundOfACallStops() async {
+        let stage = await Stage()
+        await stage.connect()
+        var logs: [[String]] = []
+        stage.center.willStopSound = {
+            #expect(!stage.center.isAudible)
+            logs.append(stage.engine.log)
+        }
+        stage.center.hangUp()
+        #expect(logs == [["prepare audio", "answer theirs"]])
+        #expect(stage.engine.log.last == "stop")
+    }
+
     @Test func aRefusalIsShown() async {
         let stage = await Stage()
         await stage.backend.fail(.change("call invite 3"), with: .featureNotAllowed)
@@ -331,8 +363,69 @@ private struct Stage {
         stage.system.accepts = false
         stage.center.start(chat, media: .audio)
         #expect(await stage.phase(.calling))
+        #expect(stage.engine.log == ["prepare audio"], "the system would never turn the sound on")
         stage.center.hangUp()
         #expect(await stage.phase(.ended(.hungUp)))
+        #expect(stage.system.log == ["silence", "start -"])
+    }
+
+    @Test func aRefusedAnswerGoesOnWithoutTheSystem() async {
+        let stage = await Stage(system: true)
+        let call = stage.ring()
+        #expect(await stage.settle { stage.system.log == ["ring -"] })
+        stage.system.accepts = false
+        stage.center.accept(call.id, withCamera: false)
+        #expect(await stage.sent("offer 3"))
+        #expect(stage.engine.log.first == "prepare audio")
+    }
+
+    @Test func ringsInTheAppWhereTheSystemMustNot() async {
+        let stage = await Stage(system: true)
+        stage.system.isAvailable = false
+        let call = stage.ring()
+        #expect(await stage.settle { stage.system.log == ["bell"] })
+        #expect(stage.center.ringingHere == [call])
+    }
+
+    /// Otherwise the system goes on ringing, and never turns the sound on.
+    @Test func callingSomeoneWhoRingsAnswersThroughTheSystem() async {
+        let stage = await Stage(system: true)
+        let call = stage.ring()
+        #expect(await stage.settle { stage.system.log == ["ring -"] })
+        stage.center.start(chat, media: .audio)
+        #expect(await stage.sent("offer 3"))
+        #expect(stage.center.active?.id == call.id)
+        #expect(stage.center.active?.isCameraOn == false)
+        #expect(stage.system.log == ["ring -", "request", "silence"])
+        #expect(stage.engine.log.first == "prepare audio system")
+    }
+
+    @Test func controlsCountBeforeTheEngineKnowsTheCall() async {
+        let stage = await Stage(system: true)
+        let hold = Hold()
+        stage.system.hold = hold
+        stage.center.start(chat, media: .audio)
+        await hold.reached()
+        stage.center.setMuted(true)
+        stage.center.setCamera(true)
+        stage.center.flipCamera()
+        let early = stage.engine.log.count
+        hold.release()
+        #expect(await stage.phase(.calling))
+        #expect(
+            stage.engine.log.dropFirst(early) == ["prepare video system", "mute true", "back"])
+    }
+
+    @Test func hangingUpBeforeTheSystemKnowsTheCallOpensNothing() async {
+        let stage = await Stage(system: true)
+        let hold = Hold()
+        stage.system.hold = hold
+        stage.center.start(chat, media: .audio)
+        await hold.reached()
+        stage.center.hangUp()
+        hold.release()
+        #expect(await stage.settle { stage.system.log.last == "ended hungUp" })
+        #expect(stage.engine.log == ["stop"])
     }
 
     @Test func aResetEndsEverything() async {
@@ -398,6 +491,18 @@ private struct Stage {
         #expect(stage.center.isInCall)
         model.showErasedStore()
         #expect(!stage.center.isInCall)
+    }
+
+    @Test func aLockedAppNeverTurnsTheCameraOn() async {
+        let stage = await Stage()
+        let model = ShellModel(
+            backend: stage.backend, requiresAuthentication: true, calls: stage.center)
+        #expect(model.gate.isLocked)
+        let call = stage.ring()
+        stage.center.accept(call.id, withCamera: true)
+        #expect(stage.center.active?.isCameraOn == false)
+        stage.center.setCamera(true)
+        #expect(stage.center.active?.isCameraOn == false)
     }
 
     @Test func settingsAreReadAndSaved() async {

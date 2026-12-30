@@ -61,6 +61,8 @@ final class WebRTCCallEngine: CallEngine {
         let report: @MainActor (CallEngineEvent) -> Void
         let audioTrack: RTCAudioTrack
         var camera: CameraFeed?
+        /// What the user wants, also while iOS still asks for the camera.
+        var wantsCamera: Bool
         var isMuted = false
         var usesFrontCamera = true
         var connection: RTCPeerConnection?
@@ -73,11 +75,12 @@ final class WebRTCCallEngine: CallEngine {
         var watch: Task<Void, Never>?
 
         init(
-            id: UUID, audioTrack: RTCAudioTrack,
+            id: UUID, audioTrack: RTCAudioTrack, wantsCamera: Bool,
             report: @escaping @MainActor (CallEngineEvent) -> Void
         ) {
             self.id = id
             self.audioTrack = audioTrack
+            self.wantsCamera = wantsCamera
             self.report = report
         }
 
@@ -102,21 +105,22 @@ final class WebRTCCallEngine: CallEngine {
         _ id: UUID, media: CallMedia, usesSystem: Bool,
         report: @escaping @MainActor (CallEngineEvent) -> Void
     ) async throws {
-        guard await AVAudioApplication.requestRecordPermission() else {
-            throw VoiceFailure.microphoneOff
-        }
-        try Task.checkCancellation()
         session?.close()
         let source = Self.factory.audioSource(
             with: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil))
         let session = Session(
             id: id, audioTrack: Self.factory.audioTrack(with: source, trackId: "audio0"),
-            report: report)
+            wantsCamera: media == .video, report: report)
+        // Before iOS asks, so that the controls and the end of the call find it.
         self.session = session
+        guard await AVAudioApplication.requestRecordPermission() else {
+            throw VoiceFailure.microphoneOff
+        }
+        _ = try current(id)
         audio.open(isVideo: media == .video, usesSystem: usesSystem) { [weak session] in
             session?.report(.routes($0, current: $1))
         }
-        if media == .video { await openCamera(session) }
+        await openCamera(session)
         _ = try current(id)
     }
 
@@ -155,6 +159,9 @@ final class WebRTCCallEngine: CallEngine {
         silenceEmptySenders(of: connection)
         let offer = try await connection.makeLocalOffer()
         _ = try current(id)
+        // The transceivers had no place to find them by until now.
+        replace(.microphone, of: session)
+        replace(.camera, of: session)
         session.guards?.protectSenders(of: connection)
         return (offer, try await firstCandidates(id))
     }
@@ -383,6 +390,7 @@ final class WebRTCCallEngine: CallEngine {
 
     func setCamera(_ id: UUID, _ isOn: Bool) {
         guard let session = try? current(id) else { return }
+        session.wantsCamera = isOn
         guard isOn else { return closeCamera(session) }
         Task {
             await openCamera(session)
@@ -391,21 +399,22 @@ final class WebRTCCallEngine: CallEngine {
         }
     }
 
-    func flipCamera(_ id: UUID) {
-        guard let session = try? current(id) else { return }
-        session.usesFrontCamera.toggle()
-        session.camera?.start(front: session.usesFrontCamera)
+    func flipCamera(_ id: UUID, toFront isFront: Bool) {
+        guard let session = try? current(id), session.usesFrontCamera != isFront else { return }
+        session.usesFrontCamera = isFront
+        session.camera?.start(front: isFront)
     }
 
     func select(_ id: UUID, route: CallRoute.ID) { audio.select(route) }
 
     private func openCamera(_ session: Session) async {
-        guard session.camera == nil else { return }
-        guard await AVCaptureDevice.requestAccess(for: .video), !Task.isCancelled,
-            self.session === session, session.camera == nil
-        else { return session.report(.cameraUnavailable) }
+        guard session.wantsCamera, session.camera == nil else { return }
+        let isAllowed = await AVCaptureDevice.requestAccess(for: .video)
+        // Turned off or opened by a later request in the meantime.
+        guard self.session === session, session.wantsCamera, session.camera == nil else { return }
         let camera = CameraFeed(factory: Self.factory)
-        guard camera.start(front: session.usesFrontCamera) else {
+        guard isAllowed, camera.start(front: session.usesFrontCamera) else {
+            session.wantsCamera = false
             return session.report(.cameraUnavailable)
         }
         session.camera = camera

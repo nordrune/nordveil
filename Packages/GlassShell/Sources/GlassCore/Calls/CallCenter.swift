@@ -29,6 +29,8 @@ public final class CallCenter {
     @ObservationIgnored weak var shell: ShellModel?
     /// Called when the core is no longer needed for a call, and all of it was sent.
     @ObservationIgnored public var didBecomeIdle: (@MainActor () -> Void)?
+    /// Called while the sound of a call that is over still keeps the app running.
+    @ObservationIgnored public var willStopSound: (@MainActor () -> Void)?
 
     private let backend: any CallBackend
     private let engine: any CallEngine
@@ -91,12 +93,16 @@ public final class CallCenter {
         settings = next
     }
 
-    private var usesSystem: Bool { (settings ?? CallSettings()).usesSystem && system.isAvailable }
+    private var wantsSystem: Bool { (settings ?? CallSettings()).usesSystem }
 
     // MARK: The user
 
     public func start(_ chat: Conversation, media: CallMedia) {
         guard canCall(chat), let peer = chat.callPeer else { return }
+        // They are calling already, and only an answer stops the ringing of the system.
+        if let theirs = incoming.first(where: { $0.peer.contactID == peer.contactID }) {
+            return accept(theirs.id, withCamera: media == .video)
+        }
         isMinimized = false
         send(.start(UUID(), peer, media))
     }
@@ -119,7 +125,10 @@ public final class CallCenter {
         ask(.mute(active.id, isMuted))
     }
 
-    public func setCamera(_ isOn: Bool) { send(.camera(isOn)) }
+    public func setCamera(_ isOn: Bool) {
+        guard !isOn || allowsCamera else { return }
+        send(.camera(isOn))
+    }
     public func flipCamera() { send(.flipCamera) }
     public func select(_ route: CallRoute) { send(.route(route.id)) }
     /// Goes on with a call that their app does not encrypt end to end, or ends it.
@@ -140,6 +149,9 @@ public final class CallCenter {
     /// What the user chose here before the system confirmed the answer.
     @ObservationIgnored private var cameraChoice: (call: UUID, isOn: Bool)?
 
+    /// A locked app does not show what its camera sends.
+    private var allowsCamera: Bool { shell?.gate.isLocked != true }
+
     private func isVideo(_ id: UUID) -> Bool {
         incoming.first { $0.id == id }?.media == .video
     }
@@ -151,7 +163,14 @@ public final class CallCenter {
             return
         }
         Task {
-            if await !system.request(action) { perform(action) }
+            guard await !system.request(action) else { return }
+            if case .answer = action, incoming.contains(where: { $0.id == id }),
+                shownBySystem.remove(id) != nil
+            {
+                // It would never turn the sound on for a call it has not answered.
+                system.didEnd(id, reason: .notConnected)
+            }
+            perform(action)
         }
     }
 
@@ -162,7 +181,7 @@ public final class CallCenter {
             let choice = cameraChoice.flatMap { $0.call == id ? $0.isOn : nil }
             cameraChoice = nil
             isMinimized = false
-            send(.accept(id, withCamera: choice ?? isVideo(id)))
+            send(.accept(id, withCamera: allowsCamera && (choice ?? isVideo(id))))
             return isInCall && active?.id == id
         case .end(let id):
             send(id == active?.id ? .hangUp : .decline(id))
@@ -199,8 +218,8 @@ public final class CallCenter {
         switch effect {
         case .ring(let call): ring(call)
         case .stopRinging(let id, let reason): stopRinging(id, reason)
-        case .started, .connected, .ended: report(effect)
-        case .prepare(let media): prepare(media)
+        case .connected, .ended: report(effect)
+        case .prepare: prepare()
         case .makeOffer(let key):
             step { [self] id in
                 .offered(try await outgoing(engine.makeOffer(id, setup: setup(key))))
@@ -236,9 +255,12 @@ public final class CallCenter {
             }
         case .setMuted(let isMuted): if let active { engine.setMuted(active.id, isMuted) }
         case .setCamera(let isOn): if let active { engine.setCamera(active.id, isOn) }
-        case .flipCamera: if let active { engine.flipCamera(active.id) }
+        case .flipCamera(let isFront):
+            if let active { engine.flipCamera(active.id, toFront: isFront) }
         case .select(let route): if let active { engine.select(active.id, route: route) }
-        case .stopEngine(let id): engine.stop(id)
+        case .stopEngine(let id):
+            willStopSound?()
+            engine.stop(id)
         case .send(let contact, let command): send(command, to: contact)
         case .arm(let timer, let seconds): arm(timer, seconds)
         case .disarm(let timer): timers.removeValue(forKey: timer)?.cancel()
@@ -255,10 +277,16 @@ public final class CallCenter {
     }
 
     private func ring(_ call: IncomingCall) {
-        guard usesSystem else { return ringer.startRinging() }
+        guard wantsSystem else { return ringer.startRinging() }
         shownBySystem.insert(call.id)
         let name = systemName(call.peer)
         Task {
+            let isAvailable = await system.isAvailable
+            guard incoming.contains(where: { $0.id == call.id }) else { return }
+            guard isAvailable else {
+                shownBySystem.remove(call.id)
+                return ringer.startRinging()
+            }
             guard await !system.ring(call, name: name) else { return }
             // A Focus or a full screen refused it. The banner in the app stays without a sound.
             shownBySystem.remove(call.id)
@@ -272,12 +300,6 @@ public final class CallCenter {
 
     private func report(_ effect: CallMachine.Effect) {
         switch effect {
-        case .started:
-            guard let active, usesSystem else { return }
-            shownBySystem.insert(active.id)
-            system.start(
-                active.id, contact: active.peer.contactID, name: systemName(active.peer),
-                media: active.media)
         case .connected:
             if let active, shownBySystem.contains(active.id) { system.didConnect(active.id) }
         case .ended(let id, let reason):
@@ -302,16 +324,36 @@ public final class CallCenter {
             description: data.description, candidates: outgoing(data.candidates))
     }
 
-    private func prepare(_ media: CallMedia) {
+    /// Throws for a call that has ended while its step was waiting.
+    private func running(_ id: UUID) throws -> ActiveCall {
+        guard let active, active.id == id, !active.isOver else { throw CancellationError() }
+        return active
+    }
+
+    /// Shows an outgoing call on the system's screen. One that it refuses goes on without it.
+    private func show(_ id: UUID) async throws {
+        guard wantsSystem, await system.isAvailable else { return }
+        let call = try running(id)
+        guard
+            await system.start(
+                id, contact: call.peer.contactID, name: systemName(call.peer), media: call.media)
+        else { return }
+        guard (try? running(id)) != nil else { return system.didEnd(id, reason: .hungUp) }
+        shownBySystem.insert(id)
+    }
+
+    private func prepare() {
         ringer.stopRinging()
         shell?.makeRoomForCall()
-        guard let id = active?.id else { return }
-        let isShown = shownBySystem.contains(id)
         step { [self] id in
             // An empty answer about the servers must never show the address of this device.
             if settings == nil { settings = try await backend.callSettings() }
             if let problem = settings?.problem { throw CallProblem(errorDescription: problem) }
-            try await engine.prepare(id, media: media, usesSystem: isShown) { [weak self] event in
+            if try running(id).direction == .outgoing { try await show(id) }
+            let media: CallMedia = try running(id).isCameraOn ? .video : .audio
+            try await engine.prepare(
+                id, media: media, usesSystem: shownBySystem.contains(id)
+            ) { [weak self] event in
                 guard let self else { return }
                 if case .candidates(let found) = event {
                     send(.engine(.candidates(outgoing(found))), for: id)
@@ -319,8 +361,16 @@ public final class CallCenter {
                     send(.engine(event), for: id)
                 }
             }
+            applyControls(to: try running(id), opened: media)
             return .prepared
         }
+    }
+
+    /// What the user chose before the engine knew the call.
+    private func applyControls(to call: ActiveCall, opened media: CallMedia) {
+        if call.isMuted { engine.setMuted(call.id, true) }
+        if !call.usesFrontCamera { engine.flipCamera(call.id, toFront: false) }
+        if call.isCameraOn != (media == .video) { engine.setCamera(call.id, call.isCameraOn) }
     }
 
     /// The first failure of a vital step ends the call. The others are only a chance missed.

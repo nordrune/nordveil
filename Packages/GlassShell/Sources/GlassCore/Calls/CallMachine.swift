@@ -177,11 +177,10 @@ public struct CallMachine: Equatable, Sendable {
     enum Effect: Equatable, Sendable {
         case ring(IncomingCall)
         case stopRinging(UUID, CallEndReason)
-        case started
         case connected
         case ended(UUID, CallEndReason)
 
-        case prepare(CallMedia)
+        case prepare
         case makeOffer(CallKey?)
         case answer(Session, CallKey?)
         case finish(Session)
@@ -190,7 +189,7 @@ public struct CallMachine: Equatable, Sendable {
         case applyRestart(Session)
         case setMuted(Bool)
         case setCamera(Bool)
-        case flipCamera
+        case flipCamera(toFront: Bool)
         case select(CallRoute.ID)
         case stopEngine(UUID)
 
@@ -236,7 +235,7 @@ public struct CallMachine: Equatable, Sendable {
         active = ActiveCall(
             id: id, peer: peer, direction: .outgoing, media: media, isCameraOn: media == .video,
             isInCore: false)
-        return [.disarm(.farewell), .started, .prepare(media)]
+        return [.disarm(.farewell), .prepare]
     }
 
     private mutating func accept(_ id: UUID, withCamera: Bool, at now: Date) -> [Effect] {
@@ -248,9 +247,7 @@ public struct CallMachine: Equatable, Sendable {
             isCameraOn: withCamera, isInCore: true, key: call.key)
         next.encryption = call.key == nil ? .transportOnly : .endToEnd
         active = next
-        effects += [
-            .disarm(.farewell), .disarm(.ringing(id)), .prepare(withCamera ? .video : .audio),
-        ]
+        effects += [.disarm(.farewell), .disarm(.ringing(id)), .prepare]
         return effects
     }
 
@@ -288,7 +285,7 @@ public struct CallMachine: Equatable, Sendable {
             return [.setCamera(isOn)]
         case .flipCamera where call.isCameraOn:
             active?.usesFrontCamera.toggle()
-            return [.flipCamera]
+            return [.flipCamera(toFront: !call.usesFrontCamera)]
         case .route(let id) where call.routes.contains { $0.id == id }:
             active?.route = id
             return [.select(id)]

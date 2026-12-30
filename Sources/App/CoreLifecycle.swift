@@ -29,6 +29,7 @@ final class CoreLifecycle {
             MainActor.assumeIsolated { _ = activity.stopAndWait() }
         }
         calls?.didBecomeIdle = { [weak self] in self?.callsDidEnd() }
+        calls?.willStopSound = { [weak self] in self?.callWillStop() }
     }
 
     /// False while the app is on the screen, where it receives anyway. iOS can also launch the app
@@ -65,21 +66,20 @@ final class CoreLifecycle {
     /// iOS lets the app run as long as there is sound. Until then only the assertion does.
     private func hold() {
         isHeldByCall = true
-        endAssertion()
-        generation += 1
-        let generation = self.generation
-        assertion = UIApplication.shared.beginBackgroundTask(withName: "Call") { [weak self] in
-            MainActor.assumeIsolated { self?.expireHold(generation: generation) }
+        guard !beginAssertion("Call") else { return }
+        if calls?.isAudible != true {
+            isHeldByCall = false
+            calls?.giveUp()
+            activity.stopAndWait()
         }
+        endAssertion()
     }
 
-    private func expireHold(generation: Int) {
-        guard isHeldByCall, generation == self.generation else { return }
-        guard calls?.isAudible != true else { return endAssertion() }
-        // Nobody can answer any more, and iOS would end the app with an open database.
-        isHeldByCall = false
-        calls?.giveUp()
-        end(assertion, after: activity.stopNow())
+    /// The assertion from the start of the call is long over, and the other side still has to be
+    /// told while the database is open.
+    private func callWillStop() {
+        guard isHeldByCall, assertion == .invalid else { return }
+        hold()
     }
 
     private func callsDidEnd() {
@@ -89,24 +89,37 @@ final class CoreLifecycle {
     }
 
     private func suspend() {
-        endAssertion()
-        generation += 1
-        let generation = self.generation
-        assertion = UIApplication.shared.beginBackgroundTask(withName: "Finish sending") {
-            [weak self] in
-            MainActor.assumeIsolated { self?.expire(generation: generation) }
-        }
-        guard assertion != .invalid else {
+        guard beginAssertion("Finish sending") else {
             activity.stopAndWait()
-            return
+            return endAssertion()
         }
         end(assertion, after: activity.suspend())
+    }
+
+    /// Takes the new one before it lets go of the old one. False when iOS gives no more time, and
+    /// then the old one stays until the database is closed.
+    private func beginAssertion(_ name: String) -> Bool {
+        generation += 1
+        let next = UIApplication.shared.beginBackgroundTask(withName: name) {
+            [weak self, generation] in
+            MainActor.assumeIsolated { self?.expire(generation: generation) }
+        }
+        guard next != .invalid else { return false }
+        endAssertion()
+        assertion = next
+        return true
     }
 
     /// The assertion lasts until the database is closed, because iOS kills an app that it suspends
     /// with a locked file in a shared container.
     private func expire(generation: Int) {
         guard !isInForeground, assertion != .invalid, generation == self.generation else { return }
+        if isHeldByCall {
+            guard calls?.isAudible != true else { return endAssertion() }
+            // Nobody can answer any more.
+            isHeldByCall = false
+            calls?.giveUp()
+        }
         end(assertion, after: activity.stopNow())
     }
 
