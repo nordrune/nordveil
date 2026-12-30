@@ -30,7 +30,8 @@ Found by running v7.1.10. Check these again when the pin moves.
 
 - `/u` keeps answering with the old receipt and auto-accept settings after a change. `/users` reads the database.
 - `/network` reads the network settings and `/_network <json>` sets them. The core forgets them when the app ends (see step 4 below). Its own defaults never route privately, and use onion hosts as soon as there is a proxy (`onionViaSocks`), so this app never runs on them.
-- `/_get app settings` falls back to its defaults without an error when it cannot read what was saved. After a pin move, check that a saved proxy still comes back.
+- `/_get app settings` falls back to its defaults without an error, field by field, when it cannot read what was saved. After a pin move, check that a saved proxy still comes back before changing any setting, because the next save makes the defaults permanent.
+- `/_save app settings` replaces the whole record and drops fields the core does not know. See [App settings](#app-settings).
 - A SOCKS proxy must be an IP address. `localhost` is refused.
 - Only an owner can change a group's name or preferences (`/_group_profile`). An admin cannot.
 - An address made by this core shows the profile in its link, so accepting a request to it incognito is always refused, by hand and automatically. An incognito one-time link works.
@@ -45,6 +46,12 @@ Found by running v7.1.10. Check these again when the pin moves.
 - `/_update item` with the same text answers `chatItemNotChanged`. A forwarded message is never `editable`.
 - `/_forward` drops a file that is not on this device and still reports success, or sends nothing when there is no caption either. `MessageActions` offers forwarding only with the file.
 - `/_get item info` reports delivery for each member. The protocol has no read receipts.
+- `/_ttl <user> <seconds>` and `/_ttl <user> <chat> <seconds|default>` take no `off`. Zero keeps messages forever, and `default` follows the profile. A shorter time deletes older messages before the command answers and sends no event, so the open chat is read again. Notes accept the command and ignore it.
+- `/_get chat … search=` ignores case for unaccented Latin letters only, and `%` and `_` are wildcards.
+- Tags are for contacts and groups, never for notes. A second tag with the same name or emoji is refused with a database error, so `ChatTag.Draft` checks first. `/_tags <chat>` without IDs removes all.
+- `/_public group` answers before any relay is active, and nobody can join until one is. A relay that fails later sends no event, so `/_get relays` is read again until all have settled. If a relay refuses at once, the core deletes the channel again.
+- The owner of a channel posts with `#<id>(as_group=on)`. The link of a channel cannot be changed or deleted.
+- After its file was deleted from this device, a message still reports it as complete. `/_forward` would then send it without the file, so `CoreHost.hasFiles` is asked first.
 - A cancelled download goes back to `rcvInvitation` and keeps its `fileSource`, so only the status says whether a file is here. The first `rcvFileStart` reports 0 of 1.
 
 ### Photos and files
@@ -54,9 +61,21 @@ The core encrypts every attachment with its own key, and this app only passes na
 - **Send a photo:** the picker's bytes stay in memory. `chat_resize_image` makes a JPEG or PNG of at most 255 KB and `chat_resize_image_uri` the preview inside the message. Both start from the pixels, so location and camera data are gone. `chat_write_file` encrypts the photo into the core's `files` folder.
 - **Send a file:** `chat_encrypt_file` reads the picked file and writes the encrypted one. The limit is 1 GB.
 - **Before sending**, `ShellModel.attachment` holds the encrypted file. Removing it, leaving the chat, or a purge deletes that file, unless the core has accepted it.
-- **Receive:** nothing is downloaded on its own. The preview shows first, a tap sends `/freceive`, and another one `/fcancel`. When the file is on servers the user never chose and nothing hides the IP address, the core refuses with `fileNotApproved` and the app asks.
+- **Receive:** nothing is downloaded on its own, unless the user turns on small photos (up to 510 KB, upstream's limit). That never approves a server: a photo on unknown servers waits for a tap. The preview shows first, a tap sends `/freceive`, and another one `/fcancel`. When the file is on servers the user never chose and nothing hides the IP address, the core refuses with `fileNotApproved` and the app asks.
+- **Delete all files:** empties the core's `files` folder for all profiles and never touches the database. The folder itself stays.
+- **Profile pictures:** cropped to a square, and made again by the core from the pixels like a photo (`chat_resize_image_uri`, 12,500 characters). `ShellModel` keeps at most 120 decoded ones.
 - **Look at a photo:** `chat_read_file` decrypts into memory, and nothing is written. `ShellModel` keeps the decoded pictures, at most 60 and only of the open chat. A photo above 20 MB opens as a file.
 - **Open or share a file:** `chat_decrypt_file` writes a copy for the viewer and other apps. `TemporaryExports` gives each a folder in `tmp/export` with complete protection, and deletes it when the sheet closes, on a purge, and at launch. One that is still being written is deleted as soon as it is done. The viewer shows only kinds that cannot load anything from a server (`FileName.hasSafePreview`). The others can be shared.
+
+### App settings
+
+The core keeps one `AppSettings` record for all profiles in its encrypted database. The network settings and the privacy options are both in it.
+
+- `ChatClient.editAppSettings` reads the record, changes the known fields, and saves all of it, one change at a time. Fields that only other apps use survive.
+- Every read passes our own network defaults. Without them, saving a privacy option would make the core's network defaults permanent, and those never route privately.
+- The options are read before the first chat is shown. If that fails, the shell shows the error and no chats.
+- Upstream's app downloads small photos by default, and this app does not.
+- Upstream keeps "Show message status" in `UserDefaults`, and `AppSettings` has no field for it. Here it lasts until the app ends.
 
 ### Startup and background
 
@@ -196,7 +215,11 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 - Closing or changing a sheet outdates what it was still reading (`sheetGeneration`). A change it already sent still reaches the chat list.
 - A backup needs Face ID or the passcode each time. The core writes it to the temporary folder, encrypted with the database passphrase from the Keychain, which the shell shows beside it. The file is deleted when the screen closes, on a purge, and at launch. Leaving while the prompt or the export is still running abandons it, and the finished file is deleted at once.
 - A load that finishes after a purge is discarded. Events that arrive while content is purged are dropped, because the core has them on disk.
-- Decoded pictures, the open photo, message info, and a waiting attachment go with a purge too. The photo is shared from memory.
+- With previews off, a chat row shows the same two bars for every message, and the search does not look into messages.
+- Blurred photos are uncovered one by one, until the chat closes or a purge.
+- With drafts off, unsent text goes when the user opens another chat.
+- Trackers are removed from web links (`LinkCleaner`) in text that is sent, copied, or shared. The part after `#` never changes, because it holds the keys of connection links.
+- Decoded pictures, profile pictures, search results, tags, the open photo, message info, and a waiting attachment go with a purge too. The photo is shared from memory.
 - Unsent drafts are the exception: `ShellModel` keeps them in memory through a purge, so switching apps does not lose text. An explicit **Lock now** discards them.
 - `AlertContent` limits what message text reaches the system's notification store, outside the app's own memory.
 - Swift cannot reliably wipe strings from memory. Purging releases them and no more.
@@ -223,10 +246,12 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 
 - Notifications, and any delivery while the app is closed.
 - Recording voice messages and sending videos as videos. Received ones open in the file viewer.
-- Editing the caption of a photo or file, and forwarding several messages at once.
+- Editing the caption of a photo or file.
+- Link previews.
+- Adding relays to a channel, and running one's own.
 - Calls. The preference can be set, because it tells contacts what to expect.
 - Restoring a backup, and choosing the database passphrase.
-- Hidden profiles, profile pictures, and verifying group members.
+- Hidden profiles, and verifying group members.
 - A screen for the server operators' conditions of use, which upstream's app shows during onboarding. The core does not enforce them.
 
 ## Before the App Store
