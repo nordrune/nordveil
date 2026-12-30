@@ -2,6 +2,7 @@
 #if canImport(SwiftUI)
     import GlassCore
     import SwiftUI
+    import UniformTypeIdentifiers
 
     /// What this device keeps: messages, files, and a backup of both.
     struct ChatDataScreen: View {
@@ -41,6 +42,8 @@
                     LabeledContent("Files", value: model.isCoreLinked ? "Encrypted" : "Sample data")
                     NavigationLink("Export a backup") { BackupScreen(model: model) }
                         .accessibilityIdentifier("privacy.export")
+                    NavigationLink("Restore a backup") { RestoreScreen(model: model) }
+                        .accessibilityIdentifier("data.restore")
                 } header: {
                     Text("Database")
                 } footer: {
@@ -110,14 +113,86 @@
                     } footer: {
                         Text(
                             "Makes an encrypted file with all profiles, chats, and attachments. "
-                                + "Nothing is received until it is done. This app cannot restore a "
-                                + "backup yet. Never use one on two devices at once, because that "
-                                + "breaks the encryption of your chats.")
+                                + "Nothing is received until it is done. Never use one on two "
+                                + "devices at once, because that breaks the encryption of your "
+                                + "chats.")
                     }
                 }
             }
             .overlay { if model.isWorking { ProgressView() } }
             .onDisappear { Task { await model.discardArchive() } }
+        }
+    }
+
+    /// Replaces the store with a backup, from the settings or before there is a profile.
+    struct RestoreScreen: View {
+        let model: ShellModel
+        @State private var file: URL?
+        @State private var passphrase = ""
+        @State private var isPicking = false
+        @State private var isAsking = false
+
+        var body: some View {
+            ScreenList(title: "Restore a backup") {
+                Section {
+                    Button(file == nil ? "Choose a backup" : "Choose another backup") {
+                        isPicking = true
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("restore.choose")
+                    if let file {
+                        Text(file.lastPathComponent)
+                            .lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("restore.file")
+                    }
+                    SecureField("Passphrase", text: $passphrase)
+                        .verbatimInput()
+                        .submitLabel(.done)
+                        .accessibilityIdentifier("restore.passphrase")
+                } footer: {
+                    Text(
+                        "A ZIP file from this app or another SimpleX client, with the passphrase it "
+                            + "was made with. The backup is checked before anything is replaced.")
+                }
+                Section {
+                    Button("Restore", role: hasProfile ? .destructive : nil) {
+                        if hasProfile { isAsking = true } else { restore() }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(file == nil || phrase.isEmpty)
+                    .accessibilityIdentifier("restore.start")
+                } footer: {
+                    Text(
+                        "Keep the app open until it is done. Then stop using the device the backup is "
+                            + "from, because two at once break the encryption of your chats. The "
+                            + "network settings come from the backup as well.")
+                }
+            }
+            .disabled(model.isWorking)
+            .overlay { if model.isImporting { ProgressView("Checking the backup") } }
+            .interactiveDismissDisabled(model.isImporting)
+            .navigationBarBackButtonHidden(model.isImporting)
+            .fileImporter(isPresented: $isPicking, allowedContentTypes: [.zip]) { result in
+                if case .success(let url) = result { file = url }
+            }
+            .question(
+                "All profiles, chats, and files on this device are deleted and replaced with the "
+                    + "backup. This cannot be undone.",
+                isPresented: $isAsking, model: model
+            ) {
+                Button("Replace everything", role: .destructive, action: restore)
+            }
+        }
+
+        private var hasProfile: Bool { model.profile != nil }
+        private var phrase: String {
+            passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        private func restore() {
+            guard let file else { return }
+            Task { await model.importArchive(from: file, passphrase: phrase) }
         }
     }
 #endif

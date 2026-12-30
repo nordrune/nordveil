@@ -138,6 +138,9 @@ public protocol ProfileBackend: Sendable {
     /// Writes a backup to a temporary file. Nothing is received meanwhile.
     func exportArchive() async throws -> ArchiveExport
     func removeArchive() async
+    /// Replaces everything on this device with a backup. The old store stays untouched until the new
+    /// one has been checked and opened. Returns how many attachments could not be restored.
+    func importArchive(from url: URL, passphrase: String) async throws -> Int
 }
 
 public protocol ContactBackend: Sendable {

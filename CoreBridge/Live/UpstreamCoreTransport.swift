@@ -6,13 +6,23 @@ import Foundation
     import CUpstreamCore
 #endif
 
-/// The only entry point to the linked core. Returns nil until `make core` has built it.
+/// The only entry point to the linked core.
 enum UpstreamCore {
-    static func makeTransport() -> (any CoreTransport)? {
+    /// False until `make core` has built it.
+    static let isLinked: Bool = {
+        #if canImport(CUpstreamCore)
+            true
+        #else
+            false
+        #endif
+    }()
+
+    /// One core, which keeps to the first store it opens. An import runs a second one beside it.
+    static func transport() -> any CoreTransport {
         #if canImport(CUpstreamCore)
             UpstreamCoreTransport()
         #else
-            nil
+            preconditionFailure("the core is not linked")
         #endif
     }
 }

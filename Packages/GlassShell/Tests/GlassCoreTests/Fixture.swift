@@ -26,6 +26,16 @@ enum Fixture {
 
     /// Voice messages, videos, edited captions, refusals, and a message after a break.
     static let mediaLines = load("media-v7.1.10")
+    /// A good backup, one that is cut short, and one with a damaged page.
+    static let archiveLines = load("archive-v7.1.10")
+
+    /// The answer for a good backup, or else `cmdOk`.
+    static func archive(_ command: String) -> Data {
+        let kind = command.prefix { $0 != "{" }
+        return archiveLines.first { $0.command?.hasPrefix(kind) == true }?.json
+            ?? Data(#"{"result":{"_owsf":true,"cmdOk":{}}}"#.utf8)
+    }
+
     static func media(_ prefix: String, last: Bool = false) -> Data {
         pick(mediaLines, prefix, last)
     }

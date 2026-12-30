@@ -127,7 +127,7 @@ extension ShellModel {
         await work("Could not export") { _ in
             let isConfirmed = await self.authenticate()
             try self.requireArchive(request)
-            guard isConfirmed else { throw ExportFailure.notConfirmed }
+            guard isConfirmed else { throw NotConfirmed() }
             try await self.startExport(for: request).value
         }
     }
@@ -162,14 +162,6 @@ extension ShellModel {
         archiveGeneration += 1
         content.archive = nil
         await backend.removeArchive()
-    }
-
-    private enum ExportFailure: LocalizedError {
-        case notConfirmed
-
-        var errorDescription: String? {
-            "Confirm with Face ID or your passcode. This iPhone needs a passcode for that."
-        }
     }
 
     // MARK: Network

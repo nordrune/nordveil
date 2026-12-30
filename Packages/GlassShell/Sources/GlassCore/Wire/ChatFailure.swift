@@ -40,6 +40,13 @@ public enum ChatFailure: Error, Equatable, Sendable {
     case featureNotAllowed
     case tooManyReactions
     case network
+    /// The database does not open with this passphrase. A damaged one looks the same.
+    case wrongPassphrase
+    case damagedBackup
+    /// Made by a later version of the core.
+    case newerBackup
+    /// It opens, but there is no profile in it.
+    case emptyBackup
     case incompatibleGroupLink
     case other(String)
     case unexpectedReply(String)
@@ -81,6 +88,12 @@ public enum ChatFailure: Error, Equatable, Sendable {
         case .featureNotAllowed: "The settings of this chat do not allow this."
         case .tooManyReactions: "You can add up to three reactions to a message."
         case .network: "The server did not answer. Check your connection and try again."
+        case .wrongPassphrase:
+            "This is not the passphrase of the backup, or the backup is damaged. Nothing was changed."
+        case .damagedBackup:
+            "This file is not a backup, or it is damaged. Nothing was changed."
+        case .newerBackup: "This backup needs a newer version of the app. Nothing was changed."
+        case .emptyBackup: "There is no profile in this backup. Nothing was changed."
         case .incompatibleGroupLink: "This group cannot be joined right now."
         case .other(let path): "The core reported an error (\(path))."
         case .unexpectedReply(let tag): "The core sent an unexpected reply (\(tag))."

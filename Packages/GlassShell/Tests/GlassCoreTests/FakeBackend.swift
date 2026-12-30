@@ -353,6 +353,10 @@ extension FakeBackend {
         return ArchiveExport(file: URL(filePath: "/tmp/backup.zip"), passphrase: "00ff")
     }
     func removeArchive() async { try? await record(.removeArchive) }
+    func importArchive(from url: URL, passphrase: String) async throws -> Int {
+        try await record(.change("import \(passphrase)"))
+        return 0
+    }
 }
 
 extension FakeBackend {

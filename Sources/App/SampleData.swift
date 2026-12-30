@@ -280,6 +280,9 @@ extension SampleBackend {
 
     func exportArchive() async throws -> ArchiveExport { throw Self.unavailable }
     func removeArchive() async {}
+    func importArchive(from url: URL, passphrase: String) async throws -> Int {
+        throw Self.unavailable
+    }
 }
 
 // MARK: Contacts and groups

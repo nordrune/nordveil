@@ -13,6 +13,13 @@
         @FocusState private var isFocused: Bool
 
         var body: some View {
+            NavigationStack { form }
+                .presentationBackground(.black)
+                // Alerts of the sheet below cannot come up over this one.
+                .shellAlert(model, isActive: true)
+        }
+
+        private var form: some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.xl) {
                     VStack(alignment: .leading, spacing: Space.sm) {
@@ -36,6 +43,10 @@
                     .shellGlassButton(prominent: true)
                     .disabled(name.isEmpty || isCreating)
                     .accessibilityIdentifier("onboarding.create")
+                    NavigationLink("Restore a backup") { RestoreScreen(model: model) }
+                        .frame(maxWidth: .infinity)
+                        .disabled(isCreating)
+                        .accessibilityIdentifier("onboarding.restore")
                 }
                 .frame(maxWidth: metrics.readableWidth)
                 .frame(maxWidth: .infinity)
@@ -44,7 +55,6 @@
             }
             .scrollDismissesKeyboard(.interactively)
             .background(.black)
-            .presentationBackground(.black)
             .onAppear { isFocused = true }
         }
 

@@ -21,8 +21,8 @@ struct NordveilApp: App {
         let lockDelay = (defaults.object(forKey: Self.lockDelayKey) as? Int).flatMap(LockDelay.init)
         let backend: any ChatBackend
         var activity: CoreActivity?
-        if let transport = UpstreamCore.makeTransport() {
-            let host = CoreHost(session: CoreSession(transport: transport))
+        if UpstreamCore.isLinked {
+            let host = CoreHost(makeSession: { CoreSession(transport: UpstreamCore.transport()) })
             let client = ChatClient(link: host)
             let linked = CoreActivity(client: client, latch: host.suspension)
             lifecycle = CoreLifecycle(activity: linked)

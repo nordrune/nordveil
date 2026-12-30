@@ -9,6 +9,8 @@ actor ScriptedLink: CoreLink {
     struct StoreError: Error {}
     static let close = "store close"
     static let reopen = "store reopen"
+    /// Commands to the staged store have this in front.
+    static let staged = "staged "
 
     nonisolated let events = AsyncStream<CoreEvent> { $0.finish() }
     private(set) var sent: [String] = []
@@ -17,6 +19,7 @@ actor ScriptedLink: CoreLink {
 
     private var isClosed = false
     private var failingReopens = 0
+    private var importFailures: [String: ChatFailure] = [:]
 
     init(_ replies: [(String, Data)] = []) {
         let network = [
@@ -116,6 +119,35 @@ actor ScriptedLink: CoreLink {
         }
         return Data(#"{"result":{"_owsf":true,"cmdOk":{}}}"#.utf8)
     }
+
+    /// Fails the next step of an import with this name.
+    func failImport(_ step: String, with failure: ChatFailure) { importFailures[step] = failure }
+
+    private func importStep(_ step: String) async throws {
+        await log(step)
+        if let failure = importFailures.removeValue(forKey: step) { throw failure }
+    }
+
+    func prepareImport(from url: URL) async throws -> ImportPlace {
+        try await importStep("import prepare")
+        return ImportPlace(
+            archive: "/i/backup.zip", unpacked: "/i/unpacked",
+            paths: CorePaths(files: "/i/f", temporary: "/i/t", assets: "/i/a"))
+    }
+    func openImport(passphrase: String?) async throws {
+        try await importStep("import open \(passphrase ?? "own")")
+    }
+    func exchangeImport(_ command: String) async throws -> Data {
+        await log(Self.staged + command)
+        return replies.first { (Self.staged + command).hasPrefix($0.0) }?.1
+            ?? Fixture.archive(command)
+    }
+    func closeImport() async { await log("import close") }
+    func commitImport() async throws {
+        try await importStep("import commit")
+        isClosed = false
+    }
+    func discardImport() async { await log("import discard") }
 
     private func log(_ command: String) async {
         sent.append(command)

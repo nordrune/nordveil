@@ -210,7 +210,20 @@ struct ServerTestReply: WireBody {
 }
 
 struct ArchiveReply: WireBody {
-    static let tags: Set = ["archiveExported"]
-    /// One for each file the core could not add. They name paths, so only their number is used.
+    static let tags: Set = ["archiveExported", "archiveImported"]
+    /// One for each file the core could not copy. They name paths, so only their number is used.
     let archiveErrors: [JSONValue]
+}
+
+/// `/sql`, with the column names first when there are rows.
+struct RowsReply: WireBody {
+    static let tags: Set = ["sQLResult"]
+    let rows: [String]
+
+    func passes(_ check: DatabaseCheck) -> Bool {
+        switch check {
+        case .pages: rows.isEmpty
+        case .structure: rows.last == "ok"
+        }
+    }
 }

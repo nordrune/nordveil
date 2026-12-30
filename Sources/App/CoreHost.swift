@@ -10,20 +10,30 @@ actor CoreHost: CoreLink {
     nonisolated let events: AsyncStream<CoreEvent>
     nonisolated let suspension = SuspensionLatch()
     private let output: AsyncStream<CoreEvent>.Continuation
-    private let session: CoreSession
+    private let makeSession: @Sendable () -> CoreSession
+    /// Changes when a backup takes the place of the store, because a core keeps to one store.
+    private var session: CoreSession
+    /// The core of the staged store.
+    private var importSession: CoreSession?
+    /// From the swap until the new store has opened. Nothing may delete the staged folder then.
+    private var stagingHoldsOldStore = false
     private var opening: Task<CorePaths, any Error>?
     /// Network status the core has not accepted yet, because the store was closed.
     private var unsentNetwork: NetworkInfo?
+    private var lastNetwork: NetworkInfo?
+    private var networkReport: Task<Void, Never>?
     private let exports = TemporaryExports(
         root: CoreStorage.exportFolder, protection: CoreStorage.strictProtection)
     private let captures = TemporaryExports(
         root: TemporaryExports.captureFolder, protection: CoreStorage.strictProtection)
 
-    init(session: CoreSession) {
-        self.session = session
+    init(makeSession: @escaping @Sendable () -> CoreSession) {
+        self.makeSession = makeSession
+        session = makeSession()
         (events, output) = AsyncStream.makeStream()
-        // What was still being shared or recorded when the app ended.
+        // What was still being shared, recorded, or restored when the app ended.
         CoreStorage.removeTemporaryFiles()
+        try? CoreStorage.prepare().staging.removeArchive()
     }
 
     func open() async throws -> CorePaths {
@@ -231,16 +241,116 @@ actor CoreHost: CoreLink {
         try await session.open(
             CoreStore(path: storage.databasePrefix, key: key, confirmation: .yesUp),
             setUp: { try storage.protect() })
-        Task { await pumpEvents() }
-        Task { await reportNetwork() }
+        // An import that was cut short, or the old store of one that was not.
+        if !stagingHoldsOldStore, importSession == nil { try? storage.staging.remove() }
+        Task { [session] in await pumpEvents(of: session) }
+        networkReport = networkReport ?? Task { await reportNetwork() }
         return storage.paths
     }
 
+    // MARK: Import
+
+    func prepareImport(from url: URL) async throws -> ImportPlace {
+        let staging = try CoreStorage.prepare().staging
+        let isScoped = url.startAccessingSecurityScopedResource()
+        defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
+        try await Self.coordinateBlocking(url) { file in
+            let values = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values.isRegularFile == true, values.fileSize ?? 0 > 0 else {
+                throw ChatFailure.damagedBackup
+            }
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            // The signature of a ZIP file.
+            guard try handle.read(upToCount: 4) == Data([0x50, 0x4B, 0x03, 0x04]) else {
+                throw ChatFailure.damagedBackup
+            }
+            try staging.prepare(
+                protection: CoreStorage.strictProtection, storeProtection: CoreStorage.protection)
+            try FileManager.default.copyItem(at: file, to: staging.archive)
+            try FileManager.default.setAttributes(
+                CoreStorage.strictProtection,
+                ofItemAtPath: staging.archive.path(percentEncoded: false))
+        }
+        return ImportPlace(
+            archive: staging.archive.path(percentEncoded: false),
+            unpacked: staging.unpacked.path(percentEncoded: false),
+            paths: CoreStorage.paths(in: staging.store))
+    }
+
+    func openImport(passphrase: String?) async throws {
+        await closeImport()
+        let storage = try CoreStorage.prepare()
+        let key = try passphrase.map(DatabaseKey.init) ?? DatabaseKeychain.key(for: storage)
+        let next = makeSession()
+        importSession = next
+        do {
+            try await next.open(
+                CoreStore(
+                    path: CoreStorage.prefix(in: storage.staging.store), key: key,
+                    confirmation: .yesUp))
+        } catch CoreError.migrationBlocked(let tag) {
+            throw tag == "errorNotADatabase"
+                ? ChatFailure.wrongPassphrase
+                : tag == "errorMigration" ? .newerBackup : .damagedBackup
+        }
+    }
+
+    func exchangeImport(_ command: String) async throws -> Data {
+        guard let importSession else { throw CancellationError() }
+        return try await importSession.send(command).json
+    }
+
+    func closeImport() async {
+        guard let closing = importSession else { return }
+        importSession = nil
+        try? await closing.close()
+    }
+
+    func commitImport() async throws {
+        let storage = try CoreStorage.prepare()
+        let staging = storage.staging
+        try staging.removeLeftovers()
+        try CoreStorage.protect(everythingIn: staging.store)
+        try await session.close()
+        opening = nil
+        session = makeSession()
+        try staging.swap()
+        stagingHoldsOldStore = true
+        do {
+            _ = try await openOnce()
+        } catch {
+            try? await session.close()
+            opening = nil
+            session = makeSession()
+            try staging.swap()
+            stagingHoldsOldStore = false
+            throw error
+        }
+        stagingHoldsOldStore = false
+        try? staging.remove()
+        unsentNetwork = lastNetwork
+        await sendNetwork()
+    }
+
+    func discardImport() async {
+        await closeImport()
+        guard !stagingHoldsOldStore else { return }
+        do {
+            try CoreStorage.prepare().staging.remove()
+        } catch {
+            Logger(subsystem: "com.berserkresults.nordveil", category: "storage")
+                .error("The staged backup was not deleted")
+        }
+    }
+
     /// The only reader of core events. The core blocks up to 15 seconds per call, off this actor.
-    private func pumpEvents() async {
+    private func pumpEvents(of source: CoreSession) async {
         while true {
             do {
-                guard let reply = try await session.nextEvent() else { continue }
+                let reply = try await source.nextEvent()
+                guard source === session else { return }
+                guard let reply else { continue }
                 let update = CoreEvent(json: reply.json)
                 if update.event == .suspended { await suspension.didSuspend() }
                 if update.event != .other { output.yield(update) }
@@ -252,11 +362,10 @@ actor CoreHost: CoreLink {
 
     /// Tells the core about network changes, so it reconnects at once instead of backing off.
     private func reportNetwork() async {
-        var last: NetworkInfo?
         for await path in NWPathMonitor() {
             let info = NetworkInfo(kind: .init(path), isOnline: path.status == .satisfied)
-            guard info != last else { continue }
-            last = info
+            guard info != lastNetwork else { continue }
+            lastNetwork = info
             unsentNetwork = info
             await sendNetwork()
         }

@@ -32,7 +32,7 @@ struct CoreStorage {
     static let protection: [FileAttributeKey: any Sendable] = [
         .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication
     ]
-    /// For anything that is not encrypted.
+    /// For anything that is not encrypted, and for the copy of a backup.
     static let strictProtection: [FileAttributeKey: any Sendable] = [
         .protectionKey: FileProtectionType.complete
     ]
@@ -101,6 +101,9 @@ struct CoreStorage {
         return CorePaths(files: path("files"), temporary: path("temp"), assets: path("assets"))
     }
 
+    /// Where a backup is checked before it may take the place of this store.
+    var staging: StagedStore { StagedStore(beside: root) }
+
     /// The encrypted attachments of all profiles.
     var files: FileFolder { FileFolder(root: root.appending(path: "files")) }
 
@@ -132,6 +135,16 @@ struct CoreStorage {
             atPath: root.path(percentEncoded: false))
         for name in names {
             try FileManager.default.setAttributes(Self.protection, ofItemAtPath: path(name))
+        }
+    }
+
+    static func protect(everythingIn folder: URL) throws {
+        let files = FileManager.default
+        let names = files.enumerator(atPath: folder.path(percentEncoded: false))
+        while let name = names?.nextObject() as? String {
+            try files.setAttributes(
+                protection,
+                ofItemAtPath: folder.appending(path: name).path(percentEncoded: false))
         }
     }
 

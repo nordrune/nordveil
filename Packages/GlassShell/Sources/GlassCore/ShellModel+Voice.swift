@@ -5,7 +5,7 @@ import Foundation
 
 extension ShellModel {
     /// Keeps the screen on, because leaving the app would end what is going on.
-    public var keepsScreenOn: Bool { recording != nil }
+    public var keepsScreenOn: Bool { isImporting || recording != nil }
 
     // MARK: Recording
 

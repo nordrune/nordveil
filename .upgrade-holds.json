@@ -14,6 +14,13 @@
       "reason": "/_db export in v7.1.10 fails when assets/wallpapers is missing, so createArchiveFolders makes an empty one; drop it once exportArchive in Archive.hs skips a missing folder",
       "added": "2026-12-29",
       "review_after": "2027-03-01"
+    },
+    {
+      "id": "core-import-reports-success-for-damaged-archives",
+      "where": "Packages/GlassShell/Sources/GlassCore/Chat/ArchiveImport.swift",
+      "reason": "/_db import and /_db encryption in v7.1.10 report success for a damaged database, so ArchiveImport checks every page with /sql ... PRAGMA cipher_integrity_check first; drop the check once Archive.hs verifies the ZIP checksums",
+      "added": "2026-12-30",
+      "review_after": "2027-03-01"
     }
   ]
 }

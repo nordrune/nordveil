@@ -142,6 +142,8 @@ public final class ShellModel {
     public internal(set) var isStaging = false
     public internal(set) var recording: VoiceRecording?
     public internal(set) var playback: VoicePlayback?
+    /// A backup is taking the place of the chats. Leaving the app gives up.
+    public internal(set) var isImporting = false
     /// A download that waits for the user's word.
     public var approval: FileApproval?
     var shelf = PictureShelf()
@@ -356,6 +358,18 @@ public final class ShellModel {
         } catch {
             stage = .failed(Self.describe(error))
         }
+    }
+
+    /// Everything here is about chats that are gone. If the app was left meanwhile, the next load
+    /// reads the new ones.
+    func showRestoredStore() async {
+        let isShown = gate.showsContent
+        sheet = nil
+        forgetChats()
+        selection = nil
+        drafts = [:]
+        profile = nil
+        if isShown { await load() }
     }
 
     public func refresh() async {

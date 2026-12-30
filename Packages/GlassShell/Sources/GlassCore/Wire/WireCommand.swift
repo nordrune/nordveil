@@ -17,6 +17,12 @@ public enum WireCommand: Equatable, Sendable {
     /// suspended: the next start would never return.
     case stop
     case exportArchive(path: String)
+    /// Overwrites the store it is sent to without looking at the archive first, so it only ever goes
+    /// to a staged one. `temporary` is where the core unpacks.
+    case importArchive(path: String, temporary: String)
+    /// Changes the passphrase. Reports success for a damaged database as well, so check that first.
+    case encryptDatabase(from: String, to: String)
+    case checkDatabase(Database, DatabaseCheck)
 
     case users
     case activateUser(Int64)
@@ -138,6 +144,13 @@ public enum WireCommand: Equatable, Sendable {
         case .version: "/version"
         case .stop: "/_stop"
         case .exportArchive(let path): "/_db export " + Self.json(["archivePath": path])
+        case .importArchive(let path, let temporary):
+            "/_db import "
+                + Self.json(["archivePath": path, "parentTempDirectory": temporary])
+        case .encryptDatabase(let old, let new):
+            "/_db encryption " + Self.json(["currentKey": old, "newKey": new])
+        case .checkDatabase(let database, let check):
+            "/sql \(database.rawValue) PRAGMA \(check.rawValue)"
 
         case .users: "/users"
         case .activateUser(let user): "/_user \(user)"
@@ -335,6 +348,19 @@ public struct NetworkInfo: Encodable, Equatable, Sendable {
         networkType = kind
         online = isOnline
     }
+}
+
+/// The core keeps two databases beside each other.
+public enum Database: String, CaseIterable, Sendable {
+    case chat
+    case agent
+}
+
+public enum DatabaseCheck: String, Sendable {
+    /// Compares every page with its signature. Returns only the bad ones.
+    case pages = "cipher_integrity_check"
+    /// Returns `ok`, or what is wrong.
+    case structure = "quick_check"
 }
 
 private struct Profile: Encodable {

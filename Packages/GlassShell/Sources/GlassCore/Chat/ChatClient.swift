@@ -2,7 +2,7 @@
 import Foundation
 
 /// The running core as this package sees it: text in, JSON out.
-public protocol CoreLink: Sendable {
+public protocol CoreLink: ImportLink {
     var events: AsyncStream<CoreEvent> { get }
     /// Opens the database once. Later calls return the same paths, and repeat a failed reopen.
     func open() async throws -> CorePaths
@@ -61,7 +61,11 @@ public actor ChatClient: ChatBackend {
     private var isRunning = false
     private var starting: Task<Void, any Error>?
     private var exporting: Task<ArchiveExport, any Error>?
+    private var importing: Task<Int, any Error>?
     private var mustActivate = false
+    /// From the way to the background until the app is back. An import that ends meanwhile must not
+    /// open a database again.
+    private var isLeaving = false
 
     public init(link: any CoreLink) {
         self.link = link
@@ -218,8 +222,68 @@ public actor ChatClient: ChatBackend {
 
     public func removeArchive() async { await link.removeArchive() }
 
+    /// The store rests while the backup is put together and checked beside it, so nothing changes in
+    /// it until then. Leaving the app gives up.
+    public func importArchive(from url: URL, passphrase: String) async throws -> Int {
+        guard importing == nil else { throw ChatFailure.notPossibleNow }
+        let task = Task { try await replaceStore(from: url, passphrase: passphrase) }
+        importing = task
+        defer { importing = nil }
+        return try await task.value
+    }
+
+    private func replaceStore(from url: URL, passphrase: String) async throws -> Int {
+        let phrase = passphrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !phrase.isEmpty else { throw ChatFailure.wrongPassphrase }
+        var isNewSession = false
+        do {
+            let place = try await link.prepareImport(from: url)
+            try? await starting?.value
+            _ = try? await exporting?.value
+            try Task.checkCancellation()
+            if isRunning {
+                mustActivate = true
+                try? await run(.suspend(microseconds: 0))
+            }
+            try await link.closeStore()
+            let skipped = try await ArchiveImport(link: link, passphrase: phrase).run(in: place)
+            try Task.checkCancellation()
+            isNewSession = true
+            forgetStore()
+            try await link.commitImport()
+            if isLeaving { await closeStore() }
+            return skipped
+        } catch {
+            await link.discardImport()
+            if !isLeaving {
+                // The old core may be the one that sleeps, or a new one that has to start.
+                if isNewSession { mustActivate = true }
+                try? await resume()
+                if isNewSession { _ = try? await start() }
+            }
+            throw error
+        }
+    }
+
+    /// Nothing that was set up in the old core holds for the next one.
+    private func forgetStore() {
+        userID = nil
+        isConfigured = false
+        isNetworkRestored = false
+        networkFallback = nil
+        lastEdits = [:]
+        isRunning = false
+        mustActivate = false
+    }
+
     /// True when the core accepted the command and will report `.suspended`.
     public func suspend() async -> Bool {
+        isLeaving = true
+        if let importing {
+            importing.cancel()
+            _ = await importing.result
+            return false
+        }
         // A start that loses its database halfway leaves the core running without connections.
         try? await starting?.value
         _ = try? await exporting?.value
@@ -234,9 +298,12 @@ public actor ChatClient: ChatBackend {
 
     /// Stops at once and closes the database. The core reports no `.suspended` for this.
     public func stopNow() async {
+        isLeaving = true
+        importing?.cancel()
         if starting != nil { mustActivate = true }
         if isRunning { try? await run(.suspend(microseconds: 0)) }
         await closeStore()
+        _ = await importing?.result
     }
 
     /// The link reports a failure. Nothing better can be done on the way to the background.
@@ -246,6 +313,7 @@ public actor ChatClient: ChatBackend {
 
     /// Opens the database, then wakes the core. After a failure, `start` tries both again.
     public func resume() async throws {
+        isLeaving = false
         if isRunning { mustActivate = true }
         try await link.reopenStore()
         try await activateIfNeeded()

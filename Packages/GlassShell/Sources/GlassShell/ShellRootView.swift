@@ -27,7 +27,7 @@
             .environment(\.layoutMetrics, metrics)
             .onLayoutMetricsChange { metrics = $0 }
             .background(.black)
-            .shellAlert(model, isActive: model.sheet == nil)
+            .shellAlert(model, isActive: model.sheet == nil && model.stage != .needsProfile)
             .privacyShield(model)
             .sheet(item: sheet(fullScreen: false)) { layer($0) }
             #if os(iOS)
