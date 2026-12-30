@@ -40,3 +40,11 @@ public enum GlassTint {
     /// Fill of our own message bubbles, which are content and not glass.
     public static let bubble: Double = 0.24
 }
+
+public enum CameraSize {
+    public static let shutter: CGFloat = 72
+    /// The mark where the user tapped to focus.
+    public static let focus: CGFloat = 76
+    /// Black behind controls over a live picture, so white symbols stay readable on snow.
+    public static let scrim: Double = 0.6
+}

@@ -21,6 +21,8 @@ public enum SystemVoice {
     /// Turning the session on and off blocks its thread, so both happen here, in order.
     enum AudioSession {
         private static let queue = DispatchQueue(label: "audio.session", qos: .userInitiated)
+        /// Changes with every `use`. Whoever releases late checks that nobody came after.
+        @MainActor private(set) static var turn = 0
 
         /// On the main actor like its callers, so it takes its place in the queue when it is called
         /// and a later `release` stays behind it.
@@ -29,6 +31,7 @@ public enum SystemVoice {
             _ category: AVAudioSession.Category, mode: AVAudioSession.Mode,
             options: AVAudioSession.CategoryOptions
         ) async throws {
+            turn += 1
             try await withCheckedThrowingContinuation { continuation in
                 queue.async {
                     let session = AVAudioSession.sharedInstance()
