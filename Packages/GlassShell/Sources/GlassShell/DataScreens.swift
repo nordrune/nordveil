@@ -127,6 +127,8 @@
     /// Replaces the store with a backup, from the settings or before there is a profile.
     struct RestoreScreen: View {
         let model: ShellModel
+        /// Off when the guide is the screen below.
+        var offersGuide = true
         @State private var file: URL?
         @State private var passphrase = ""
         @State private var isPicking = false
@@ -150,6 +152,12 @@
                         .verbatimInput()
                         .submitLabel(.done)
                         .accessibilityIdentifier("restore.passphrase")
+                    if offersGuide {
+                        NavigationLink("How to export from SimpleX Chat") {
+                            MigrationGuideScreen(model: model, offersRestore: false)
+                        }
+                        .accessibilityIdentifier("restore.guide")
+                    }
                 } footer: {
                     Text(
                         "A ZIP file from this app or another SimpleX client, with the passphrase it "

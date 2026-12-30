@@ -47,6 +47,12 @@
                         .frame(maxWidth: .infinity)
                         .disabled(isCreating)
                         .accessibilityIdentifier("onboarding.restore")
+                    NavigationLink("Moving from SimpleX Chat?") {
+                        MigrationGuideScreen(model: model)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .disabled(isCreating)
+                    .accessibilityIdentifier("onboarding.migrate")
                 }
                 .frame(maxWidth: metrics.readableWidth)
                 .frame(maxWidth: .infinity)

@@ -148,6 +148,7 @@ The core's import destroys the store it runs in, so it never runs in the live on
 - What was unpacked is deleted at the end, on every failure, and at launch. A staged store that is left over goes when the live one has opened.
 - With a profile on this device, the user confirms the loss and then Face ID or the passcode. On the first screen there is nothing to lose.
 - The network settings are part of the backup, and the screen says so.
+- `MigrationGuideScreen` names the buttons of the official app as of v7.1.10. Compare them with `DatabaseView.swift` when the pin moves.
 - A damaged attachment is not found here. It fails when someone opens it, because each file has its own signature.
 
 ### Background refresh
