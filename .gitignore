@@ -19,6 +19,7 @@ xcuserdata/
 
 # Local signing and secrets
 Config/Local.xcconfig
+Config/Local.ota.sh
 *.p8
 *.p12
 *.cer

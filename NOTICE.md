@@ -10,6 +10,7 @@ Nordveil is an independent third-party iOS client compatible with the SimpleX ne
 
 ## This shell
 
+- Copyright (C) 2026 Nordveil contributors.
 - The SwiftUI shell, the bridge, and the scripts are a separate work, written with AI assistance, and licensed under AGPL-3.0-only. See [LICENSE](LICENSE).
 - Anyone who receives a build is entitled to the complete corresponding source: this repository at the build's commit plus the pinned upstream commit.
 

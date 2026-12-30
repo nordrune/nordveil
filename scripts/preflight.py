@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LIVE_ADAPTER = "CoreBridge/Live/UpstreamCoreTransport.swift"
 SKIP_DIRS = {".git", ".build", "build", "Vendor", "DerivedData"}
+LOCAL_FILES = {"Config/Local.xcconfig", "Config/Local.ota.sh"}
 SPDX = "SPDX-License-Identifier: AGPL-3.0-only"
 
 CRYPTO = re.compile(
@@ -38,7 +39,14 @@ VIEW_RULES = (
 )
 CORE_SOURCE_SUFFIXES = {".hs", ".cabal", ".patch", ".diff", ".a", ".xcframework"}
 APP_GROUP = "$(APP_GROUP_IDENTIFIER)"
-PLACEHOLDERS = ("com.example.placeholder", "Glass Placeholder")
+PLACEHOLDERS = ("com.example.simplexglass", "Glass Placeholder")
+
+PRIVATE = re.compile(r"private\.exampl[e]|\b198\.51\.100\.|id_privat[e]", re.I)
+MAX_EMBEDDED_IMAGE = 4096
+EMBEDDED_IMAGE = re.compile(
+    r"(?:data:image/[\w.+-]+;base64,|/9j/|iVBORw0KGgo|R0lGOD|UklGR)"
+    rf"[A-Za-z0-9+/=\\]{{{MAX_EMBEDDED_IMAGE},}}"
+)
 
 
 def strip_comments(text: str) -> str:
@@ -61,6 +69,15 @@ def check_swift(path: str, text: str) -> list[str]:
                 continue
             if match := rule.search(code):
                 problems.append(f"{path}: {match.group(0).strip()}: {fix}")
+    return problems
+
+
+def check_public(path: str, text: str) -> list[str]:
+    problems = []
+    if match := PRIVATE.search(text):
+        problems.append(f"{path}: private infrastructure: {match.group(0)}")
+    if EMBEDDED_IMAGE.search(text):
+        problems.append(f"{path}: embedded image over 4 KiB, use an empty placeholder")
     return problems
 
 
@@ -150,10 +167,20 @@ def check_project(spec: dict, root: Path) -> list[str]:
 
 
 def repo_files(root: Path) -> list[Path]:
+    """What git tracks or would add. Without git, everything but build output and local settings."""
+    listed = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        capture_output=True,
+        text=True,
+    )
+    if listed.returncode == 0:
+        paths = sorted({root / name for name in listed.stdout.split("\0") if name})
+        return [path for path in paths if path.is_file()]
     return [
         path
         for path in sorted(root.rglob("*"))
         if path.is_file()
+        and path.relative_to(root).as_posix() not in LOCAL_FILES
         and not any(
             part in SKIP_DIRS or part.endswith(".xcodeproj")
             for part in path.relative_to(root).parts
@@ -165,6 +192,9 @@ def run(root: Path, release: bool = False) -> tuple[list[str], list[str]]:
     problems, warnings = [], []
     for path in repo_files(root):
         relative = path.relative_to(root).as_posix()
+        data = path.read_bytes()
+        if b"\0" not in data:
+            problems += check_public(relative, data.decode(errors="replace"))
         if path.suffix in CORE_SOURCE_SUFFIXES:
             problems.append(f"{relative}: core source, patches, and binaries stay out of this repo")
         elif path.suffix == ".swift":

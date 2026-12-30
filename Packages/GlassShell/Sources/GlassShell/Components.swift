@@ -10,10 +10,12 @@
     #endif
 
     enum Clipboard {
+        /// Stays on this device, so Universal Clipboard never hands a message or link to another one.
         @MainActor
         static func copy(_ text: String) {
             #if canImport(UIKit)
-                UIPasteboard.general.string = text
+                UIPasteboard.general.setItems(
+                    [[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true])
             #else
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)

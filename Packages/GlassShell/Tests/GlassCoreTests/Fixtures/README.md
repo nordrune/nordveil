@@ -16,6 +16,6 @@ They were recorded on 2026-12-29 by linking the archives from `make core` into a
 
 In the settings file, L is a profile of its own, and A, B, and C know each other. The errors in it are real refusals.
 
-Changes to the recordings: repeated lines and most of the migration list are dropped, upstream's preset contact card has no picture, the pictures of the relays are replaced with an empty JPEG, the path of the exported file is shortened, the previews inside photo and video messages are replaced with the start and end of a JPEG, and the paths of the backups are shortened.
+Changes to the recordings: repeated lines and most of the migration list are dropped, upstream's preset contact card has no picture, the pictures of the relays (upstream's logo) are replaced with an empty JPEG in every file, the path of the exported file is shortened, the previews inside photo and video messages are replaced with the start and end of a JPEG, and the paths of the backups are shortened.
 
 Record them again when the pin moves.

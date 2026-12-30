@@ -9,7 +9,7 @@ Nordveil: independent third-party AGPL-3.0 iOS client on the untouched upstream 
 - Only `CoreBridge/Live/UpstreamCoreTransport.swift` calls the C interface.
 - "SimpleX" never appears in the app name, bundle ID, icon, scheme, or target names. Use it only to state compatibility.
 - Never copy upstream artwork or screenshots. They are not AGPL. Upstream Swift code is AGPL, so keep its copyright notice if you adapt any.
-- Decrypted content lives in `ShellModel` only. Do not log it, write it to `UserDefaults`, or cache it on disk.
+- Decrypted content lives in `ShellModel` only. Do not log it, write it to `UserDefaults`, or cache it on disk. The one exception is the temporary copy that opening or sharing a file and playing a video need. It goes through `TemporaryExports`, with complete protection, and is deleted when the sheet closes, on a purge, and at launch.
 
 ## Work
 

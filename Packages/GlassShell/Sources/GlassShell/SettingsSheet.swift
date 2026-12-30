@@ -54,6 +54,7 @@
                     } footer: {
                         Text(
                             "Independent third-party iOS client compatible with the SimpleX network. "
+                                + "It is unofficial and not affiliated with SimpleX Chat Ltd. "
                                 + "The core is upstream release v7.1.10, unchanged.")
                     }
                 }

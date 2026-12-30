@@ -1,2 +1,6 @@
 // Copy to Config/Local.xcconfig (gitignored). Simulator builds need nothing here.
 // APP_DEVELOPMENT_TEAM = YOURTEAMID
+
+// Contributors: the default bundle ID belongs to another team, so signing for a device needs your own.
+// The App Group and the refresh task follow it. Changing it later starts with an empty database.
+// PRODUCT_BUNDLE_IDENTIFIER = com.example.nordveil

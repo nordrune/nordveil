@@ -31,7 +31,7 @@ help:
 	@echo "make gen           generate $(PROJECT), linking the core when Vendor/ has it (macOS)"
 	@echo "make build         Simulator build on $(SIM_DEVICE) (macOS)"
 	@echo "make device        Release build on the paired iPhone, with a 4 second liveness check (macOS)"
-	@echo "make ota           signed Release IPA to the self-hosted OTA page (macOS)"
+	@echo "make ota           signed Release IPA to an optional self-hosted OTA target (macOS)"
 
 preflight:
 	$(PYTHON) scripts/preflight.py

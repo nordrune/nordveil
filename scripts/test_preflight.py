@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 import hashlib
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -44,10 +46,41 @@ class RepoRules(unittest.TestCase):
     def test_placeholder_warns_until_release(self):
         config = {
             "APP_DISPLAY_NAME": "Glass Placeholder",
-            "PRODUCT_BUNDLE_IDENTIFIER": "com.example.placeholder",
+            "PRODUCT_BUNDLE_IDENTIFIER": "com.example.simplexglass",
         }
         self.assertEqual([len(x) for x in preflight.check_identity(config, False)], [0, 1])
         self.assertEqual([len(x) for x in preflight.check_identity(config, True)], [1, 0])
+
+    def test_rejects_private_infrastructure(self):
+        for text in (
+            "https://ota.private" + ".example",
+            "user@198.51" + ".100.1",
+            "198.51" + ".100.2",
+            "~/.ssh/id_pri" + "vate",
+        ):
+            with self.subTest(text):
+                self.assertTrue(preflight.check_public("Makefile", text))
+        for text in ("https://ota.example.com", "v7.1.10", "192.0.2.1"):
+            with self.subTest(text):
+                self.assertEqual(preflight.check_public("Makefile", text), [])
+
+    def test_rejects_large_embedded_images(self):
+        limit = preflight.MAX_EMBEDDED_IMAGE
+        for start in ("data:image/jpg;base64,", "/9j/", "iVBORw0KGgo"):
+            with self.subTest(start):
+                self.assertTrue(preflight.check_public("a.jsonl", start + "A" * (limit + 1)))
+        self.assertEqual(preflight.check_public("a.jsonl", "data:image/jpg;base64,/9j/2Q=="), [])
+        self.assertEqual(preflight.check_public("a.jsonl", "A" * (limit + 1)), [])
+
+    def test_ignored_files_are_not_checked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", directory], check=True)
+            (root / ".gitignore").write_text("Local.ota.sh\n")
+            (root / "Local.ota.sh").write_text("")
+            (root / "new.sh").write_text("")
+            names = [path.name for path in preflight.repo_files(root)]
+            self.assertEqual(names, [".gitignore", "new.sh"])
 
     def test_display_name_never_uses_the_mark(self):
         config = {"APP_DISPLAY_NAME": "SimpleX Glass", "PRODUCT_BUNDLE_IDENTIFIER": "a.b"}

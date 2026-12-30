@@ -221,7 +221,7 @@ ghcup set ghc 9.6.3-ios
 - The flag and the patch change the compiler on the Mac. The core source stays untouched.
 - `make device` and `make ota` check the library in `Vendor/` again before they build, so an old core from the stock GHC stops them. `SKIP_BUILD=1` uploads the last export without this check.
 
-`make gen` links the core when `Vendor/` has it. Without it, `UpstreamCore.makeTransport()` returns nil and the app still builds.
+`make gen` links the core when `Vendor/` has it. Without it, `UpstreamCore.isLinked` is false, and the app still builds and shows sample data. Only call `UpstreamCore.transport()` when the core is linked.
 
 **Verified on Apple Silicon:** v7.1.10 builds cleanly on Xcode 27.3 with the default SDK (no `SDKROOT` override or SDK symlink needed), packs `Vendor/UpstreamCore.xcframework` for device and Simulator, links into Debug and Release builds, and initializes an encrypted SQLite/SQLCipher core database in the Simulator. Keep dead-code stripping enabled (`-dead_strip`), as Apple's linker crashes on the full archive without it.
 
@@ -302,7 +302,7 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 
 - Set `APP_DEVELOPMENT_TEAM` in `Config/Local.xcconfig`, and build the core first.
 - `make device` installs a Release build on the paired iPhone and checks that it is alive after 4 seconds.
-- `make ota` publishes a signed Release IPA to `https://ota.example.com/nordveil/`. The receiver on the server must allow the `nordveil` slug.
+- `make ota` publishes a signed Release IPA to an optional self-hosted OTA target. Copy `Config/Local.ota.example.sh` to `Config/Local.ota.sh` and fill it in. The receiver on the server must allow the `nordveil` slug.
 
 ## Not built yet
 

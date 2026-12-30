@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Archives a signed Release build and publishes it on the self-hosted OTA page.
+# Archives a signed Release build and publishes it on an optional self-hosted OTA target.
 #
 #   scripts/mac-ota.sh                build, upload, verify
 #   SKIP_BUILD=1 scripts/mac-ota.sh   upload the last export again
+#
+# The target comes from the environment or the gitignored Config/Local.ota.sh.
 
 set -euo pipefail
 
@@ -16,15 +18,20 @@ APP_NAME="${APP_NAME:-Nordveil}"
 APP_SLUG="${APP_SLUG:-nordveil}"
 ARCHIVE_PATH="${ARCHIVE_PATH:-build/$APP_NAME-OTA.xcarchive}"
 EXPORT_PATH="${EXPORT_PATH:-build/ota-export}"
-OTA_BASE_URL="${OTA_BASE_URL:-https://ota.example.com}"
-OTA_SSH_HOST="${OTA_SSH_HOST:-user@ota.example.com}"
-OTA_SSH_KEY="${OTA_SSH_KEY:-$HOME/.ssh/id_ota}"
 
 ipa="$EXPORT_PATH/$APP_NAME.ipa"
 manifest="$EXPORT_PATH/manifest.plist"
 meta="$EXPORT_PATH/meta.json"
 
 require_macos
+
+if [ -f Config/Local.ota.sh ]; then
+  # shellcheck source=Config/Local.ota.example.sh
+  source Config/Local.ota.sh
+fi
+for name in OTA_BASE_URL OTA_SSH_HOST OTA_SSH_KEY OTA_RECEIVER_CMD; do
+  [ -n "${!name:-}" ] || die "set $name in Config/Local.ota.sh (see Config/Local.ota.example.sh)"
+done
 
 if [ "${SKIP_BUILD:-0}" = 1 ]; then
   for file in "$ipa" "$manifest" "$meta"; do
@@ -101,7 +108,7 @@ echo "=== Uploading $(du -h "$ipa" | cut -f1 | tr -d ' ') to $OTA_SSH_HOST ==="
 COPYFILE_DISABLE=1 tar -C "$EXPORT_PATH" -cf - "$APP_NAME.ipa" manifest.plist meta.json \
   | "$ssh_bin" -o BatchMode=yes -o ConnectTimeout=8 -o IdentitiesOnly=yes -o IdentityAgent=none \
     -o HostKeyAlgorithms=ssh-mldsa44-ed25519 -i "$OTA_SSH_KEY" \
-    "$OTA_SSH_HOST" "receive-ota $APP_SLUG" \
+    "$OTA_SSH_HOST" "$OTA_RECEIVER_CMD $APP_SLUG" \
   || die "the receiver refused the build. It must allow the slug '$APP_SLUG'. Then retry with SKIP_BUILD=1"
 
 echo "=== Verifying $OTA_BASE_URL/$APP_SLUG/ ==="
