@@ -46,6 +46,8 @@ public final class CallCenter {
     @ObservationIgnored private var unsentCount = 0
     /// Calls the system's screen shows. The others ring and end only here.
     private var shownBySystem: Set<UUID> = []
+    /// Calls the system has not agreed to show yet. It must not hear of them in any other way.
+    private var pendingSystem: Set<UUID> = []
 
     public init(
         isEnabled: Bool = true, backend: any CallBackend, engine: any CallEngine,
@@ -60,12 +62,12 @@ public final class CallCenter {
         self.ringer = ringer
         self.sleep = sleep
         self.now = now
-        system.perform = { [weak self] in self?.perform($0) ?? false }
+        system.perform = { [weak self] in self?.systemDid($0) ?? false }
     }
 
     /// The ones that need a banner in the app.
     public var ringingHere: [IncomingCall] {
-        incoming.filter { !shownBySystem.contains($0.id) }
+        incoming.filter { !shownBySystem.contains($0.id) && !pendingSystem.contains($0.id) }
     }
 
     public var isInCall: Bool { active.map { !$0.isOver } ?? false }
@@ -150,7 +152,9 @@ public final class CallCenter {
     @ObservationIgnored private var cameraChoice: (call: UUID, isOn: Bool)?
 
     /// A locked app does not show what its camera sends.
-    private var allowsCamera: Bool { shell?.gate.isLocked != true }
+    private var allowsCamera: Bool { shell?.gate.isLocked(at: .now) != true }
+
+    private func isRinging(_ id: UUID) -> Bool { incoming.contains { $0.id == id } }
 
     private func isVideo(_ id: UUID) -> Bool {
         incoming.first { $0.id == id }?.media == .video
@@ -164,14 +168,20 @@ public final class CallCenter {
         }
         Task {
             guard await !system.request(action) else { return }
-            if case .answer = action, incoming.contains(where: { $0.id == id }),
-                shownBySystem.remove(id) != nil
-            {
+            if case .answer = action, isRinging(id), shownBySystem.remove(id) != nil {
                 // It would never turn the sound on for a call it has not answered.
                 system.didEnd(id, reason: .notConnected)
             }
             perform(action)
         }
+    }
+
+    /// What the user does on the system's screen can arrive before `ring` returns.
+    private func systemDid(_ action: CallSystemAction) -> Bool {
+        if let id = action.call, isRinging(id), pendingSystem.remove(id) != nil {
+            shownBySystem.insert(id)
+        }
+        return perform(action)
     }
 
     @discardableResult
@@ -278,18 +288,21 @@ public final class CallCenter {
 
     private func ring(_ call: IncomingCall) {
         guard wantsSystem else { return ringer.startRinging() }
-        shownBySystem.insert(call.id)
+        pendingSystem.insert(call.id)
         let name = systemName(call.peer)
         Task {
             let isAvailable = await system.isAvailable
-            guard incoming.contains(where: { $0.id == call.id }) else { return }
-            guard isAvailable else {
-                shownBySystem.remove(call.id)
-                return ringer.startRinging()
+            guard isAvailable, isRinging(call.id) else {
+                pendingSystem.remove(call.id)
+                if isRinging(call.id) { ringer.startRinging() }
+                return
             }
-            guard await !system.ring(call, name: name) else { return }
+            let isShown = await system.ring(call, name: name)
             // A Focus or a full screen refused it. The banner in the app stays without a sound.
-            shownBySystem.remove(call.id)
+            guard pendingSystem.remove(call.id) != nil, isShown else { return }
+            // It ended, or was answered in the app, which goes on without the system.
+            guard isRinging(call.id) else { return system.didEnd(call.id, reason: .remoteEnded) }
+            shownBySystem.insert(call.id)
         }
     }
 

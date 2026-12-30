@@ -63,6 +63,12 @@ public struct PrivacyGate: Equatable, Sendable {
 
     public var showsContent: Bool { !isLocked && !isCovered }
 
+    /// Also true in the background, once a return at `now` would lock.
+    func isLocked(at now: ContinuousClock.Instant) -> Bool {
+        guard !isLocked, requiresAuthentication, let since = backgroundedAt else { return isLocked }
+        return since.duration(to: now) >= lockDelay.duration
+    }
+
     public mutating func reduce(_ event: Event) -> [Effect] {
         switch event {
         case .phase(.inactive, _):
@@ -75,11 +81,7 @@ public struct PrivacyGate: Equatable, Sendable {
             backgroundedAt = backgroundedAt ?? now
             return [.purgePlaintext]
         case .phase(.active, let now):
-            if requiresAuthentication, let since = backgroundedAt,
-                since.duration(to: now) >= lockDelay.duration
-            {
-                isLocked = true
-            }
+            isLocked = isLocked(at: now)
             backgroundedAt = nil
             isCovered = false
             return isLocked ? promptIfAllowed() : loadIfNeeded()

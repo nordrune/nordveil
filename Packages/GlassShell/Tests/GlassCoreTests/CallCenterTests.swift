@@ -59,13 +59,22 @@ private final class FakeEngine: CallEngine {
 @MainActor
 private final class FakeSystem: CallSystem, CallRinger {
     var perform: (@MainActor (CallSystemAction) -> Bool)?
-    var isAvailable = true
+    var isAllowed = true
     var accepts = true
+    var storefront: Hold?
     var hold: Hold?
     private(set) var log: [String] = []
 
+    var isAvailable: Bool {
+        get async {
+            if let storefront { await storefront.pass() }
+            return isAllowed
+        }
+    }
+
     func ring(_ call: IncomingCall, name: String?) async -> Bool {
         log.append("ring \(name ?? "-")")
+        if let hold { await hold.pass() }
         return accepts
     }
     func start(_ id: UUID, contact: Int64, name: String?, media: CallMedia) async -> Bool {
@@ -219,7 +228,7 @@ private struct Stage {
         await backend.fail(.change("call settings"), with: .network)
         let engine = FakeEngine()
         let system = FakeSystem()
-        system.isAvailable = false
+        system.isAllowed = false
         let center = CallCenter(
             backend: backend, engine: engine, system: system, ringer: system)
         await center.refresh()
@@ -381,10 +390,72 @@ private struct Stage {
 
     @Test func ringsInTheAppWhereTheSystemMustNot() async {
         let stage = await Stage(system: true)
-        stage.system.isAvailable = false
+        stage.system.isAllowed = false
         let call = stage.ring()
         #expect(await stage.settle { stage.system.log == ["bell"] })
         #expect(stage.center.ringingHere == [call])
+    }
+
+    /// Even telling the system about the end of a call would use it.
+    @Test(arguments: [true, false])
+    func theSystemHearsNothingBeforeItIsAllowed(isAnswered: Bool) async {
+        let stage = await Stage(system: true)
+        let storefront = Hold()
+        stage.system.isAllowed = false
+        stage.system.storefront = storefront
+        _ = stage.ring()
+        await storefront.reached()
+        if isAnswered {
+            stage.center.start(chat, media: .audio)
+            #expect(await stage.sent("offer 3"))
+            #expect(stage.engine.log.first == "prepare audio")
+        } else {
+            stage.center.receive(.ended(contact: 3), isSilenced: false)
+        }
+        storefront.release()
+        _ = stage.ring(4)
+        #expect(await stage.settle { stage.system.log.last == "bell" })
+        #expect(stage.system.log == ["silence", "bell"])
+    }
+
+    @Test(arguments: [true, false])
+    func aRingThatComesTooLateIsTakenBack(isAnswered: Bool) async {
+        let stage = await Stage(system: true)
+        let hold = Hold()
+        stage.system.hold = hold
+        let call = stage.ring()
+        await hold.reached()
+        #expect(stage.center.ringingHere.isEmpty)
+        if isAnswered {
+            stage.center.start(chat, media: .audio)
+            #expect(await stage.sent("offer 3"))
+        } else {
+            stage.center.receive(.ended(contact: 3), isSilenced: false)
+        }
+        hold.release()
+        #expect(await stage.settle { stage.system.log.last == "ended remoteEnded" })
+        #expect(stage.system.log == ["ring -", "silence", "ended remoteEnded"])
+        #expect(stage.center.isInCall == isAnswered)
+        guard isAnswered else { return }
+        #expect(stage.engine.log.first == "prepare audio", "the sound is not the system's")
+        stage.engine.report?(.link(.connected))
+        #expect(stage.center.active?.id == call.id && stage.center.isAudible)
+        #expect(!stage.system.log.contains("connected"))
+    }
+
+    /// The system can pass on an answer before it says that it rings.
+    @Test func anEarlyAnswerOfTheSystemKeepsItsCall() async {
+        let stage = await Stage(system: true)
+        let hold = Hold()
+        stage.system.hold = hold
+        let call = stage.ring()
+        await hold.reached()
+        #expect(stage.system.perform?(.answer(call.id)) == true)
+        hold.release()
+        #expect(await stage.sent("offer 3"))
+        #expect(stage.engine.log.first == "prepare video system")
+        stage.engine.report?(.link(.connected))
+        #expect(stage.system.log == ["ring -", "silence", "connected"])
     }
 
     /// Otherwise the system goes on ringing, and never turns the sound on.
@@ -503,6 +574,26 @@ private struct Stage {
         #expect(stage.center.active?.isCameraOn == false)
         stage.center.setCamera(true)
         #expect(stage.center.active?.isCameraOn == false)
+    }
+
+    /// The system can answer before the app is active again, which is when the gate locks.
+    @Test(arguments: [(LockDelay.minute, 0, true), (.minute, 90, false), (.immediately, 0, false)])
+    func answeringFromTheBackgroundRespectsTheLock(
+        delay: LockDelay, away: Int, allowsCamera: Bool
+    ) async {
+        let stage = await Stage(system: true)
+        let model = ShellModel(
+            backend: stage.backend, requiresAuthentication: true, calls: stage.center)
+        await model.send(.phase(.active, at: .now))?.value
+        model.send(.lockDelayChanged(delay))
+        #expect(model.gate.showsContent)
+        model.send(.phase(.background, at: .now - .seconds(away)))
+        let call = stage.ring()
+        #expect(await stage.settle { stage.system.log.last?.hasPrefix("ring") == true })
+        #expect(stage.system.perform?(.answer(call.id)) == true)
+        #expect(stage.center.active?.isCameraOn == allowsCamera)
+        stage.center.setCamera(true)
+        #expect(stage.center.active?.isCameraOn == allowsCamera)
     }
 
     @Test func settingsAreReadAndSaved() async {
