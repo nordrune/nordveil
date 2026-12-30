@@ -8,7 +8,9 @@
         @Bindable var model: ShellModel
         /// Only the ID, so no name outlives a purge.
         @State private var removalID: Conversation.ID?
+        /// Outlives the first question, because the second one names the group and deletes it.
         @State private var ownedGroupDeletionID: Conversation.ID?
+        @State private var isAskingOwnedGroup = false
 
         var body: some View {
             List {
@@ -170,6 +172,7 @@
             ) {
                 if chat.group?.deletesForEveryone == true {
                     ownedGroupDeletionID = chat.id
+                    isAskingOwnedGroup = true
                 } else {
                     removalID = chat.id
                 }
@@ -277,9 +280,9 @@
 
         private var isDeletingOwnedGroup: Binding<Bool> {
             Binding {
-                ownedGroupChat != nil && model.gate.showsContent
+                isAskingOwnedGroup && ownedGroupChat != nil
             } set: { shown in
-                if !shown { ownedGroupDeletionID = nil }
+                isAskingOwnedGroup = shown
             }
         }
 
