@@ -217,6 +217,9 @@ public final class ShellModel {
     /// an explicit lock.
     @ObservationIgnored public var drafts: [Conversation.ID: String] = [:]
 
+    /// The chat list beside the thread.
+    public var split: SplitState
+
     /// What the microphone writes. Nil until it does.
     @ObservationIgnored var capture: URL?
     @ObservationIgnored var lastOutgoingID = 0
@@ -268,6 +271,7 @@ public final class ShellModel {
         incognitoByDefault: Bool = false,
         showsRouting: Bool = false,
         alerts: AlertOptions = AlertOptions(),
+        split: SplitState = SplitState(),
         voice: VoiceTools? = nil,
         backend: any ChatBackend,
         authenticate: @escaping Authenticate,
@@ -282,6 +286,7 @@ public final class ShellModel {
         self.incognitoByDefault = incognitoByDefault
         self.showsRouting = showsRouting
         self.alerts = alerts
+        self.split = split
         self.voice = voice
         self.askForAlerts = askForAlerts
         gate = PrivacyGate(requiresAuthentication: requiresAuthentication, lockDelay: lockDelay)

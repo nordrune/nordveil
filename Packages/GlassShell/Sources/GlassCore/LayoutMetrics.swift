@@ -73,13 +73,72 @@ public struct LayoutMetrics: Equatable, Sendable {
     }
 }
 
-/// Divider position for a conversation list beside its thread.
-public enum SplitRule {
-    static let fraction: CGFloat = 0.44
-    static let range: ClosedRange<CGFloat> = 270...420
+/// How wide the chat list is beside its thread, or that it is hidden. Only what the user chose is
+/// kept, so another container can show it narrower without forgetting it.
+public struct SplitState: Equatable, Sendable {
+    static let range: ClosedRange<CGFloat> = 220...440
+    /// What the thread keeps, however wide the list was made.
+    static let threadMinimum: CGFloat = 400
+    /// A divider that is dragged further in than this hides the list.
+    static let collapseWidth: CGFloat = 140
+    /// How far a swipe from the edge has to go to bring it back.
+    static let openDistance: CGFloat = Space.touch
+    static let step: CGFloat = 40
+    private static let fraction: CGFloat = 0.44
+    private static let standard: ClosedRange<CGFloat> = 270...420
 
-    public static func leadingWidth(in containerWidth: CGFloat) -> CGFloat {
-        min(max(containerWidth * fraction, range.lowerBound), range.upperBound).rounded()
+    /// Nil until the user has moved the divider.
+    public private(set) var preferredWidth: CGFloat?
+    public private(set) var isCollapsed: Bool
+
+    public init(preferredWidth: CGFloat? = nil, isCollapsed: Bool = false) {
+        self.preferredWidth = preferredWidth.flatMap {
+            $0.isFinite ? Self.clamp($0, to: Self.range) : nil
+        }
+        self.isCollapsed = isCollapsed
+    }
+
+    /// The list when it shows, also while it is hidden.
+    public func listWidth(in container: CGFloat) -> CGFloat {
+        let wanted = preferredWidth ?? Self.clamp(container * Self.fraction, to: Self.standard)
+        return Self.fit(wanted, in: container)
+    }
+
+    /// From the leading edge to the divider.
+    public func width(in container: CGFloat) -> CGFloat {
+        isCollapsed ? 0 : listWidth(in: container)
+    }
+
+    /// Where a drag leads that began in this state. A hidden list comes back as wide as it was.
+    public func dragged(by distance: CGFloat, in container: CGFloat) -> SplitState {
+        var next = self
+        if isCollapsed {
+            next.isCollapsed = distance < Self.openDistance
+            return next
+        }
+        let width = listWidth(in: container) + distance
+        next.isCollapsed = width < Self.collapseWidth
+        if !next.isCollapsed { next.preferredWidth = Self.fit(width, in: container) }
+        return next
+    }
+
+    /// One step wider or narrower, for people who do not drag.
+    public func stepped(wider: Bool, in container: CGFloat) -> SplitState {
+        if isCollapsed { return wider ? toggled() : self }
+        return dragged(by: wider ? Self.step : -Self.step, in: container)
+    }
+
+    public func toggled() -> SplitState {
+        SplitState(preferredWidth: preferredWidth, isCollapsed: !isCollapsed)
+    }
+
+    private static func fit(_ width: CGFloat, in container: CGFloat) -> CGFloat {
+        let widest = max(range.lowerBound, min(range.upperBound, container - threadMinimum))
+        return clamp(width, to: range.lowerBound...widest).rounded()
+    }
+
+    private static func clamp(_ width: CGFloat, to range: ClosedRange<CGFloat>) -> CGFloat {
+        min(max(width, range.lowerBound), range.upperBound)
     }
 }
 

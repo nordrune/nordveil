@@ -10,6 +10,13 @@
         @State private var footerHeight: CGFloat = 0
 
         var body: some View {
+            // Also without a chat, because the list has to come back from there.
+            Group { content }
+                .toolbar { if metrics.allowsSplit { SplitToggle(model: model) } }
+        }
+
+        @ViewBuilder
+        private var content: some View {
             if let conversation = model.selected {
                 Group {
                     if case .invite = conversation.status {

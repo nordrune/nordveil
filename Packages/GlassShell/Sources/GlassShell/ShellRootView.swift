@@ -14,7 +14,7 @@
         }
 
         public var body: some View {
-            AdaptiveSplitView {
+            AdaptiveSplitView(split: $model.split) {
                 NavigationStack {
                     ConversationListView(model: model)
                         .navigationDestination(item: pushedSelection) { _ in

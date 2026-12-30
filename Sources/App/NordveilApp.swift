@@ -13,6 +13,8 @@ struct NordveilApp: App {
     private static let routingKey = "showsMessageStatus"
     private static let deliveryKey = "deliveryMode"
     private static let alertPreviewKey = "alertPreview"
+    private static let listWidthKey = "chatListWidth"
+    private static let listHiddenKey = "chatListHidden"
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: ShellModel
@@ -52,6 +54,10 @@ struct NordveilApp: App {
             incognitoByDefault: defaults.bool(forKey: Self.incognitoKey),
             showsRouting: defaults.bool(forKey: Self.routingKey),
             alerts: alerts,
+            split: SplitState(
+                preferredWidth: (defaults.object(forKey: Self.listWidthKey) as? Double)
+                    .map { CGFloat($0) },
+                isCollapsed: defaults.bool(forKey: Self.listHiddenKey)),
             voice: SystemVoice.tools(),
             backend: backend,
             authenticate: DeviceOwner.authenticate,
@@ -110,6 +116,11 @@ struct NordveilApp: App {
                 }
                 .onChange(of: model.showsRouting) { _, isOn in
                     UserDefaults.standard.set(isOn, forKey: Self.routingKey)
+                }
+                .onChange(of: model.split) { _, split in
+                    UserDefaults.standard.set(
+                        split.preferredWidth.map { Double($0) }, forKey: Self.listWidthKey)
+                    UserDefaults.standard.set(split.isCollapsed, forKey: Self.listHiddenKey)
                 }
         }
     }
