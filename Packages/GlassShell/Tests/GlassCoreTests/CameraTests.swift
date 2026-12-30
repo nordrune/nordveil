@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
 import Testing
 
 @testable import GlassCore
@@ -19,7 +20,10 @@ private func lens(_ factors: ClosedRange<Double>, _ multiplier: Double) -> Camer
     }
 
     @Test func zoomIsReadable() {
-        #expect(CameraLens.label(1) == "1×" && CameraLens.label(2.34) == "2.3×")
+        let posix = Locale(identifier: "en_US_POSIX")
+        #expect(
+            CameraLens.label(1, locale: posix) == "1×"
+                && CameraLens.label(2.34, locale: posix) == "2.3×")
     }
 
     @Test func lightDependsOnTheMode() {

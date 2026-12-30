@@ -70,8 +70,8 @@ public struct CameraLens: Equatable, Sendable {
 
     public func hasLight(for mode: CameraMode) -> Bool { mode == .photo ? hasFlash : hasTorch }
 
-    public static func label(_ zoom: Double) -> String {
-        "\(zoom.formatted(.number.precision(.fractionLength(0...1))))×"
+    public static func label(_ zoom: Double, locale: Locale = .current) -> String {
+        "\(zoom.formatted(.number.precision(.fractionLength(0...1)).locale(locale)))×"
     }
 }
 
