@@ -66,6 +66,7 @@ actor FakeBackend: ChatBackend {
     fileprivate var captures: TemporaryExports?
     /// Reads the backup before it is deleted with its file.
     fileprivate var restored: @Sendable (URL) -> Void = { _ in }
+    fileprivate var skippedInImport = 0
     private(set) var approvals: [Bool] = []
     /// Where the files came from.
     private(set) var stagedURLs: [URL] = []
@@ -118,6 +119,7 @@ actor FakeBackend: ChatBackend {
     func set(tags: [ChatTag]) { labels = tags }
     func set(archive: ArchiveExport) { self.archive = archive }
     func set(captures: TemporaryExports) { self.captures = captures }
+    func skipInImport(_ count: Int) { skippedInImport = count }
     func onImport(_ read: @escaping @Sendable (URL) -> Void) { restored = read }
     func loseFiles() { isMissingFiles = true }
     func set(relays: [ChannelRelay]) { channelRelays = relays }
@@ -410,7 +412,7 @@ extension FakeBackend {
             users = [ChatProfile(userID: 1, displayName: "me")]
             activeID = 1
         }
-        return 0
+        return skippedInImport
     }
 }
 

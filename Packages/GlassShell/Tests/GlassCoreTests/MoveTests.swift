@@ -220,6 +220,19 @@ func moveCode(_ seed: UInt8 = 1) -> MoveCode {
         #expect(try isKeyGone && left().isEmpty)
     }
 
+    @Test func keyGoesBeforeTheFiles() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try fill()
+        let store = RetiredStore(of: live)
+        try store.retire()
+        let retired = root.appending(path: "Nordveil-erased")
+        var remaining = 0
+        try store.finish {
+            remaining = try FileManager.default.contentsOfDirectory(atPath: retired.path()).count
+        }
+        #expect(try remaining == 2 && left().isEmpty)
+    }
+
     @Test func whatFailedIsTriedAgain() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try fill()

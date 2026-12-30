@@ -275,6 +275,8 @@ actor CoreHost: CoreLink {
 
     private func openStore() async throws -> CorePaths {
         let storage = try CoreStorage.prepare()
+        // Fails at a launch before the first unlock, and a new store must not get the old passphrase.
+        try storage.finishErasing()
         let key = try DatabaseKeychain.key(for: storage)
         try await session.open(
             CoreStore(path: storage.databasePrefix, key: key, confirmation: .yesUp),
@@ -289,7 +291,10 @@ actor CoreHost: CoreLink {
     // MARK: Import
 
     func prepareImport(from url: URL) async throws -> ImportPlace {
-        let staging = try CoreStorage.prepare().staging
+        let storage = try CoreStorage.prepare()
+        // Before `openImport` reads the passphrase, and before the staged store, which goes with it.
+        try storage.finishErasing()
+        let staging = storage.staging
         let isScoped = url.startAccessingSecurityScopedResource()
         defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
         try await Self.coordinateBlocking(url) { file in

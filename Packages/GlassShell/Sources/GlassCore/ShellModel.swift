@@ -195,8 +195,8 @@ public final class ShellModel {
     /// Starts the core again after a move that was given up. The next load waits for it.
     @ObservationIgnored var moveRelease: Task<Void, any Error>?
     @ObservationIgnored var moveArchive: ArchiveExport?
-    /// How long the new iPhone waits to hear that the old one is empty.
-    @ObservationIgnored var moveAnswerLimit = DispatchTimeInterval.seconds(3)
+    /// How long the new iPhone waits to hear that the old one is empty. Many attachments take a while.
+    @ObservationIgnored var moveAnswerLimit = DispatchTimeInterval.seconds(8)
     /// The camera records a video.
     public var isFilming = false
     /// A download that waits for the user's word.
@@ -450,6 +450,9 @@ public final class ShellModel {
             stage = .needsProfile
             return
         }
+        // The first profile after an erased move comes without a load that got this far.
+        isCoreStopped = false
+        listen()
         do {
             try await readList()
         } catch is CancellationError {
@@ -487,7 +490,9 @@ public final class ShellModel {
         forgetDevice()
     }
 
+    /// The failure is on the root view, so nothing may cover it.
     func showFailure(_ error: any Error) {
+        sheet = nil
         forgetChats()
         stage = .failed(Self.describe(error))
     }

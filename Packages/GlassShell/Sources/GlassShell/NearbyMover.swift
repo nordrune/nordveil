@@ -51,6 +51,7 @@
         static let queue = DispatchQueue(label: "move.link")
         /// iOS asks for the local network while the search is already running, and says no until then.
         static let permissionLimit = DispatchTimeInterval.seconds(30)
+        static let handshakeLimit = DispatchTimeInterval.seconds(10)
         /// ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256. The only suite with a key of our own that also makes
         /// fresh keys for each connection, and the system offers it in TLS 1.2 only.
         private static let suite = tls_ciphersuite_t(rawValue: 0xCCAC)
@@ -108,7 +109,6 @@
     private struct MoveSender {
         private static let strangerLimit = 3
         private static let pendingLimit = 4
-        private static let handshakeLimit = DispatchTimeInterval.seconds(10)
 
         private enum Event {
             case listener(NWListener.State)
@@ -154,7 +154,7 @@
                     pending.append(connection)
                     connection.stateUpdateHandler = { feed.yield(.changed(connection, $0)) }
                     connection.start(queue: MoveLink.queue)
-                    MoveLink.queue.asyncAfter(deadline: .now() + Self.handshakeLimit) {
+                    MoveLink.queue.asyncAfter(deadline: .now() + MoveLink.handshakeLimit) {
                         feed.yield(.expired(connection))
                     }
                 case .changed(let connection, .ready):
@@ -206,6 +206,7 @@
             case denied
             case found(NWEndpoint)
             case changed(NWConnection, NWConnection.State)
+            case expired(NWConnection)
         }
 
         let code: MoveCode
@@ -248,6 +249,9 @@
                     current = connection
                     connection.stateUpdateHandler = { feed.yield(.changed(connection, $0)) }
                     connection.start(queue: MoveLink.queue)
+                    MoveLink.queue.asyncAfter(deadline: .now() + MoveLink.handshakeLimit) {
+                        feed.yield(.expired(connection))
+                    }
                 case .changed(let connection, let state):
                     guard connection === current else { continue }
                     switch state {
@@ -257,23 +261,37 @@
                         current = nil
                         return NearbyChannel(connection: connection)
                     case .waiting(.tls), .failed(.tls): throw MoveFailure.wrongCode
-                    case .failed:
-                        connection.stateUpdateHandler = nil
-                        connection.cancel()
+                    case .waiting(let error) where MoveLink.isDenied(error):
+                        throw MoveFailure.noLocalNetwork
+                    // A refused connection waits for another network, and that never comes.
+                    case .waiting, .failed:
                         current = nil
-                        let endpoint = connection.endpoint
-                        MoveLink.queue.asyncAfter(deadline: .now() + Self.retryDelay) {
-                            feed.yield(.found(endpoint))
-                        }
+                        retry(connection, feed)
                     default: break
                     }
+                case .expired(let connection):
+                    guard connection === current else { continue }
+                    current = nil
+                    retry(connection, feed)
                 }
             }
             throw CancellationError()
         }
+
+        private func retry(
+            _ connection: NWConnection, _ feed: AsyncStream<Event>.Continuation
+        ) {
+            connection.stateUpdateHandler = nil
+            connection.cancel()
+            let endpoint = connection.endpoint
+            MoveLink.queue.asyncAfter(deadline: .now() + Self.retryDelay) {
+                feed.yield(.found(endpoint))
+            }
+        }
     }
 
     private struct NearbyChannel: MoveChannel {
+        private static let flushLimit = DispatchTimeInterval.seconds(1)
         let connection: NWConnection
 
         func send(_ data: Data) async throws {
@@ -312,10 +330,17 @@
         }
 
         func close() async {
-            await withCheckedContinuation { done in
-                connection.send(
-                    content: nil, contentContext: .finalMessage, isComplete: true,
-                    completion: .contentProcessed { _ in done.resume() })
+            guard !Task.isCancelled else { return connection.cancel() }
+            // An iPhone that is gone takes nothing any more.
+            MoveLink.queue.asyncAfter(deadline: .now() + Self.flushLimit) { connection.cancel() }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { done in
+                    connection.send(
+                        content: nil, contentContext: .finalMessage, isComplete: true,
+                        completion: .contentProcessed { _ in done.resume() })
+                }
+            } onCancel: {
+                connection.cancel()
             }
             connection.cancel()
         }

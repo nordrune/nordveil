@@ -268,6 +268,65 @@ private final class Pair {
         guard case .failed = pair.new.moveIn.phase else { return #expect(Bool(false)) }
     }
 
+    /// The new iPhone has the store, so the old one may neither erase its copy nor start it.
+    @Test(arguments: [(2, true), (0, false), (2, false)])
+    func incompleteRestoreLeavesTheOldIPhoneToItsOwner(skipped: Int, opens: Bool) async throws {
+        let pair = try await Pair(skipped: 3)
+        await pair.newBackend.skipInImport(skipped)
+        if !opens { await pair.newBackend.fail(.start, with: .network) }
+        await pair.move()
+        #expect(pair.old.moveOut.phase == .unconfirmed)
+        #expect(await pair.steps(pair.oldBackend) == ["move export", "move seal"])
+        #expect((pair.new.stage == .ready) == opens && pair.new.moveIn == MoveIn())
+        #expect(pair.new.alert?.title == "The old iPhone was not erased")
+        let message = pair.new.alert?.message ?? ""
+        #expect(message.hasPrefix("\(skipped + 3) attachments are missing here."))
+        #expect(message.contains("have not opened") == !opens)
+    }
+
+    @Test func leavingEndsTheWaitForTheErasure() async throws {
+        let pair = try await Pair()
+        pair.new.moveAnswerLimit = .seconds(60)
+        let hold = await pair.oldBackend.hold(.change("move erase"))
+        let sending = pair.old.beginMoveOut()
+        let receiving = pair.new.receiveMove(await pair.code())
+        await hold.reached()
+        let start = ContinuousClock.now
+        pair.new.send(.phase(.background, at: now))
+        await receiving?.value
+        #expect(ContinuousClock.now - start < .seconds(10))
+        #expect(pair.new.alert?.title == "Your chats are here", "It says what is left to do")
+        hold.release()
+        await sending?.value
+    }
+
+    @Test func failedResumeIsNotHiddenByTheSheet() async throws {
+        let pair = try await Pair()
+        await pair.oldBackend.fail(.change("move cancel"), with: .network)
+        let sending = pair.old.beginMoveOut()
+        _ = await pair.code()
+        await pair.old.cancelMoveOut()
+        await sending?.value
+        #expect(pair.old.stage == .failed(ChatFailure.network.message) && pair.old.sheet == nil)
+    }
+
+    @Test func newProfileAfterAnUnansweredMoveIsAlive() async throws {
+        let backend = FakeBackend(conversations: [conversation(1)])
+        await backend.fail(.start, with: .moveUnconfirmed)
+        let model = ShellModel(backend: backend, mover: FakeAir())
+        model.pauseOutgoing()
+        await model.send(.phase(.active, at: now))?.value
+        await model.eraseAfterMove()?.value
+        #expect(model.stage == .needsProfile)
+        try await model.createProfile(displayName: "me", fullName: "")
+        #expect(model.stage == .ready && !model.isCoreStopped)
+        backend.emit.yield(
+            CoreEvent(
+                userID: model.profile?.userID,
+                event: .newMessages([entry(conversation(5), message(1))])))
+        #expect(await model.settle { model.conversations.map(\.id) == ["@5"] })
+    }
+
     @Test func fullIPhoneTakesNothing() async throws {
         let pair = try await Pair(free: 300_000)
         await pair.move()

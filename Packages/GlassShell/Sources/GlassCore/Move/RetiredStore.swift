@@ -3,7 +3,7 @@ import Foundation
 
 /// The live store on its way out. It leaves its place in one step of the file system, so ending the app
 /// at any moment leaves either all of it or none, and never a database without its passphrase. What is
-/// left in the folder beside it goes now or at the next launch.
+/// left in the folder beside it goes now, at the next launch, or before the next store opens.
 public struct RetiredStore: Sendable {
     private let live: URL
     private let root: URL
@@ -23,21 +23,16 @@ public struct RetiredStore: Sendable {
         try FileManager.default.moveItem(at: live, to: root)
     }
 
-    /// `forgetKey` runs even when a file could not be deleted, because nothing opens it without the key.
+    /// The key goes first, because nothing opens the files without it and many of them take a while.
     /// The folder goes last, so whatever failed is tried again.
     public func finish(forgetKey: () throws -> Void) throws {
         guard exists else { return }
         let files = FileManager.default
-        var failure: (any Error)?
-        do {
-            for file in try files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
-                try files.removeItem(at: file)
-            }
-        } catch {
-            failure = error
+        let key = Result { try forgetKey() }
+        for file in try files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+            try files.removeItem(at: file)
         }
-        try forgetKey()
-        if let failure { throw failure }
+        try key.get()
         try files.removeItem(at: root)
     }
 }

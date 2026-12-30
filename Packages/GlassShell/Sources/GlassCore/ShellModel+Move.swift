@@ -80,7 +80,6 @@ extension ShellModel {
         guard let mover, moveTask == nil, !moveOut.holdsCore, !moveIn.isActive, !isImporting,
             !isWorking, stage == .ready
         else { return nil }
-        if moveOut.phase == .erased { moveOut = MoveOut() }
         _ = moveOut.reduce(.begin)
         return startMove { generation in
             do {
@@ -297,14 +296,17 @@ extension ShellModel {
         await channel?.close()
     }
 
-    /// The word goes out only once the chats are checked, in their place, and open.
+    /// The word goes out only once all chats are checked, in their place, and open. When they are in
+    /// their place but not complete, the old iPhone hears nothing: it must neither erase its copy nor
+    /// start it again, so its owner decides.
     private func restore(
         _ manifest: MoveManifest, from file: URL, _ reader: MoveReader,
         _ channel: any MoveChannel, _ generation: Int
     ) async {
         moveIn.phase = .restoring
         guard
-            await importArchive(from: file, passphrase: manifest.passphrase, isConfirmed: true)
+            let restored = await replaceChats(
+                from: file, passphrase: manifest.passphrase, isConfirmed: true)
         else {
             try? await channel.send(.abort)
             if generation == moveGeneration {
@@ -312,21 +314,40 @@ extension ShellModel {
             }
             return
         }
-        let isErased = await askToErase(reader, channel)
-        guard generation == moveGeneration else { return }
-        moveIn = MoveIn()
-        if !isErased {
-            alert = ShellAlert(
-                title: "Your chats are here",
-                message: "The old iPhone did not confirm that it is empty. Open Nordveil there and "
-                    + "choose “Erase this iPhone”. Two iPhones with the same chats break their "
-                    + "encryption.")
-        } else if manifest.skippedFiles > 0, alert == nil {
-            alert = ShellAlert(
-                title: "Not everything was moved",
-                message: "\(manifest.skippedFiles) attachments could not be read on the old "
-                    + "iPhone. The messages are here.")
+        var isErased = false
+        if restored.isComplete { isErased = await askToErase(reader, channel) }
+        if generation == moveGeneration { moveIn = MoveIn() }
+        // Also after the app was left, because nothing else here says what is left to do.
+        if let result = Self.moveAlert(
+            restored, missing: restored.skipped + manifest.skippedFiles, isErased: isErased)
+        {
+            alert = result
         }
+    }
+
+    private static func moveAlert(
+        _ restored: RestoredStore, missing: Int, isErased: Bool
+    ) -> ShellAlert? {
+        let loss = missing > 0 ? "\(missing) attachments are missing here. " : ""
+        if isErased {
+            return missing > 0
+                ? ShellAlert(
+                    title: "Not everything was moved",
+                    message: loss + "They could not be read on the old iPhone.") : nil
+        }
+        let warning = "Two iPhones with the same chats break their encryption."
+        guard restored.isComplete else {
+            return ShellAlert(
+                title: "The old iPhone was not erased",
+                message: loss + (restored.isOpen ? "" : "Your chats have not opened here yet. ")
+                    + "The old iPhone keeps its chats turned off until you answer there. Choose "
+                    + "“Erase this iPhone” on it once you have everything you need here. " + warning
+            )
+        }
+        return ShellAlert(
+            title: "Your chats are here",
+            message: loss + "The old iPhone did not confirm that it is empty. Open Nordveil there "
+                + "and choose “Erase this iPhone”. " + warning)
     }
 
     /// Whether the old iPhone answered in time that it is empty.
@@ -334,6 +355,10 @@ extension ShellModel {
         guard (try? await channel.send(.committed)) != nil else { return false }
         let answer = Task { try? await reader.next() }
         DispatchQueue.global().asyncAfter(deadline: .now() + moveAnswerLimit) { answer.cancel() }
-        return await answer.value == .erased
+        return await withTaskCancellationHandler {
+            await answer.value == .erased
+        } onCancel: {
+            answer.cancel()
+        }
     }
 }

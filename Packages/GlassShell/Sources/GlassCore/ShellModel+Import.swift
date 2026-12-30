@@ -6,12 +6,23 @@ extension ShellModel {
     /// Face ID or the passcode first. A failure leaves the chats as they were.
     @discardableResult
     public func importArchive(from url: URL, passphrase: String) async -> Bool {
-        await importArchive(from: url, passphrase: passphrase, isConfirmed: false)
+        guard let restored = await replaceChats(from: url, passphrase: passphrase) else {
+            return false
+        }
+        if restored.skipped > 0 {
+            alert = ShellAlert(
+                title: "Not everything was restored",
+                message: "\(restored.skipped) attachments could not be copied. "
+                    + "The messages are here.")
+        }
+        return true
     }
 
-    /// `isConfirmed` says that the owner has just confirmed this.
-    func importArchive(from url: URL, passphrase: String, isConfirmed: Bool) async -> Bool {
-        guard !isImporting else { return false }
+    /// Nil when nothing was replaced. `isConfirmed` says that the owner has just confirmed this.
+    func replaceChats(
+        from url: URL, passphrase: String, isConfirmed: Bool = false
+    ) async -> RestoredStore? {
+        guard !isImporting else { return nil }
         var skipped: Int?
         await work("Could not restore the backup") { _ in
             if self.profile != nil, !isConfirmed {
@@ -25,15 +36,19 @@ extension ShellModel {
             defer { self.isImporting = false }
             skipped = try await self.backend.importArchive(from: url, passphrase: passphrase)
         }
-        guard let skipped else { return false }
+        guard let skipped else { return nil }
         await showRestoredStore()
-        if skipped > 0 {
-            alert = ShellAlert(
-                title: "Not everything was restored",
-                message: "\(skipped) attachments could not be copied. The messages are here.")
-        }
-        return true
+        return RestoredStore(skipped: skipped, isOpen: stage == .ready)
     }
+}
+
+/// A backup that has taken the place of the chats.
+struct RestoredStore: Equatable, Sendable {
+    /// Attachments that could not be copied.
+    let skipped: Int
+    let isOpen: Bool
+
+    var isComplete: Bool { skipped == 0 && isOpen }
 }
 
 /// The owner has to confirm what opens or replaces every chat, even with the app lock turned off.
