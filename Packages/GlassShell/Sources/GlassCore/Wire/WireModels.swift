@@ -388,6 +388,7 @@ struct WireItem: Decodable {
             body: body,
             isOutgoing: direction.isOutgoing,
             sender: direction.member,
+            senderMemberID: direction.memberID,
             sentAt: try meta.date("itemTs"),
             delivery: direction.isLocal ? nil : Self.delivery(status),
             quote: try fields.optional("quotedItem", as: WireQuote.self)?.quote,
@@ -509,14 +510,15 @@ struct WireDirection: Decodable {
     let isOutgoing: Bool
     let isLocal: Bool
     let member: String?
+    let memberID: Int64?
 
     init(from decoder: any Decoder) throws {
         let (tag, fields) = try decoder.container(keyedBy: WireKey.self).sum()
         isOutgoing = ["directSnd", "groupSnd", "localSnd"].contains(tag)
         isLocal = tag == "localSnd" || tag == "localRcv"
-        member =
-            tag == "groupRcv"
-            ? try fields.value("groupMember", as: WireMember.self).memberProfile.name : nil
+        let sender: WireMember? = tag == "groupRcv" ? try fields.value("groupMember") : nil
+        member = sender?.memberProfile.name
+        memberID = sender?.groupMemberId
     }
 }
 

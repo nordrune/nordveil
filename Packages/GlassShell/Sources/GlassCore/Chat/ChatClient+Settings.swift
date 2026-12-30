@@ -206,8 +206,8 @@ extension ChatClient {
         try await run(.block(group: group, member: member, isBlocked))
     }
 
-    public func remove(member: Int64, group: Int64) async throws {
-        try await run(.removeMember(group: group, member: member))
+    public func remove(member: Int64, group: Int64, withMessages: Bool) async throws {
+        try await run(.removeMember(group: group, member: member, withMessages: withMessages))
     }
 
     /// Two steps, like a link: the chat exists first, so an invitation that fails can be sent again

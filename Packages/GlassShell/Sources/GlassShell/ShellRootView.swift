@@ -89,6 +89,8 @@
             case .settings: SettingsSheet(model: model, accessory: settingsAccessory)
             case .contact(let id): ContactSheet(model: model, contactID: id)
             case .group(let id): GroupSheet(model: model, groupID: id)
+            case .member(let group, let id):
+                MemberSheet(model: model, groupID: group, memberID: id)
             case .message(let id): MessageInfoSheet(model: model, messageID: id)
             case .forward(let ids): ForwardSheet(model: model, messageIDs: ids)
             case .share(let id): ShareScreen(model: model, messageID: id)

@@ -246,6 +246,10 @@ public struct GroupAccess: Equatable, Sendable {
             && member.isCurrent
     }
 
+    /// The core tells every member that the group is gone when any owner deletes it, also while there
+    /// are other owners.
+    public var deletesForEveryone: Bool { isActive && role == .owner }
+
     private var managesMembers: Bool { !usesRelays || role == .owner }
 }
 

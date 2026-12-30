@@ -98,6 +98,56 @@
         }
     }
 
+    /// Something that cannot be taken back, asked in two different ways.
+    struct TwoStepQuestion {
+        let warning: String
+        let action: String
+        let confirmation: String
+        let finalAction: String
+    }
+
+    extension View {
+        func twoStepQuestion(
+            _ question: TwoStepQuestion, isPresented: Binding<Bool>, model: ShellModel,
+            perform: @escaping () -> Void
+        ) -> some View {
+            modifier(
+                TwoSteps(
+                    question: question, isPresented: isPresented, model: model, perform: perform))
+        }
+    }
+
+    private struct TwoSteps: ViewModifier {
+        let question: TwoStepQuestion
+        @Binding var isPresented: Bool
+        let model: ShellModel
+        let perform: () -> Void
+        @State private var isConfirming = false
+
+        func body(content: Content) -> some View {
+            content
+                .question(question.warning, isPresented: $isPresented, model: model) {
+                    Button(question.action, role: .destructive) { isConfirming = true }
+                }
+                .alert(
+                    question.confirmation,
+                    isPresented: Binding {
+                        isConfirming && model.gate.showsContent
+                    } set: {
+                        isConfirming = $0
+                    }
+                ) {
+                    Button(question.finalAction, role: .destructive, action: perform)
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This cannot be undone.")
+                }
+                .onChange(of: model.gate.showsContent) { _, shown in
+                    if !shown { isConfirming = false }
+                }
+        }
+    }
+
     /// One settings or info screen: sections on black.
     struct ScreenList<Content: View>: View {
         let title: String

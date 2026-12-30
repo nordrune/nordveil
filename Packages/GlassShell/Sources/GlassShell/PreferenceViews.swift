@@ -154,9 +154,21 @@
         var body: some View {
             ScreenList(title: "Group preferences") {
                 Section {
-                    ForEach(GroupFeature.allCases) { feature in
+                    ForEach(GroupFeature.shown(inChannel: details.access.usesRelays)) { feature in
                         Toggle(feature.title, isOn: $preferences[feature])
                             .accessibilityIdentifier("groupPreference.\(feature.rawValue)")
+                        if feature.hasRole, preferences[feature] {
+                            Picker("Allowed for", selection: $preferences[roleFor: feature]) {
+                                ForEach(
+                                    GroupPreferences.roles(
+                                        including: preferences[roleFor: feature]),
+                                    id: \.self
+                                ) {
+                                    Text(GroupPreferences.roleLabel($0)).tag($0)
+                                }
+                            }
+                            .accessibilityIdentifier("groupPreference.role.\(feature.rawValue)")
+                        }
                         if feature == .timedMessages, preferences[feature] {
                             Picker("Disappear after", selection: $preferences.timer) {
                                 ForEach(
@@ -172,7 +184,8 @@
                 } footer: {
                     Text(
                         details.access.canEdit
-                            ? "Members are told when you save." : "Only owners can change these.")
+                            ? "Higher roles are always included. Members are told when you save."
+                            : "Only owners can change these.")
                 }
             }
             .toolbar {

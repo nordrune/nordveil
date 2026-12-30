@@ -497,8 +497,8 @@ extension FakeBackend {
     func block(_ isBlocked: Bool, member: Int64, group: Int64) async throws {
         try await record(.change("block \(member) \(isBlocked)"))
     }
-    func remove(member: Int64, group: Int64) async throws {
-        try await record(.change("remove \(member)"))
+    func remove(member: Int64, group: Int64, withMessages: Bool) async throws {
+        try await record(.change("remove \(member)\(withMessages ? " with messages" : "")"))
     }
     func message(member: Int64, group: Int64) async throws -> Conversation {
         GlassCoreTests.conversation(7, "Bo")

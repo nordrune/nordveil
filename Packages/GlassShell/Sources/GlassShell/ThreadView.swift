@@ -328,8 +328,20 @@
             return VStack(
                 alignment: message.isOutgoing ? .trailing : .leading, spacing: Space.xs
             ) {
+                if showsSender, let sheet = model.senderSheet(of: message) {
+                    // Outside the bubble, which reads as one element.
+                    Button {
+                        model.sheet = sheet
+                    } label: {
+                        SenderName(name: message.sender ?? "").contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Shows this member")
+                    .accessibilityIdentifier("sender.\(message.id)")
+                }
                 MessageBubble(
-                    model: model, message: message, showsSender: showsSender,
+                    model: model, message: message,
+                    showsSender: showsSender && model.senderSheet(of: message) == nil,
                     showsRouting: model.showsRouting
                 )
                 .equatable()
@@ -406,6 +418,14 @@
         }
     }
 
+    private struct SenderName: View {
+        let name: String
+
+        var body: some View {
+            Text(name).font(.caption.weight(.semibold)).foregroundStyle(.tint)
+        }
+    }
+
     private struct MessageBubble: View, Equatable {
         let model: ShellModel
         let message: Message
@@ -420,9 +440,7 @@
         var body: some View {
             VStack(alignment: .leading, spacing: Space.xxs) {
                 if showsSender, let sender = message.sender {
-                    Text(sender)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tint)
+                    SenderName(name: sender)
                 }
                 VStack(alignment: .leading, spacing: Space.xs) {
                     if message.isForwarded {

@@ -193,7 +193,8 @@ public protocol GroupBackend: Sendable {
 
     func setRole(_ role: GroupRole, member: Int64, group: Int64) async throws
     func block(_ isBlocked: Bool, member: Int64, group: Int64) async throws
-    func remove(member: Int64, group: Int64) async throws
+    /// `withMessages` also deletes what the member wrote, for everyone in the group.
+    func remove(member: Int64, group: Int64, withMessages: Bool) async throws
     func message(member: Int64, group: Int64) async throws -> Conversation
 }
 

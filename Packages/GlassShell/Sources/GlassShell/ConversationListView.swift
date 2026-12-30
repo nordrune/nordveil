@@ -246,7 +246,10 @@
         private var removalTitle: String {
             guard let removal else { return "" }
             return switch removal.ref {
-            case .group: "Delete \(removal.name) and its messages from this device?"
+            case .group:
+                removal.group?.deletesForEveryone == true
+                    ? "Delete \(removal.name) and its messages for all members?"
+                    : "Delete \(removal.name) and its messages from this device?"
             case .pending: "Delete this link? It stops working."
             case .contact, .request: "Delete \(removal.name) and all messages?"
             case .notes: "Delete all notes? There is no other copy."

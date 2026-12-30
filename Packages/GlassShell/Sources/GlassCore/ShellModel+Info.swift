@@ -204,6 +204,24 @@ extension ShellModel {
         }
     }
 
+    /// The rights and the members of a group, without the rest of its sheet.
+    public func loadMembers(of id: Int64) async {
+        let generation = sheetGeneration
+        await perform("Could not read the member") {
+            try await self.readInfo(.group(id), for: generation)
+            try await self.readMembers(id, for: generation)
+        }
+    }
+
+    /// The sheet of whoever wrote this message in the open group. Nil for our own messages and for
+    /// posts in the name of a channel.
+    public func senderSheet(of message: Message) -> Sheet? {
+        guard case .group(let group)? = selected?.ref, let member = message.senderMemberID else {
+            return nil
+        }
+        return .member(group: group, id: member)
+    }
+
     // MARK: Channel
 
     public func createChannel(name: String) async {
@@ -305,17 +323,26 @@ extension ShellModel {
         }
     }
 
-    public func remove(_ member: GroupMember, group: Int64) async {
-        await changeMembers(of: group, "Could not remove the member") {
-            try await self.backend.remove(member: member.id, group: group)
-        }
+    public func remove(
+        _ member: GroupMember, group: Int64, withMessages: Bool = false
+    ) async {
+        await changeMembers(
+            of: group, "Could not remove the member",
+            // The core does not say which messages are gone.
+            then: { if withMessages { self.receive(.stale(.group(group))) } },
+            {
+                try await self.backend.remove(
+                    member: member.id, group: group, withMessages: withMessages)
+            })
     }
 
     private func changeMembers(
-        of group: Int64, _ title: String, _ change: @escaping () async throws -> Void
+        of group: Int64, _ title: String, then finish: () -> Void = {},
+        _ change: @escaping () async throws -> Void
     ) async {
         await work(title) { generation in
             try await self.current { try await change() }
+            finish()
             try await self.readMembers(group, for: generation)
         }
     }

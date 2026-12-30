@@ -66,6 +66,8 @@ public struct Message: Identifiable, Equatable, Sendable {
     public var body: Body
     public var isOutgoing: Bool
     public var sender: String?
+    /// The sender's `GroupMember.id`. Nil outside groups and for our own messages.
+    public var senderMemberID: Int64?
     public var sentAt: Date
     public var delivery: Delivery?
     public var quote: Quote?
@@ -99,6 +101,7 @@ public struct Message: Identifiable, Equatable, Sendable {
         body: Body,
         isOutgoing: Bool,
         sender: String? = nil,
+        senderMemberID: Int64? = nil,
         sentAt: Date = .distantPast,
         delivery: Delivery? = nil,
         quote: Quote? = nil,
@@ -122,6 +125,7 @@ public struct Message: Identifiable, Equatable, Sendable {
         self.body = body
         self.isOutgoing = isOutgoing
         self.sender = sender
+        self.senderMemberID = senderMemberID
         self.sentAt = sentAt
         self.delivery = delivery
         self.quote = quote

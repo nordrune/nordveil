@@ -107,7 +107,8 @@ public enum WireCommand: Equatable, Sendable {
     case leaveGroup(Int64)
     case setRole(group: Int64, member: Int64, GroupRole)
     case block(group: Int64, member: Int64, Bool)
-    case removeMember(group: Int64, member: Int64)
+    /// `withMessages` also deletes what they wrote, for everyone.
+    case removeMember(group: Int64, member: Int64, withMessages: Bool = false)
     case createMemberContact(group: Int64, member: Int64)
     case inviteMemberContact(Int64)
 
@@ -274,7 +275,8 @@ public enum WireCommand: Equatable, Sendable {
             "/_member role #\(group) \(member) \(role.rawValue)"
         case .block(let group, let member, let on):
             "/_block #\(group) \(member) blocked=\(Self.onOff(on))"
-        case .removeMember(let group, let member): "/_remove #\(group) \(member) messages=off"
+        case .removeMember(let group, let member, let withMessages):
+            "/_remove #\(group) \(member) messages=\(Self.onOff(withMessages))"
         case .createMemberContact(let group, let member):
             "/_create member contact #\(group) \(member)"
         case .inviteMemberContact(let contact): "/_invite member contact @\(contact)"

@@ -82,8 +82,23 @@ public enum GroupFeature: String, CaseIterable, Identifiable, Sendable {
     case fullDelete
     case files
     case voice
+    case simplexLinks
+    case reports
 
     public var id: Self { self }
+
+    /// The core ignores links and reports in channels.
+    public static func shown(inChannel isChannel: Bool) -> [GroupFeature] {
+        isChannel ? allCases.filter { $0 != .simplexLinks && $0 != .reports } : allCases
+    }
+
+    /// Whether the core knows a lowest role for it (`GroupFeatureRoleI`).
+    public var hasRole: Bool {
+        switch self {
+        case .directMessages, .fullDelete, .files, .voice, .simplexLinks: true
+        case .timedMessages, .history, .reactions, .reports: false
+        }
+    }
 
     public var title: String {
         switch self {
@@ -94,6 +109,8 @@ public enum GroupFeature: String, CaseIterable, Identifiable, Sendable {
         case .fullDelete: "Delete for everyone"
         case .files: "Files and media"
         case .voice: "Voice messages"
+        case .simplexLinks: "SimpleX links"
+        case .reports: "Member reports"
         }
     }
 }
@@ -127,9 +144,30 @@ public struct GroupPreferences: Equatable, Sendable {
         }
     }
 
+    /// The lowest role that may use a feature. Nil is everyone, and the core leaves the field out then.
+    public subscript(roleFor feature: GroupFeature) -> GroupRole? {
+        get { raw[feature.rawValue]?["role"]?.string.flatMap(GroupRole.init) }
+        set {
+            guard feature.hasRole, newValue != self[roleFor: feature] else { return }
+            var preference = raw[feature.rawValue] ?? .object(["enable": .string("off")])
+            preference["role"] = newValue.map { .string($0.rawValue) }
+            raw[feature.rawValue] = preference
+        }
+    }
+
+    /// Everyone, the roles that make a difference, and the current one when another app set it.
+    public static func roles(including current: GroupRole?) -> [GroupRole?] {
+        let usual: [GroupRole?] = [nil, .moderator, .admin, .owner]
+        guard let current, !usual.contains(current) else { return usual }
+        return [nil] + (usual.compactMap(\.self) + [current]).sorted()
+    }
+
+    public static func roleLabel(_ role: GroupRole?) -> String {
+        role.map { $0.rawValue.capitalized + "s" } ?? "All members"
+    }
+
     func allows(_ feature: GroupFeature, for role: GroupRole) -> Bool {
-        self[feature]
-            && role >= (raw[feature.rawValue]?["role"]?.string.flatMap(GroupRole.init) ?? .relay)
+        self[feature] && role >= (self[roleFor: feature] ?? .relay)
     }
 
     /// Writes only what differs from `old`, so defaults that nobody touched stay defaults.

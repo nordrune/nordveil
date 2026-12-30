@@ -110,6 +110,8 @@ public final class ShellModel {
         case settings
         case contact(Int64)
         case group(Int64)
+        /// One member of a group, with what we can do about them.
+        case member(group: Int64, id: Int64)
         case newChannel
         /// Edits the tags, or picks the ones of a chat.
         case tags(Conversation.ID?)

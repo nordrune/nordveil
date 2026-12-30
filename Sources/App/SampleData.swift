@@ -122,7 +122,7 @@ actor SampleBackend: ChatBackend {
     private static let messages = [
         Message(
             id: 1, body: .text("This is layout sample data."), isOutgoing: false,
-            sender: "Sample", sentAt: .now.addingTimeInterval(-120)),
+            sender: "Sample", senderMemberID: 1, sentAt: .now.addingTimeInterval(-120)),
         Message(
             id: 2, body: .text("Nothing here was sent."), isOutgoing: true,
             sentAt: .now.addingTimeInterval(-60), delivery: .delivered,
@@ -383,7 +383,9 @@ extension SampleBackend {
     func block(_ isBlocked: Bool, member: Int64, group: Int64) async throws {
         throw Self.unavailable
     }
-    func remove(member: Int64, group: Int64) async throws { throw Self.unavailable }
+    func remove(member: Int64, group: Int64, withMessages: Bool) async throws {
+        throw Self.unavailable
+    }
     func message(member: Int64, group: Int64) async throws -> Conversation {
         throw Self.unavailable
     }

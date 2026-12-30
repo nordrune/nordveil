@@ -76,6 +76,8 @@
         let groupID: Int64
         @State private var picked: Set<Conversation.ID> = []
         @State private var question: Question?
+        @State private var isDeleting = false
+        @State private var memberQuery = ""
 
         var body: some View {
             NavigationStack {
@@ -96,7 +98,7 @@
                         }
                         members(details)
                         if details.access.canInvite, !candidates.isEmpty { invite }
-                        leaving
+                        leaving(details)
                         DatabaseIDSection(model: model, title: "Group ID", id: groupID)
                     }
                 }
@@ -110,6 +112,11 @@
                         : "All messages are deleted from this device. Members keep their copy.",
                     isPresented: isAsking, model: model
                 ) { answers }
+                .twoStepQuestion(deletion, isPresented: $isDeleting, model: model) {
+                    guard let chat else { return }
+                    model.sheet = nil
+                    model.remove(chat)
+                }
             }
             .presentationBackground(.black)
         }
@@ -117,6 +124,8 @@
         private func profile(_ details: GroupDetails) -> some View {
             Section {
                 LabeledContent("Name", value: details.names.displayName)
+                LabeledContent("Your role", value: details.access.role.rawValue.capitalized)
+                    .accessibilityIdentifier("group.role")
                 if !details.names.bio.isEmpty {
                     Text(details.names.bio).foregroundStyle(.secondary)
                 }
@@ -171,13 +180,29 @@
 
         private func members(_ details: GroupDetails) -> some View {
             let shown = model.content.members.filter { $0.isCurrent || $0.isInvited }
+            let found =
+                shown.count > GroupMember.searchThreshold
+                ? GroupMember.matching(memberQuery, in: shown) : shown
             return Section {
                 if shown.isEmpty { Text("Nobody else yet").foregroundStyle(.secondary) }
-                ForEach(shown) { member in
+                if shown.count > GroupMember.searchThreshold {
+                    HStack(spacing: Space.sm) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Search members", text: $memberQuery)
+                            .verbatimInput()
+                            .submitLabel(.search)
+                            .accessibilityIdentifier("group.searchMembers")
+                        if !memberQuery.isEmpty {
+                            CancelButton(title: "Clear search") { memberQuery = "" }
+                        }
+                    }
+                    if found.isEmpty { Text("No match").foregroundStyle(.secondary) }
+                }
+                ForEach(found) { member in
                     MemberRow(model: model, groupID: groupID, details: details, member: member)
                 }
             } header: {
-                Text("Members")
+                Text("Members (\(shown.count))")
             }
         }
 
@@ -197,13 +222,20 @@
             }
         }
 
-        private var leaving: some View {
+        private func leaving(_ details: GroupDetails) -> some View {
             Section {
                 Button("Clear messages", role: .destructive) { question = .clear }
                     .accessibilityIdentifier("chat.clear")
                 if chat?.group?.mustLeaveBeforeDelete == true {
                     Button("Leave group", role: .destructive) { question = .leave }
                         .accessibilityIdentifier("group.leave")
+                }
+                if details.access.role == .owner, !details.access.mustLeaveBeforeDelete {
+                    Button(
+                        details.access.usesRelays ? "Delete channel" : "Delete group",
+                        role: .destructive
+                    ) { isDeleting = true }
+                    .accessibilityIdentifier("group.delete")
                 }
             }
             .disabled(model.isWorking)
@@ -225,6 +257,22 @@
                 }
             case nil: EmptyView()
             }
+        }
+
+        private var deletion: TwoStepQuestion {
+            let access = model.content.group?.access
+            let kind = access?.usesRelays == true ? "channel" : "group"
+            let name = chat?.name ?? ""
+            return access?.deletesForEveryone == true
+                ? TwoStepQuestion(
+                    warning: "The \(kind) and its messages are deleted from this device, and the "
+                        + "\(kind) ends for all members. That is so even if it has other owners.",
+                    action: "Delete \(kind)", confirmation: "Delete “\(name)” for everyone?",
+                    finalAction: "Delete for everyone")
+                : TwoStepQuestion(
+                    warning: "The \(kind) and its messages are deleted from this device.",
+                    action: "Delete \(kind)", confirmation: "Delete “\(name)”?",
+                    finalAction: "Delete")
         }
 
         private var isAsking: Binding<Bool> {
@@ -256,89 +304,6 @@
                     .compactMap(\.contactID))
             return model.contacts.filter { contact in
                 if case .contact(let id) = contact.ref { !present.contains(id) } else { false }
-            }
-        }
-    }
-
-    private struct MemberRow: View {
-        let model: ShellModel
-        let groupID: Int64
-        let details: GroupDetails
-        let member: GroupMember
-        @State private var isRemoving = false
-
-        var body: some View {
-            HStack(spacing: Space.md) {
-                Avatar(model: model, name: member.name, image: member.image)
-                LabeledContent(member.name, value: status)
-                if hasActions {
-                    Menu("Actions for \(member.name)", systemImage: "ellipsis") { actions }
-                        .labelStyle(.iconOnly)
-                        .disabled(model.isWorking)
-                        .accessibilityIdentifier("member.\(member.id)")
-                }
-            }
-            .privacySensitive()
-            .question(
-                "\(member.name) can no longer read or write in this group.",
-                isPresented: $isRemoving, model: model
-            ) {
-                Button("Remove", role: .destructive) {
-                    Task { await model.remove(member, group: groupID) }
-                }
-            }
-        }
-
-        private var status: String {
-            if member.isInvited { return "Invited" }
-            return member.isBlocked ? "Blocked" : member.role.rawValue.capitalized
-        }
-
-        private var opensChat: Bool {
-            member.contactID.map { id in
-                model.conversations.contains { $0.ref == .contact(id) }
-            } ?? details.canMessage(member)
-        }
-
-        private var hasActions: Bool {
-            opensChat || details.access.canRemove(member) || details.access.canBlock(member)
-        }
-
-        @ViewBuilder
-        private var actions: some View {
-            if opensChat {
-                Button("Message", systemImage: "bubble") {
-                    Task { await model.message(member, group: groupID) }
-                }
-            }
-            let roles = details.access.assignableRoles(for: member)
-            if !roles.isEmpty {
-                Picker("Role", systemImage: "person.badge.key", selection: role) {
-                    ForEach(roles, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                }
-                .pickerStyle(.menu)
-            }
-            if details.access.canBlock(member) {
-                Button(
-                    member.isBlocked ? "Unblock for all" : "Block for all",
-                    systemImage: member.isBlocked ? "hand.raised.slash" : "hand.raised"
-                ) {
-                    Task { await model.block(!member.isBlocked, member: member, group: groupID) }
-                }
-            }
-            if details.access.canRemove(member) {
-                Button("Remove", systemImage: "person.badge.minus", role: .destructive) {
-                    isRemoving = true
-                }
-            }
-        }
-
-        private var role: Binding<GroupRole> {
-            Binding {
-                member.role
-            } set: { role in
-                guard role != member.role else { return }
-                Task { await model.setRole(role, member: member, group: groupID) }
             }
         }
     }

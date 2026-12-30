@@ -145,7 +145,12 @@ private struct EventReply: WireBody {
             let replaced =
                 tag == "businessLinkConnecting"
                 ? host?.contactId.map(ConversationRef.contact) : host?.activeConn?.ref
-            event = .conversation(group.conversation, replaces: replaced)
+            // Names nobody's messages, so the chat has to be read again.
+            let losesMessages = try fields.optional("withMessages") == true
+            event =
+                losesMessages
+                ? .stale(group.conversation.ref)
+                : .conversation(group.conversation, replaces: replaced)
         case .contactRequest:
             if let chat: WireChat = try fields.optional("chat_") {
                 event = chat.conversation.map { .conversation($0, replaces: nil) } ?? .other

@@ -140,6 +140,10 @@ private let server = ServerAddress("smp://key=@relay.example.org")!
     (.setRole(group: 7, member: 2, .admin), "/_member role #7 2 admin"),
     (.block(group: 7, member: 2, true), "/_block #7 2 blocked=on"),
     (.removeMember(group: 7, member: 2), "/_remove #7 2 messages=off"),
+    (
+        .removeMember(group: 7, member: 2, withMessages: true),
+        "/_remove #7 2 messages=on"
+    ),
     (.createMemberContact(group: 7, member: 2), "/_create member contact #7 2"),
     (.inviteMemberContact(4), "/_invite member contact @4"),
     (.network, "/network"),
