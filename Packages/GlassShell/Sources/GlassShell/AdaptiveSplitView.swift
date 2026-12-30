@@ -52,6 +52,11 @@
                     handle
                 }
             }
+            // Also when the system took the touch away, or the handle went with the posture.
+            .onChange(of: isDragging) { _, isOn in
+                if !isOn, dragged != nil { withAnimation(settling) { dragged = nil } }
+            }
+            .onChange(of: metrics.allowsSplit) { dragged = nil }
         }
 
         private var shown: SplitState { dragged ?? split }
@@ -67,10 +72,6 @@
                 .frame(maxHeight: .infinity)
                 .contentShape(.rect)
                 .gesture(drag)
-                .onChange(of: isDragging) { _, isOn in
-                    // Also when the system took the touch away.
-                    if !isOn, dragged != nil { withAnimation(settling) { dragged = nil } }
-                }
                 .sensoryFeedback(.selection, trigger: shown.isCollapsed)
                 .accessibilityElement()
                 .accessibilityLabel("Chat list width")
