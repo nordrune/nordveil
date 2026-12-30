@@ -7,6 +7,9 @@
         let model: ShellModel
         @State private var coreVersion: String?
 
+        private static let sourceRepository = URL(
+            string: "https://github.com/nordrune/nordveil")
+
         var body: some View {
             NavigationStack {
                 ScreenList(title: "Settings") {
@@ -49,12 +52,15 @@
                         LabeledContent(
                             "Core", value: model.isCoreLinked ? coreVersion ?? "" : "Not linked")
                         LabeledContent("License", value: "AGPL-3.0-only")
+                        if let sourceRepository = Self.sourceRepository {
+                            Link("Source code", destination: sourceRepository)
+                        }
                     } header: {
                         Text("About")
                     } footer: {
                         Text(
-                            "Independent third-party iOS client compatible with the SimpleX network. "
-                                + "It is unofficial and not affiliated with SimpleX Chat Ltd. "
+                            "Unofficial third-party iOS client compatible with the SimpleX network. "
+                                + "Not affiliated with SimpleX Chat Ltd. "
                                 + "The core is upstream release v7.1.10, unchanged.")
                     }
                 }

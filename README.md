@@ -1,42 +1,58 @@
 # Nordveil
 
-Independent third-party iOS client compatible with the SimpleX network. It is unofficial and not affiliated with SimpleX Chat Ltd. It puts a new SwiftUI shell with Liquid Glass and iPhone Duo layouts on top of the unmodified upstream core.
+Unofficial third-party iOS client compatible with the SimpleX network. Not affiliated with, endorsed, or supported by SimpleX Chat Ltd.
 
-**Status: early.** Direct chats, groups, contact requests, addresses, one-time links, incognito, several profiles, and server settings work on the real core. So do editing, reactions, forwarding, search, tags, public channels, notes to self, encrypted photos, videos, voice messages, and files, and backups. Notifications come only when iOS wakes the app now and then, and there are no calls yet. See [what is missing](docs/ARCHITECTURE.md#not-built-yet). It needs iOS 27.
+Nordveil pairs a native SwiftUI shell (Liquid Glass, iPhone Duo layouts, iOS 27+) with the unmodified upstream SimpleX Haskell core.
 
-## Start
+## Status
 
-On Linux or macOS. Linux needs [Nix](https://nixos.org/download/) with flakes enabled, which brings Swift and the linter:
+Early software. Core messaging works on the pinned upstream core: direct chats, groups, contact requests, addresses, one-time links, incognito, multiple profiles, server and network settings, editing, reactions, forwarding, search, tags, public channels, notes to self, encrypted photos/videos/voice messages/files, and encrypted backups.
+
+Not built yet:
+- Instant push notifications (background refresh wakes periodically when enabled)
+- Voice and video calls
+- Custom database passphrase UI
+- Hidden profiles and group member verification
+- Channel relay management and server terms onboarding
+
+## Privacy
+
+- No accounts, analytics, or telemetry (`Sources/App/PrivacyInfo.xcprivacy`).
+- Local SQLCipher database and Keychain passphrase stay in the App Group container, excluded from backups.
+- No remote link previews; trackers are stripped from shared links and EXIF/location metadata is stripped from sent photos and videos.
+
+## Build and check
+
+On Linux or macOS (Linux uses Nix with flakes for Swift and `swift-format`):
 
 ```sh
-make check        # static guard, lint, and package tests
-make verify-pin   # confirm the upstream tag has not moved
+make check        # static guards, lint, and Swift package tests
+make verify-pin   # confirm the upstream tag still points at the pinned commit
 ```
 
 On an Apple Silicon Mac with Xcode 27.3 and XcodeGen:
 
 ```sh
-make build        # Simulator build without the core, on sample data
-make core         # build the pinned upstream core into Vendor/ (slow, needs GHC)
-make build        # the same app with the core linked
-make device       # Release build on the paired iPhone
-make ota          # signed build to an optional self-hosted OTA target
+make build        # Simulator build without the core (sample data)
+make core         # build the pinned upstream core into Vendor/ (needs GHC 9.6.3)
+make build        # Simulator build linked with the core
+make device       # Release build on a paired iPhone
 ```
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) lists the toolchain for `make core`.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the `make core` toolchain setup and architectural invariants.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `UPSTREAM.json` | Upstream release, commit, file hashes, and how the core links |
-| `CoreBridge/` | Session, transport protocol, and reply envelope. `Live/` is the only code that calls the core |
-| `Packages/GlassShell/` | `GlassCore` (state, core commands and replies, layout and privacy rules) and `GlassShell` (SwiftUI) |
-| `Sources/App/` | Entry point, Keychain, storage, and core lifecycle |
-| `Config/Base.xcconfig` | App name and bundle ID. Set your signing team, and your own bundle ID, in the gitignored `Config/Local.xcconfig` |
+| `UPSTREAM.json` | Pinned upstream release, commit, file hashes, and link metadata |
+| `CoreBridge/` | Session and transport protocol; `Live/` is the only caller of the C FFI |
+| `Packages/GlassShell/` | `GlassCore` (state, wire protocol, rules, tests) and `GlassShell` (SwiftUI) |
+| `Sources/App/` | Entry point, Keychain, storage, privacy manifest, and core lifecycle |
+| `Config/Base.xcconfig` | App identity; override team and bundle ID in gitignored `Config/Local.xcconfig` |
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) to change something, and [SECURITY.md](SECURITY.md) to report a vulnerability.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 ## License
 
-AGPL-3.0-only. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md) for the upstream core, trademarks, and artwork.
+AGPL-3.0-only. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).

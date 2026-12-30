@@ -1,6 +1,6 @@
 # Agent guide
 
-Nordveil: independent third-party AGPL-3.0 iOS client on the untouched upstream SimpleX core. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing the bridge, the pin, or notifications.
+Nordveil: unofficial third-party AGPL-3.0 iOS client on the untouched upstream SimpleX core. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing the bridge, the pin, or notifications.
 
 ## Hard boundaries
 
