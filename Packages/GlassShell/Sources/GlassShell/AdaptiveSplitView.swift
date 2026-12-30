@@ -68,7 +68,7 @@
                 .fill(isDragging ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator))
                 .frame(width: SplitLayout.divider)
                 .opacity(shown.isCollapsed ? 0 : 1)
-                .frame(width: SplitLayout.handle)
+                .frame(width: shown.isCollapsed ? SplitLayout.edge : SplitLayout.handle)
                 .frame(maxHeight: .infinity)
                 .contentShape(.rect)
                 .gesture(drag)
@@ -139,6 +139,8 @@
         static let divider: CGFloat = 1
         /// Wide enough for a finger, and inside the margins of both panes.
         static let handle = Space.xl
+        /// While the list is hidden. Ends where the buttons of the top bar begin.
+        static let edge = Space.lg
 
         var leading: CGFloat
         var list: CGFloat

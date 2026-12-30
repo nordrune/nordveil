@@ -369,6 +369,7 @@ extension ShellModel {
         guard case .group(let id) = chat.ref else { return nil }
         return act(on: chat, "Could not leave the group") {
             try await self.current { try await self.backend.leave(group: id) }
+            self.forgetDraft(of: chat.id)
             await self.refresh()
         }
     }

@@ -214,6 +214,19 @@ private final class Pair {
         #expect(!pair.old.conversations.isEmpty && !pair.old.keepsScreenOn)
     }
 
+    @Test func cancelledMoveTakesTheLineOfADroppedAttachment() async throws {
+        let pair = try await Pair()
+        pair.old.select("@1")
+        await pair.old.attachFile(at: URL(filePath: "/tmp/a.pdf"))
+        pair.old.select(nil)
+        #expect(pair.old.draftLines == ["@1": "a.pdf"])
+        let sending = pair.old.beginMoveOut()
+        _ = await pair.code()
+        await pair.old.cancelMoveOut()
+        await sending?.value
+        #expect(pair.old.held.isEmpty && pair.old.draftLines.isEmpty)
+    }
+
     @Test func linkLostWhileSendingIsTriedAgainWithANewCode() async throws {
         let isCut = Kept()
         let pair = try await Pair(cut: { frame in

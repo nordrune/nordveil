@@ -139,10 +139,16 @@ extension ShellModel {
         showDraftLines()
     }
 
-    /// The core can give the ID of a deleted chat to a new one.
+    /// The core can give the ID of a deleted chat to a new one, and a closed one has no composer.
     func forgetDraftsOfLostChats() {
-        let known = Set(conversations.map(\.id))
-        Set(drafts.keys).union(held.keys).subtracting(known).forEach(forgetDraft)
+        let known = Set(conversations.filter { !$0.isClosed }.map(\.id))
+        Set(drafts.keys).union(held.keys).union(selection.map { [$0] } ?? [])
+            .subtracting(known).filter(hasDraft).forEach(forgetDraft)
+    }
+
+    func hasDraft(_ id: Conversation.ID) -> Bool {
+        drafts[id] != nil || held[id] != nil
+            || id == selection && (composerDraft != nil || isStaging)
     }
 
     /// Only the open chat keeps what is in its composer.
@@ -161,6 +167,7 @@ extension ShellModel {
             draft.reply.map { HeldDraft(reply: $0, attachment: nil) }
         }
         draftsChanged()
+        showDraftLines()
     }
 
     private func discard(_ file: StagedFile?) {

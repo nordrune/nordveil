@@ -215,6 +215,79 @@ private func fill(_ model: ShellModel) async {
         #expect(await store.settle { ($0 == nil) == succeeds })
     }
 
+    @Test func failedRestoreTakesTheLineOfADroppedAttachment() async {
+        let model = await launched(backend, store)
+        model.drafts["@2"] = "for Bo"
+        model.select("@1")
+        await model.attachFile(at: pdf)
+        model.select(nil)
+        #expect(model.draftLines == ["@1": "a.pdf", "@2": "for Bo"])
+        await backend.fail(.change("import p"), with: .wrongPassphrase)
+        #expect(await !model.importArchive(from: pdf, passphrase: "p"))
+        #expect(await backend.logged(.discard("a.pdf")))
+        #expect(model.held.isEmpty && model.draftLines == ["@2": "for Bo"])
+    }
+
+    @Test(arguments: [true, false])
+    func leavingAGroupForgetsItsDraft(isOpen: Bool) async {
+        let group = Conversation(ref: .group(3), name: "Team")
+        await backend.set(conversations: [conversation(1), group])
+        let model = await launched(backend, store)
+        await fillAndSave(model, group.id, isOpen: isOpen)
+        await model.leave(group)?.value
+        await expectNoDraft(model)
+    }
+
+    enum Closing: CaseIterable { case event, refresh, nextLaunch }
+
+    /// Nothing shows a composer for a closed chat, so nobody could delete its draft.
+    @Test(arguments: Closing.allCases, [true, false])
+    func closedChatForgetsItsDraft(closing: Closing, isOpen: Bool) async {
+        var model = await launched(backend, store)
+        await fillAndSave(model, "@1", isOpen: isOpen)
+        var closed = conversation(1)
+        closed.status = .closed("Contact deleted")
+        await backend.set(conversations: [closed, conversation(2)])
+        switch closing {
+        case .event: model.receive(.conversation(closed, replaces: nil))
+        case .refresh: await model.refresh()
+        case .nextLaunch:
+            leave(model)
+            model = await launched(backend, store)
+        }
+        await expectNoDraft(model)
+    }
+
+    @Test func attachmentThatIsNotReadyDoesNotOutliveItsChat() async {
+        let model = await launched(backend, store)
+        model.select("@1")
+        let hold = await backend.hold(.attach)
+        let attaching = Task { await model.attachFile(at: pdf) }
+        await hold.reached()
+        model.edit("@1") { $0.status = .closed("Contact deleted") }
+        hold.release()
+        await attaching.value
+        #expect(model.attachment == nil && !model.isStaging)
+    }
+
+    private func fillAndSave(
+        _ model: ShellModel, _ id: Conversation.ID, isOpen: Bool
+    ) async {
+        model.select(id)
+        await model.attachFile(at: pdf)
+        model.replyTarget = message(4)
+        model.drafts[id] = "secret"
+        if !isOpen { model.select(nil) }
+        #expect(await store.settle { $0?.texts[id] == "secret" && $0?.held[id]?.reply == 4 })
+    }
+
+    private func expectNoDraft(_ model: ShellModel) async {
+        #expect(await backend.logged(.discard("a.pdf")))
+        #expect(await store.settle { $0 == nil } && store.isEmpty)
+        #expect(model.drafts.isEmpty && model.held.isEmpty && model.draftLines.isEmpty)
+        #expect(model.attachment == nil && model.replyTarget == nil)
+    }
+
     @Test func erasureAfterAMoveTakesDraftsThatWereNeverRead() async {
         try? store.write(
             JSONEncoder().encode(SavedDrafts(owner: 1, texts: ["@1": "old"], held: [:])))
@@ -278,6 +351,19 @@ private func fill(_ model: ShellModel) async {
         #expect(await backend.calls.contains(.send("yes", "@1", 4)))
         for _ in 0..<100 { await Task.yield() }
         #expect(model.replyTarget == nil, "The next message answers nothing")
+    }
+
+    @Test func onlyAChosenReplyAsksForTheKeyboard() async {
+        let model = await launched(backend, store)
+        await fill(model)
+        leave(model)
+        await comeBack(model)
+        #expect(await model.settle { model.replyTarget?.id == 4 })
+        #expect(!model.wantsReplyFocus)
+        model.reply(to: message(4))
+        #expect(model.wantsReplyFocus)
+        model.select("@2")
+        #expect(!model.wantsReplyFocus, "The next chat has its own composer")
     }
 
     // MARK: Chat list

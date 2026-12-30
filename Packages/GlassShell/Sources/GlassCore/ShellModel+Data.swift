@@ -49,7 +49,6 @@ extension ShellModel {
             try await self.current { await self.drainOutgoing() }
             self.discardAttachment()
             self.dropHeldFiles()
-            self.showDraftLines()
             self.removeOutgoing { $0.attachment != nil }
             var failure: (any Error)?
             do {

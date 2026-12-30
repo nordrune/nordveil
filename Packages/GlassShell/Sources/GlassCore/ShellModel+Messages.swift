@@ -15,6 +15,7 @@ extension ShellModel {
         endSearch()
         editTarget = nil
         replyTarget = message
+        wantsReplyFocus = true
     }
 
     public func beginEditing(_ message: Message) {

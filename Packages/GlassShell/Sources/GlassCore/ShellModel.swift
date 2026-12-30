@@ -170,6 +170,9 @@ public final class ShellModel {
             draftsChanged()
         }
     }
+    /// The user has just chosen what to answer, and the composer has not taken the keyboard yet. A reply
+    /// that comes back with a draft leaves it alone.
+    public var wantsReplyFocus = false
     /// The reply of a draft, until the core has given its message back.
     @ObservationIgnored var awaitedReply: Message.ID?
     /// The message the composer replaces.
@@ -420,6 +423,7 @@ public final class ShellModel {
         picked = nil
         revealed = []
         replyTarget = nil
+        wantsReplyFocus = false
         editTarget = nil
         approval = nil
         shelf = PictureShelf()
@@ -715,6 +719,7 @@ public final class ShellModel {
         var next = conversations.filter { $0.id != chat.id }
         next.append(chat)
         conversations = ChatList.sorted(next)
+        if chat.isClosed, hasDraft(chat.id) { forgetDraft(of: chat.id) }
     }
 
     /// Changes one chat in the list, if it is still there.

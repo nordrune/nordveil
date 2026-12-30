@@ -142,6 +142,7 @@ public struct Conversation: Identifiable, Equatable, Sendable {
 
     public var id: String { ref.id }
     public var canSend: Bool { status == .ready }
+    var isClosed: Bool { if case .closed = status { true } else { false } }
     public var isMuted: Bool { settings?.alerts == ChatSettings.Alerts.none }
     public var isUnread: Bool { unread > 0 || isMarkedUnread }
     public var isChannel: Bool { group?.usesRelays == true }

@@ -200,15 +200,18 @@
                 }
             }
             .onAppear {
-                if model.editTarget != nil || model.replyTarget != nil { isFocused = true }
+                if model.editTarget != nil { isFocused = true }
             }
             .onChange(of: model.editTarget?.id) { _, target in
                 text = waitingText
                 if target != nil { isFocused = true }
             }
             .onChange(of: model.draftResets) { text = waitingText }
-            .onChange(of: model.replyTarget?.id) { _, target in
-                if target != nil { isFocused = true }
+            // A search hides the composer, so a reply that ends it is there before the composer is.
+            .onChange(of: model.wantsReplyFocus, initial: true) { _, wantsFocus in
+                guard wantsFocus else { return }
+                model.wantsReplyFocus = false
+                isFocused = true
             }
             .photosPicker(
                 isPresented: $isPickingPhoto, selection: $picked,
