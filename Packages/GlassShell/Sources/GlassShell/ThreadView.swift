@@ -292,6 +292,10 @@
                     Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
                         .foregroundStyle(isPicked ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    if model.showsAvatar(of: message) {
+                        SenderAvatar(model: model, message: message, isShown: showsSender)
+                            .frame(maxHeight: .infinity, alignment: .top)
+                    }
                     MessageBubble(
                         model: model, message: message, showsSender: showsSender,
                         showsRouting: model.showsRouting
@@ -324,6 +328,25 @@
         }
 
         private func bubble(_ message: Message, showsSender: Bool) -> some View {
+            HStack(alignment: .top, spacing: Space.sm) {
+                if model.showsAvatar(of: message) {
+                    Button {
+                        model.sheet = model.senderSheet(of: message)
+                    } label: {
+                        SenderAvatar(model: model, message: message, isShown: showsSender)
+                            .contentShape(.rect.inset(by: -Space.sm))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!showsSender)
+                    // The name beside it does the same.
+                    .accessibilityHidden(true)
+                }
+                spoken(message, showsSender: showsSender)
+            }
+        }
+
+        /// The bubble with the name over it and the reactions below.
+        private func spoken(_ message: Message, showsSender: Bool) -> some View {
             let actions = model.actions(for: message)
             return VStack(
                 alignment: message.isOutgoing ? .trailing : .leading, spacing: Space.xs
@@ -414,6 +437,23 @@
                 Button("Delete", systemImage: "trash", role: .destructive) {
                     model.delete([message.id], forEveryone: false)
                 }
+            }
+        }
+    }
+
+    /// Keeps its width without a picture, so all bubbles of one sender start at the same line.
+    private struct SenderAvatar: View {
+        let model: ShellModel
+        let message: Message
+        let isShown: Bool
+
+        var body: some View {
+            if isShown {
+                MemberAvatar(
+                    model: model, name: message.sender ?? "", image: message.senderImage,
+                    memberID: message.senderID, size: AvatarSize.title)
+            } else {
+                Color.clear.frame(width: AvatarSize.title, height: 0)
             }
         }
     }

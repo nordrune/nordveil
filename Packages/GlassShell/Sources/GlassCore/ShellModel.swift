@@ -154,6 +154,7 @@ public final class ShellModel {
     public internal(set) var subscriptions: Subscriptions?
     /// Shows on own messages whether they went through private routing.
     public var showsRouting: Bool
+    public var appearance: AppearanceOptions
     /// Shows the database IDs of chats and messages on their info sheets.
     public var showsDeveloperOptions: Bool
     public internal(set) var selection: Conversation.ID?
@@ -300,6 +301,7 @@ public final class ShellModel {
         incognitoByDefault: Bool = false,
         showsRouting: Bool = false,
         showsDeveloperOptions: Bool = false,
+        appearance: AppearanceOptions = AppearanceOptions(),
         alerts: AlertOptions = AlertOptions(),
         split: SplitState = SplitState(),
         drafts: (any DraftStore)? = nil,
@@ -317,6 +319,7 @@ public final class ShellModel {
         self.incognitoByDefault = incognitoByDefault
         self.showsRouting = showsRouting
         self.showsDeveloperOptions = showsDeveloperOptions
+        self.appearance = appearance
         self.alerts = alerts
         self.split = split
         draftKeeper = drafts.map(DraftKeeper.init)

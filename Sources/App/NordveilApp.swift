@@ -55,6 +55,7 @@ struct NordveilApp: App {
             incognitoByDefault: defaults.bool(forKey: Self.incognitoKey),
             showsRouting: defaults.bool(forKey: Self.routingKey),
             showsDeveloperOptions: defaults.bool(forKey: Self.developerKey),
+            appearance: AppearanceOptions(defaults: defaults),
             alerts: alerts,
             split: SplitState(
                 preferredWidth: (defaults.object(forKey: Self.listWidthKey) as? Double)
@@ -131,6 +132,9 @@ struct NordveilApp: App {
                 }
                 .onChange(of: model.showsDeveloperOptions) { _, isOn in
                     UserDefaults.standard.set(isOn, forKey: Self.developerKey)
+                }
+                .onChange(of: model.appearance) { _, appearance in
+                    appearance.save(to: .standard)
                 }
                 .onChange(of: model.split) { _, split in
                     UserDefaults.standard.set(

@@ -263,10 +263,13 @@ public struct GroupMember: Identifiable, Equatable, Sendable {
     /// Blocked for everyone by an admin or moderator.
     public let isBlocked: Bool
     public let image: ProfileImage?
+    /// The same as `Message.senderID`.
+    public let memberID: String?
 
     public init(
         id: Int64, name: String, role: GroupRole, contactID: Int64?, isCurrent: Bool,
-        isInvited: Bool, isBlocked: Bool = false, image: ProfileImage? = nil
+        isInvited: Bool, isBlocked: Bool = false, image: ProfileImage? = nil,
+        memberID: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -276,6 +279,7 @@ public struct GroupMember: Identifiable, Equatable, Sendable {
         self.isInvited = isInvited
         self.isBlocked = isBlocked
         self.image = image
+        self.memberID = memberID
     }
 }
 

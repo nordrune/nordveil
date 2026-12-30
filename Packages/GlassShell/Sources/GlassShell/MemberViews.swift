@@ -13,7 +13,8 @@
         var body: some View {
             let actions = model.actions(for: member, in: details)
             HStack(spacing: Space.md) {
-                Avatar(model: model, name: member.name, image: member.image)
+                MemberAvatar(
+                    model: model, name: member.name, image: member.image, memberID: member.memberID)
                 LabeledContent(member.name, value: status)
                 if !actions.isEmpty {
                     Menu("Actions for \(member.name)", systemImage: "ellipsis") {
@@ -63,7 +64,9 @@
             let actions = model.actions(for: member, in: details)
             Section {
                 HStack(spacing: Space.md) {
-                    Avatar(model: model, name: member.name, image: member.image)
+                    MemberAvatar(
+                        model: model, name: member.name, image: member.image,
+                        memberID: member.memberID)
                     Text(member.name).font(.headline)
                 }
                 .accessibilityElement(children: .combine)

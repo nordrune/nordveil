@@ -68,6 +68,9 @@ public struct Message: Identifiable, Equatable, Sendable {
     public var sender: String?
     /// The sender's `GroupMember.id`. Nil outside groups and for our own messages.
     public var senderMemberID: Int64?
+    /// What the whole group knows the sender by. It is random and differs from group to group.
+    public var senderID: String?
+    public var senderImage: ProfileImage?
     public var sentAt: Date
     public var delivery: Delivery?
     public var quote: Quote?
@@ -102,6 +105,8 @@ public struct Message: Identifiable, Equatable, Sendable {
         isOutgoing: Bool,
         sender: String? = nil,
         senderMemberID: Int64? = nil,
+        senderID: String? = nil,
+        senderImage: ProfileImage? = nil,
         sentAt: Date = .distantPast,
         delivery: Delivery? = nil,
         quote: Quote? = nil,
@@ -126,6 +131,8 @@ public struct Message: Identifiable, Equatable, Sendable {
         self.isOutgoing = isOutgoing
         self.sender = sender
         self.senderMemberID = senderMemberID
+        self.senderID = senderID
+        self.senderImage = senderImage
         self.sentAt = sentAt
         self.delivery = delivery
         self.quote = quote
@@ -268,7 +275,9 @@ public enum ThreadRow: Identifiable, Equatable, Sendable {
                 }
                 continue
             }
-            let sender = message.isBubble && !message.isOutgoing ? message.sender : nil
+            // Two members can have the same name.
+            let sender =
+                message.isBubble && !message.isOutgoing ? message.senderID ?? message.sender : nil
             rows.append(.message(message, showsSender: sender != nil && sender != previousSender))
             previousSender = sender
         }

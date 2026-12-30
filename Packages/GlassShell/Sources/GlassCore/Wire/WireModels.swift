@@ -174,6 +174,7 @@ struct WireMember: Decodable {
     static let pending: Set = ["pending_approval", "pending_review"]
 
     let groupMemberId: Int64
+    let memberId: String?
     let memberRole: String
     let memberCategory: String
     let blockedByAdmin: Bool
@@ -188,7 +189,7 @@ struct WireMember: Decodable {
             id: groupMemberId, name: memberProfile.name, role: role,
             contactID: memberContactId, isCurrent: Self.current.contains(memberStatus),
             isInvited: memberStatus == "invited", isBlocked: blockedByAdmin,
-            image: ProfileImage(memberProfile.image))
+            image: ProfileImage(memberProfile.image), memberID: memberId)
     }
 
     /// A role newer than this app gets no rights here.
@@ -389,6 +390,8 @@ struct WireItem: Decodable {
             isOutgoing: direction.isOutgoing,
             sender: direction.member,
             senderMemberID: direction.memberID,
+            senderID: direction.senderID,
+            senderImage: direction.senderImage,
             sentAt: try meta.date("itemTs"),
             delivery: direction.isLocal ? nil : Self.delivery(status),
             quote: try fields.optional("quotedItem", as: WireQuote.self)?.quote,
@@ -511,6 +514,8 @@ struct WireDirection: Decodable {
     let isLocal: Bool
     let member: String?
     let memberID: Int64?
+    let senderID: String?
+    let senderImage: ProfileImage?
 
     init(from decoder: any Decoder) throws {
         let (tag, fields) = try decoder.container(keyedBy: WireKey.self).sum()
@@ -519,6 +524,8 @@ struct WireDirection: Decodable {
         let sender: WireMember? = tag == "groupRcv" ? try fields.value("groupMember") : nil
         member = sender?.memberProfile.name
         memberID = sender?.groupMemberId
+        senderID = sender?.memberId
+        senderImage = ProfileImage(sender?.memberProfile.image)
     }
 }
 
