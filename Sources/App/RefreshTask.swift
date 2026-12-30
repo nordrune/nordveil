@@ -54,6 +54,11 @@ final class RefreshTask {
         }
     }
 
+    /// For chats that are gone. Nothing may wake the app for them.
+    static func cancelAll() {
+        queue.async { BGTaskScheduler.shared.cancelAllTaskRequests() }
+    }
+
     private func handle(_ task: BGTask) {
         schedule()
         guard lifecycle.beginRefresh() else { return task.setTaskCompleted(success: true) }

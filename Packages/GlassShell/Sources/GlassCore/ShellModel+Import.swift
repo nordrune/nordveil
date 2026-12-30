@@ -6,10 +6,15 @@ extension ShellModel {
     /// Face ID or the passcode first. A failure leaves the chats as they were.
     @discardableResult
     public func importArchive(from url: URL, passphrase: String) async -> Bool {
+        await importArchive(from: url, passphrase: passphrase, isConfirmed: false)
+    }
+
+    /// `isConfirmed` says that the owner has just confirmed this.
+    func importArchive(from url: URL, passphrase: String, isConfirmed: Bool) async -> Bool {
         guard !isImporting else { return false }
         var skipped: Int?
         await work("Could not restore the backup") { _ in
-            if self.profile != nil {
+            if self.profile != nil, !isConfirmed {
                 let isConfirmed = try await self.current { await self.authenticate() }
                 guard isConfirmed else { throw NotConfirmed() }
             }

@@ -15,8 +15,15 @@ public protocol CoreLink: ImportLink {
     /// An empty place for one backup, with every folder the core reads for it.
     func prepareArchive() async throws -> URL
     func removeArchive() async
-    /// Only for showing it to the owner beside a backup.
+    /// Only for showing it to the owner beside a backup, or for sending both to the new iPhone.
     func databasePassphrase() async throws -> String
+    /// Whether the store may live on another iPhone by now. Works before the store is open.
+    func isMoveUnconfirmed() async throws -> Bool
+    /// Returns when it is on the disk.
+    func setMoveUnconfirmed(_ isUnconfirmed: Bool) async throws
+    /// Closes the store and deletes it with its passphrase and every temporary file. The next `open`
+    /// makes a new one.
+    func eraseStore() async throws
 
     /// Encrypts into the core's folder, under `name` or the next free one.
     func storeFile(_ data: Data, name: String) async throws -> FileSource
@@ -64,6 +71,8 @@ public actor ChatClient: ChatBackend {
     private var exporting: Task<ArchiveExport, any Error>?
     private var importing: Task<Int, any Error>?
     private var mustActivate = false
+    /// The chats are on their way to another iPhone. Nothing may start the core.
+    private var isMoving = false
     /// From the way to the background until the app is back. An import that ends meanwhile must not
     /// open a database again.
     private var isLeaving = false
@@ -76,13 +85,8 @@ public actor ChatClient: ChatBackend {
     // MARK: Lifecycle
 
     public func start() async throws -> ChatProfile? {
-        let paths = try await link.open()
-        if !isConfigured {
-            // The core wants both of these before it starts.
-            try await run(.setFilePaths(paths))
-            try await run(.encryptLocalFiles)
-            isConfigured = true
-        }
+        try await requireStore()
+        try await configure()
         try await activateIfNeeded()
         do {
             let profile = try await ask(.showActiveUser, ActiveUserReply.self).profile
@@ -93,7 +97,24 @@ public actor ChatClient: ChatBackend {
         }
     }
 
+    private func requireStore() async throws {
+        let isUnconfirmed = try await link.isMoveUnconfirmed()
+        guard !isMoving, !isUnconfirmed else { throw ChatFailure.moveUnconfirmed }
+    }
+
+    private func configure() async throws {
+        let paths = try await link.open()
+        guard !isConfigured else { return }
+        // The core wants both of these before it starts.
+        try await run(.setFilePaths(paths))
+        try await run(.encryptLocalFiles)
+        isConfigured = true
+    }
+
+    /// Also the first command after `eraseStoreAfterMove`, so it may have to open a new store.
     public func createProfile(displayName: String, fullName: String) async throws -> ChatProfile {
+        try await requireStore()
+        try await configure()
         let command = WireCommand.createUser(displayName: displayName, fullName: fullName)
         let profile = try await ask(command, ActiveUserReply.self).profile
         try await activateUser(profile)
@@ -119,6 +140,7 @@ public actor ChatClient: ChatBackend {
     private func activateUser(_ profile: ChatProfile) async throws {
         // The core refuses to export while it runs, so a start in between would break the backup.
         _ = try? await exporting?.value
+        guard !isMoving else { throw ChatFailure.moveUnconfirmed }
         let start = Task {
             try await restoreNetwork()
             try await run(.start)
@@ -193,7 +215,12 @@ public actor ChatClient: ChatBackend {
     /// Stops the core for the export, and starts it again whatever happens. Suspending waits for
     /// this. If iOS closes the database first, the next `start` finds a stopped core and starts it.
     public func exportArchive() async throws -> ArchiveExport {
+        guard !isMoving else { throw ChatFailure.notPossibleNow }
         if let exporting { return try await exporting.value }
+        return try await export(restarts: true)
+    }
+
+    private func export(restarts: Bool) async throws -> ArchiveExport {
         let export = Task {
             let file = try await link.prepareArchive()
             let passphrase = try await link.databasePassphrase()
@@ -207,8 +234,10 @@ public actor ChatClient: ChatBackend {
                 result = .failure(error)
             }
             do {
-                try await run(.start)
-                isRunning = true
+                if restarts || (try? result.get()) == nil {
+                    try await run(.start)
+                    isRunning = true
+                }
                 let skipped = try result.get().archiveErrors.count
                 return ArchiveExport(file: file, passphrase: passphrase, skippedFiles: skipped)
             } catch {
@@ -223,10 +252,62 @@ public actor ChatClient: ChatBackend {
 
     public func removeArchive() async { await link.removeArchive() }
 
+    // MARK: Moving to another iPhone
+
+    /// The core sends and receives nothing from here on, because a message that only this iPhone gets
+    /// would put the new one out of step.
+    public func prepareMoveExport() async throws -> ArchiveExport {
+        guard !isMoving, exporting == nil, importing == nil else {
+            throw ChatFailure.notPossibleNow
+        }
+        isMoving = true
+        do {
+            try? await starting?.value
+            return try await export(restarts: false)
+        } catch {
+            isMoving = false
+            throw error
+        }
+    }
+
+    public func sealMove() async throws {
+        guard isMoving else { throw ChatFailure.notPossibleNow }
+        try await link.setMoveUnconfirmed(true)
+        await link.removeArchive()
+    }
+
+    /// Does nothing without a move. While the app is leaving, the next `start` starts the core.
+    public func cancelMoveExport() async throws {
+        let isUnconfirmed = try await link.isMoveUnconfirmed()
+        guard isMoving || isUnconfirmed else { return }
+        await link.removeArchive()
+        try await link.setMoveUnconfirmed(false)
+        isMoving = false
+        guard !isLeaving, !isRunning, userID != nil else { return }
+        let start = Task {
+            try await run(.start)
+            isRunning = true
+        }
+        starting = start
+        defer { starting = nil }
+        try await start.value
+    }
+
+    public func eraseStoreAfterMove() async throws {
+        let isUnconfirmed = try await link.isMoveUnconfirmed()
+        guard isMoving || isUnconfirmed else { throw ChatFailure.notPossibleNow }
+        // Stays after a failure, when the note may be gone with half of the store.
+        isMoving = true
+        // Its core may be gone even when something else fails.
+        forgetStore()
+        try await link.eraseStore()
+        isMoving = false
+    }
+
     /// The store rests while the backup is put together and checked beside it, so nothing changes in
     /// it until then. Leaving the app gives up.
     public func importArchive(from url: URL, passphrase: String) async throws -> Int {
-        guard importing == nil else { throw ChatFailure.notPossibleNow }
+        guard importing == nil, !isMoving else { throw ChatFailure.notPossibleNow }
         let task = Task { try await replaceStore(from: url, passphrase: passphrase) }
         importing = task
         defer { importing = nil }

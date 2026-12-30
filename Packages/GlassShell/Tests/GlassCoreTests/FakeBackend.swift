@@ -60,6 +60,12 @@ actor FakeBackend: ChatBackend {
     private var sent: [ChatEntry] = []
     private var accepted: Conversation?
     private var updated: ChatEntry?
+    fileprivate var archive = ArchiveExport(
+        file: URL(filePath: "/tmp/backup.zip"), passphrase: "00ff")
+    /// Real files, for tests that write into a capture.
+    fileprivate var captures: TemporaryExports?
+    /// Reads the backup before it is deleted with its file.
+    fileprivate var restored: @Sendable (URL) -> Void = { _ in }
     private(set) var approvals: [Bool] = []
     /// Where the files came from.
     private(set) var stagedURLs: [URL] = []
@@ -110,6 +116,9 @@ actor FakeBackend: ChatBackend {
     func set(results: MessagePage, for text: String) { self.results[text] = results }
     func set(options: PrivacyOptions) { self.options = options }
     func set(tags: [ChatTag]) { labels = tags }
+    func set(archive: ArchiveExport) { self.archive = archive }
+    func set(captures: TemporaryExports) { self.captures = captures }
+    func onImport(_ read: @escaping @Sendable (URL) -> Void) { restored = read }
     func loseFiles() { isMissingFiles = true }
     func set(relays: [ChannelRelay]) { channelRelays = relays }
 
@@ -216,6 +225,7 @@ actor FakeBackend: ChatBackend {
     }
     func reserveCapture(name: String) async throws -> URL {
         try await read("reserve")
+        if let captures { return try await captures.reserve(name: name) }
         return URL(filePath: "/tmp/capture/\(name)")
     }
     func stageVoice(at file: URL, seconds: Int) async throws -> StagedFile {
@@ -230,6 +240,7 @@ actor FakeBackend: ChatBackend {
             kind: .video(preview: "data:image/jpg;base64,AAAA", seconds: clip.seconds), size: 9)
     }
     func removeCapture(_ file: URL) async {
+        await captures?.remove(file)
         try? await record(.change("remove capture \(file.lastPathComponent)"))
     }
     func discard(_ file: StagedFile) async { try? await record(.discard(file.name)) }
@@ -380,8 +391,25 @@ extension FakeBackend {
         return ArchiveExport(file: URL(filePath: "/tmp/backup.zip"), passphrase: "00ff")
     }
     func removeArchive() async { try? await record(.removeArchive) }
+    func prepareMoveExport() async throws -> ArchiveExport {
+        try await record(.change("move export"))
+        return archive
+    }
+    func sealMove() async throws { try await record(.change("move seal")) }
+    func cancelMoveExport() async throws { try await record(.change("move cancel")) }
+    func eraseStoreAfterMove() async throws {
+        try await record(.change("move erase"))
+        users = []
+        list = []
+        activeID = nil
+    }
     func importArchive(from url: URL, passphrase: String) async throws -> Int {
         try await record(.change("import \(passphrase)"))
+        restored(url)
+        if users.isEmpty {
+            users = [ChatProfile(userID: 1, displayName: "me")]
+            activeID = 1
+        }
         return 0
     }
 }
@@ -548,12 +576,13 @@ extension ShellModel {
         authenticate: @escaping Authenticate = { true },
         decode: @escaping DecodePicture = { _, _ in nil },
         images: any ImageCleaner = FakeImages(), voice: VoiceTools? = nil,
+        mover: (any MoveTransport)? = nil, forgetDevice: @escaping @MainActor () -> Void = {},
         askForAlerts: @escaping @Sendable () async -> Bool = { true }
     ) {
         self.init(
             isCoreLinked: true, requiresAuthentication: requiresAuthentication, voice: voice,
             backend: backend, authenticate: authenticate, decode: decode, images: images,
-            askForAlerts: askForAlerts)
+            mover: mover, forgetDevice: forgetDevice, askForAlerts: askForAlerts)
     }
 
     /// The composer's button, and the answer of the core. A test that holds the answer uses `submit`.

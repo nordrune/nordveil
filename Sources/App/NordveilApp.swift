@@ -57,6 +57,11 @@ struct NordveilApp: App {
             authenticate: DeviceOwner.authenticate,
             decode: ImagePicture.decode,
             images: ImageStripper(),
+            mover: NearbyMover(),
+            forgetDevice: { [notifications] in
+                RefreshTask.cancelAll()
+                notifications.removeAll()
+            },
             askForAlerts: notifications.requestPermission,
             waitForCore: { [activity] in await activity?.settled() }
         )

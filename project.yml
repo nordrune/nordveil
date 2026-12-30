@@ -64,8 +64,10 @@ targets:
         AppGroupIdentifier: "$(APP_GROUP_IDENTIFIER)"
         CADisableMinimumFrameDurationOnPhone: true
         NSFaceIDUsageDescription: Unlocks your conversations on this device.
-        NSCameraUsageDescription: Takes photos and videos you send, and scans the QR code of someone you want to connect to.
+        NSCameraUsageDescription: Takes photos and videos you send, and scans the QR code of someone you want to connect to or of an iPhone you are moving from.
         NSMicrophoneUsageDescription: Records voice messages and the sound of videos you send.
+        NSLocalNetworkUsageDescription: Moves your encrypted chats directly to a new iPhone over local Wi-Fi.
+        NSBonjourServices: [_nordveil-move._tcp]
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: ["$(APP_REFRESH_TASK)"]
         # The share sheet ends the app without this when someone picks Save Image.

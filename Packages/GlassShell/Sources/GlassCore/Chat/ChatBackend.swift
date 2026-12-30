@@ -145,6 +145,18 @@ public protocol ProfileBackend: Sendable {
     /// Replaces everything on this device with a backup. The old store stays untouched until the new
     /// one has been checked and opened. Returns how many attachments could not be restored.
     func importArchive(from url: URL, passphrase: String) async throws -> Int
+
+    /// Writes a backup for another iPhone and leaves the core stopped. Nothing starts it again before
+    /// `cancelMoveExport`.
+    func prepareMoveExport() async throws -> ArchiveExport
+    /// Call before the other iPhone learns that it has everything. From here on `start` throws
+    /// `ChatFailure.moveUnconfirmed`, also after the app was closed. Deletes the backup.
+    func sealMove() async throws
+    /// The other iPhone did not take over. Deletes the backup and starts the core again.
+    func cancelMoveExport() async throws
+    /// The other iPhone has the chats. Deletes everything of all profiles from this one, with the
+    /// passphrase. After a failure it can be called again.
+    func eraseStoreAfterMove() async throws
 }
 
 public protocol ContactBackend: Sendable {

@@ -49,6 +49,20 @@
                 } footer: {
                     Text("The passphrase is random and stays in the Keychain of this device.")
                 }
+                if model.canMove {
+                    Section {
+                        NavigationLink("Move to a new iPhone") { MoveSendScreen(model: model) }
+                            .accessibilityIdentifier("data.moveOut")
+                        NavigationLink("Move from another iPhone") {
+                            MoveReceiveScreen(model: model)
+                        }
+                        .accessibilityIdentifier("data.moveIn")
+                    } header: {
+                        Text("New iPhone")
+                    } footer: {
+                        Text("Straight from one iPhone to the other, without a file or a server.")
+                    }
+                }
             }
             .overlay { if model.isWorking { ProgressView() } }
             .task { await model.loadLocalData() }

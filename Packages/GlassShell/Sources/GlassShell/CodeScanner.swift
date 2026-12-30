@@ -5,7 +5,7 @@
     import SwiftUI
     import VisionKit
 
-    /// Live camera that reports the first QR code holding a connection link.
+    /// Live camera that reports the first QR code it is looking for, by default a connection link.
     struct CodeScanner: View {
         private enum Access {
             case unknown
@@ -14,7 +14,10 @@
             case unavailable
         }
 
-        let onLink: (String) -> Void
+        /// What to do when the camera does not start.
+        var fallback = "Paste the link instead."
+        var accepts: (String) -> Bool = { ConnectLink($0) != nil }
+        let onCode: (String) -> Void
         @State private var access = Access.unknown
 
         var body: some View {
@@ -24,7 +27,8 @@
                 } else {
                     switch access {
                     case .unknown: ProgressView()
-                    case .granted: Camera(onLink: onLink) { access = .unavailable }
+                    case .granted:
+                        Camera(accepts: accepts, onCode: onCode) { access = .unavailable }
                     case .denied:
                         ContentUnavailableView {
                             Label("Camera is off", systemImage: "camera")
@@ -36,7 +40,7 @@
                     case .unavailable:
                         ContentUnavailableView(
                             "The camera did not start", systemImage: "camera",
-                            description: Text("Paste the link instead."))
+                            description: Text(fallback))
                     }
                 }
             }
@@ -53,11 +57,12 @@
     }
 
     private struct Camera: UIViewControllerRepresentable {
-        let onLink: (String) -> Void
+        let accepts: (String) -> Bool
+        let onCode: (String) -> Void
         let onFailure: () -> Void
 
         func makeUIViewController(context: Context) -> ScannerHost {
-            ScannerHost(onLink: onLink, onFailure: onFailure)
+            ScannerHost(accepts: accepts, onCode: onCode, onFailure: onFailure)
         }
 
         func updateUIViewController(_ host: ScannerHost, context: Context) {}
@@ -67,12 +72,17 @@
     private final class ScannerHost: UIViewController, DataScannerViewControllerDelegate {
         private let scanner = DataScannerViewController(
             recognizedDataTypes: [.barcode(symbologies: [.qr])], isHighlightingEnabled: true)
-        private let onLink: (String) -> Void
+        private let accepts: (String) -> Bool
+        private let onCode: (String) -> Void
         private let onFailure: () -> Void
         private var isDone = false
 
-        init(onLink: @escaping (String) -> Void, onFailure: @escaping () -> Void) {
-            self.onLink = onLink
+        init(
+            accepts: @escaping (String) -> Bool, onCode: @escaping (String) -> Void,
+            onFailure: @escaping () -> Void
+        ) {
+            self.accepts = accepts
+            self.onCode = onCode
             self.onFailure = onFailure
             super.init(nibName: nil, bundle: nil)
         }
@@ -117,11 +127,11 @@
             allItems: [RecognizedItem]
         ) {
             for case .barcode(let code) in addedItems where !isDone {
-                guard let text = code.payloadStringValue, ConnectLink(text) != nil else {
+                guard let text = code.payloadStringValue, accepts(text) else {
                     continue
                 }
                 isDone = true
-                onLink(text)
+                onCode(text)
             }
         }
     }

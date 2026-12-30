@@ -104,6 +104,25 @@ struct CoreStorage {
     /// Where a backup is checked before it may take the place of this store.
     var staging: StagedStore { StagedStore(beside: root) }
 
+    /// Set while another iPhone may have taken over this store.
+    var moveMark: MoveMark { MoveMark(in: root) }
+
+    /// Deletes the databases, every attachment, and the passphrase. The next `prepare` starts empty,
+    /// and the next database gets a passphrase of its own.
+    func erase() throws {
+        try RetiredStore(of: root).retire()
+        try finishErasing()
+    }
+
+    /// Does nothing unless an earlier `erase` was cut short.
+    func finishErasing() throws {
+        try RetiredStore(of: root).finish {
+            // A new database can be there already, and it keeps the passphrase it was made with.
+            if !databaseExists { try DatabaseKeychain.removeKey(for: self) }
+            try staging.remove()
+        }
+    }
+
     /// The encrypted attachments of all profiles.
     var files: FileFolder { FileFolder(root: root.appending(path: "files")) }
 
@@ -223,6 +242,14 @@ enum DatabaseKeychain {
             let created = try random()
             try add(created, as: item)
             return DatabaseKey(created)
+        }
+    }
+
+    /// Only for a store that is gone.
+    static func removeKey(for storage: CoreStorage) throws {
+        let status = SecItemDelete(item(in: storage.keychainGroup) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw Failure.keychain(status)
         }
     }
 

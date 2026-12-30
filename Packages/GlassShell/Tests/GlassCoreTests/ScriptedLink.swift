@@ -88,6 +88,24 @@ actor ScriptedLink: CoreLink {
     func removeArchive() async { await log("archive remove") }
     func databasePassphrase() async throws -> String { "00ff" }
 
+    private(set) var isUnconfirmed = false
+    private var failingErasures = 0
+    func failErasures(_ count: Int) { failingErasures = count }
+    func isMoveUnconfirmed() async throws -> Bool { isUnconfirmed }
+    func setMoveUnconfirmed(_ isUnconfirmed: Bool) async throws {
+        await log("move mark \(isUnconfirmed)")
+        self.isUnconfirmed = isUnconfirmed
+    }
+    func eraseStore() async throws {
+        await log("store erase")
+        isUnconfirmed = false
+        if failingErasures > 0 {
+            failingErasures -= 1
+            throw StoreError()
+        }
+        (isClosed, isPaused) = (false, false)
+    }
+
     /// What `resizeImage` returns.
     static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D])
 

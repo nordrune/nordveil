@@ -47,6 +47,8 @@ public enum ChatFailure: Error, Equatable, Sendable {
     case newerBackup
     /// It opens, but there is no profile in it.
     case emptyBackup
+    /// The chats were sent to another iPhone, and nobody has said yet whether they arrived.
+    case moveUnconfirmed
     case incompatibleGroupLink
     case other(String)
     case unexpectedReply(String)
@@ -94,6 +96,7 @@ public enum ChatFailure: Error, Equatable, Sendable {
             "This file is not a backup, or it is damaged. Nothing was changed."
         case .newerBackup: "This backup needs a newer version of the app. Nothing was changed."
         case .emptyBackup: "There is no profile in this backup. Nothing was changed."
+        case .moveUnconfirmed: "Your chats were sent to another iPhone. Finish that first."
         case .incompatibleGroupLink: "This group cannot be joined right now."
         case .other(let path): "The core reported an error (\(path))."
         case .unexpectedReply(let tag): "The core sent an unexpected reply (\(tag))."

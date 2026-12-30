@@ -285,6 +285,10 @@ extension SampleBackend {
 
     func exportArchive() async throws -> ArchiveExport { throw Self.unavailable }
     func removeArchive() async {}
+    func prepareMoveExport() async throws -> ArchiveExport { throw Self.unavailable }
+    func sealMove() async throws { throw Self.unavailable }
+    func cancelMoveExport() async throws {}
+    func eraseStoreAfterMove() async throws { throw Self.unavailable }
     func importArchive(from url: URL, passphrase: String) async throws -> Int {
         throw Self.unavailable
     }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import Dispatch
 import Foundation
 import Observation
 
@@ -95,6 +96,8 @@ public final class ShellModel {
     public enum Stage: Equatable, Sendable {
         case starting
         case needsProfile
+        /// The chats were sent to another iPhone, and the owner has to say whether they arrived.
+        case moveUnconfirmed
         case ready
         case failed(String)
     }
@@ -182,6 +185,18 @@ public final class ShellModel {
     public internal(set) var alerts: AlertOptions
     /// A backup is taking the place of the chats. Leaving the app gives up.
     public internal(set) var isImporting = false
+    /// The chats on their way to a new iPhone.
+    public internal(set) var moveOut = MoveOut()
+    /// The chats of another iPhone on their way to this one.
+    public internal(set) var moveIn = MoveIn()
+    @ObservationIgnored var moveTask: Task<Void, Never>?
+    /// Changes when nobody waits for a move any more.
+    @ObservationIgnored var moveGeneration = 0
+    /// Starts the core again after a move that was given up. The next load waits for it.
+    @ObservationIgnored var moveRelease: Task<Void, any Error>?
+    @ObservationIgnored var moveArchive: ArchiveExport?
+    /// How long the new iPhone waits to hear that the old one is empty.
+    @ObservationIgnored var moveAnswerLimit = DispatchTimeInterval.seconds(3)
     /// The camera records a video.
     public var isFilming = false
     /// A download that waits for the user's word.
@@ -225,6 +240,9 @@ public final class ShellModel {
     let authenticate: Authenticate
     let decode: DecodePicture
     let images: any ImageCleaner
+    let mover: (any MoveTransport)?
+    /// Takes back what the app has asked of iOS for chats that are gone.
+    let forgetDevice: @MainActor () -> Void
     private let waitForCore: @MainActor () async -> Void
     /// Changes with a purge and with the active profile. Outdates everything about chats.
     private var contentGeneration = 0
@@ -255,6 +273,8 @@ public final class ShellModel {
         authenticate: @escaping Authenticate,
         decode: @escaping DecodePicture = { _, _ in nil },
         images: any ImageCleaner,
+        mover: (any MoveTransport)? = nil,
+        forgetDevice: @escaping @MainActor () -> Void = {},
         askForAlerts: @escaping @Sendable () async -> Bool = { false },
         waitForCore: @escaping @MainActor () async -> Void = {}
     ) {
@@ -269,6 +289,8 @@ public final class ShellModel {
         self.authenticate = authenticate
         self.decode = decode
         self.images = images
+        self.mover = mover
+        self.forgetDevice = forgetDevice
         self.waitForCore = waitForCore
     }
 
@@ -325,6 +347,7 @@ public final class ShellModel {
     /// Drops everything decrypted, except for drafts and messages that are on their way to the core.
     /// `selection` is only a row ID, so the same chat reopens later.
     private func purge() {
+        abandonMove()
         forgetChats()
         profile = nil
         sheet = nil
@@ -373,7 +396,7 @@ public final class ShellModel {
         discardAttachment()
     }
 
-    private func clearSheetContent() {
+    func clearSheetContent() {
         if let file = content.file { Task { [backend] in await backend.removeExport(file) } }
         if content.archive != nil { Task { [backend] in await backend.removeArchive() } }
         sheetGeneration += 1
@@ -389,10 +412,13 @@ public final class ShellModel {
         Task { await load() }
     }
 
-    private func load() async {
+    func load() async {
         do {
             // A purge while waiting means the core is stopping again, so it must not be started.
-            try await current { await self.waitForCore() }
+            try await current {
+                await self.waitForCore()
+                await self.settleMove()
+            }
             let profile = try await current { try await self.backend.start() }
             isCoreStopped = false
             // Before any chat is shown, because this says what of it may be seen.
@@ -405,6 +431,9 @@ public final class ShellModel {
             self.profile = profile
             try await readList()
         } catch is CancellationError {
+        } catch ChatFailure.moveUnconfirmed {
+            _ = moveOut.reduce(.foundUnconfirmed)
+            stage = .moveUnconfirmed
         } catch {
             stage = .failed(Self.describe(error))
         }
@@ -440,6 +469,27 @@ public final class ShellModel {
         removeOutgoing { _ in true }
         profile = nil
         if isShown { await load() }
+    }
+
+    /// The chats of all profiles are deleted. The open sheet stays, because it says so.
+    func showErasedStore() {
+        forgetChats()
+        clearSheetContent()
+        selection = nil
+        drafts = [:]
+        removeOutgoing { _ in true }
+        profile = nil
+        privacy = PrivacyOptions()
+        alerts = AlertOptions()
+        incognitoByDefault = false
+        showsRouting = false
+        stage = .needsProfile
+        forgetDevice()
+    }
+
+    func showFailure(_ error: any Error) {
+        forgetChats()
+        stage = .failed(Self.describe(error))
     }
 
     public func refresh() async {

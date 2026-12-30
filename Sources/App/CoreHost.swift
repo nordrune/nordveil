@@ -32,7 +32,10 @@ actor CoreHost: CoreLink {
         session = makeSession()
         // What was still being shared, recorded, or restored when the app ended.
         CoreStorage.removeTemporaryFiles()
-        try? CoreStorage.prepare().staging.removeArchive()
+        guard let storage = try? CoreStorage.prepare() else { return }
+        storage.staging.removeArchive()
+        // A store that was erased while the app ended.
+        do { try storage.finishErasing() } catch { Self.reportRemains() }
     }
 
     func open() async throws -> CorePaths {
@@ -91,6 +94,41 @@ actor CoreHost: CoreLink {
 
     func databasePassphrase() throws -> String {
         try DatabaseKeychain.key(for: CoreStorage.prepare()).rawValue
+    }
+
+    // MARK: Moving to another iPhone
+
+    func isMoveUnconfirmed() throws -> Bool { try CoreStorage.prepare().moveMark.exists }
+
+    func setMoveUnconfirmed(_ isUnconfirmed: Bool) throws {
+        let mark = try CoreStorage.prepare().moveMark
+        if isUnconfirmed {
+            try mark.set(protection: CoreStorage.protection)
+        } else {
+            try mark.remove()
+        }
+    }
+
+    func eraseStore() async throws {
+        await closeImport()
+        try await session.close()
+        opening = nil
+        session = makeSession()
+        await exports.removeAll()
+        await captures.removeAll()
+        CoreStorage.removeTemporaryFiles()
+        unsentNetwork = lastNetwork
+        do {
+            try CoreStorage.prepare().erase()
+        } catch {
+            Self.reportRemains()
+            throw error
+        }
+    }
+
+    private static func reportRemains() {
+        Logger(subsystem: "com.berserkresults.nordveil", category: "storage")
+            .error("The erased store was not deleted completely")
     }
 
     // MARK: Files

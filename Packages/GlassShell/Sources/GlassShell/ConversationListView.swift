@@ -207,7 +207,7 @@
         @ViewBuilder
         private var placeholder: some View {
             switch model.stage {
-            case .starting, .needsProfile:
+            case .starting, .needsProfile, .moveUnconfirmed:
                 ProgressView()
             case .failed(let reason):
                 ContentUnavailableView {

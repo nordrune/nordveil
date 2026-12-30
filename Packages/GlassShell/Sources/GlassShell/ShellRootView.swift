@@ -29,7 +29,7 @@
             .environment(\.layoutMetrics, metrics)
             .onLayoutMetricsChange { metrics = $0 }
             .background(.black)
-            .shellAlert(model, isActive: !isCovered && model.stage != .needsProfile)
+            .shellAlert(model, isActive: !isCovered && !needsAnswer)
             .privacyShield(model)
             .sheet(item: sheet(fullScreen: false), onDismiss: { uncover() }) { layer($0) }
             #if os(iOS)
@@ -37,8 +37,8 @@
                     layer($0)
                 }
             #endif
-            .sheet(isPresented: needsProfile) {
-                OnboardingView(model: model)
+            .sheet(isPresented: showsAnswers) {
+                answers
                     .environment(\.layoutMetrics, metrics)
                     .interactiveDismissDisabled()
                     .privacyShield(model)
@@ -112,10 +112,24 @@
             }
         }
 
-        private var needsProfile: Binding<Bool> {
+        /// Without a profile, or with chats that may live on another iPhone, there is nothing else to do.
+        private var needsAnswer: Bool {
+            model.stage == .needsProfile || model.stage == .moveUnconfirmed
+        }
+
+        @ViewBuilder
+        private var answers: some View {
+            if model.stage == .moveUnconfirmed {
+                MoveUnconfirmedView(model: model)
+            } else {
+                OnboardingView(model: model)
+            }
+        }
+
+        private var showsAnswers: Binding<Bool> {
             Binding {
                 // UIKit drops a sheet that is presented over another one.
-                model.stage == .needsProfile && model.sheet == nil
+                needsAnswer && model.sheet == nil
             } set: { _ in
             }
         }

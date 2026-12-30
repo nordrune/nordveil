@@ -43,6 +43,14 @@
                     .shellGlassButton(prominent: true)
                     .disabled(name.isEmpty || isCreating)
                     .accessibilityIdentifier("onboarding.create")
+                    if model.canMove {
+                        NavigationLink("Move from another iPhone") {
+                            MoveReceiveScreen(model: model)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .disabled(isCreating)
+                        .accessibilityIdentifier("onboarding.move")
+                    }
                     NavigationLink("Restore a backup") { RestoreScreen(model: model) }
                         .frame(maxWidth: .infinity)
                         .disabled(isCreating)
