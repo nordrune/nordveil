@@ -25,6 +25,8 @@ CRYPTO = re.compile(
     re.M,
 )
 CORE_FFI = re.compile(r"\bimport\s+CUpstreamCore\b|\bchat_[a-z_]+\s*\(|\bhaskell_init")
+# Linux builds and tests the packages, so these stay in the app target.
+CALL_FRAMEWORKS = re.compile(r"\bimport\s+(?:WebRTC|CallKit|PushKit)\b")
 VIEW_RULES = (
     (
         re.compile(r"\.padding\((?:[^()]*,\s*)?\d|cornerRadius:\s*\d|\bspacing:\s*[1-9]"),
@@ -97,6 +99,8 @@ def check_swift(path: str, text: str) -> list[str]:
         problems.append(f"{path}: the personal updater belongs in a file inside #if PERSONAL_OTA")
     if path != LIVE_ADAPTER and CORE_FFI.search(code):
         problems.append(f"{path}: only {LIVE_ADAPTER} may call the core")
+    if not path.startswith("Sources/App/") and (match := CALL_FRAMEWORKS.search(code)):
+        problems.append(f"{path}: {match.group(0)}: calls reach the packages through CallPorts")
     if "/GlassShell/Sources/GlassShell/" in f"/{path}" or path.startswith("Sources/"):
         for rule, fix in VIEW_RULES:
             if path.endswith("/Glass.swift") and "shellGlassSurface" in fix:
@@ -183,13 +187,32 @@ def load_yaml(path: Path) -> dict | None:
     return None
 
 
+def check_remote_package(name: str, package: dict, pinned: dict) -> list[str]:
+    """WebRTC is the only one, at the revision that upstream's app uses at the pin."""
+    if package.get("url") != pinned.get("repo"):
+        return [f"project.yml: package {name} is not the WebRTC build in UPSTREAM.json"]
+    if package.get("revision") != pinned.get("revision") or set(package) != {"url", "revision"}:
+        return [f"project.yml: package {name} must use the revision in UPSTREAM.json"]
+    return []
+
+
+def check_background_modes(info: dict) -> list[str]:
+    if "voip" in info.get("UIBackgroundModes", []):
+        return ["project.yml: the voip background mode needs PushKit, and Apple rejects it alone"]
+    return []
+
+
 def check_project(spec: dict, root: Path) -> list[str]:
     problems = []
     base = spec.get("settings", {}).get("base", {})
     if base.get("SWIFT_VERSION") != "6.0" or base.get("SWIFT_STRICT_CONCURRENCY") != "complete":
         problems.append("project.yml: Swift 6 with complete concurrency checking is required")
-    for package in spec.get("packages", {}).values():
-        if not (root / package["path"] / "Package.swift").is_file():
+    pin = root / "UPSTREAM.json"
+    pinned = json.loads(pin.read_text()).get("webrtc", {}) if pin.is_file() else {}
+    for name, package in spec.get("packages", {}).items():
+        if "path" not in package:
+            problems += check_remote_package(name, package, pinned)
+        elif not (root / package["path"] / "Package.swift").is_file():
             problems.append(f"project.yml: no package at {package['path']}")
     for name, target in spec.get("targets", {}).items():
         if "simplex" in name.lower():
@@ -206,6 +229,7 @@ def check_project(spec: dict, root: Path) -> list[str]:
         info = target.get("info", {}).get("properties", {})
         if info.get("UIRequiresFullScreen"):
             problems.append("project.yml: UIRequiresFullScreen breaks Duo postures")
+        problems += check_background_modes(info)
         if len(info.get("UISupportedInterfaceOrientations", [])) < 3:
             problems.append(f"project.yml: {name} must support portrait and both landscapes")
         entitlements = target.get("entitlements", {}).get("properties", {})

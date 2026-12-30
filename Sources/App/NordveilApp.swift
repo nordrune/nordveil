@@ -16,12 +16,14 @@ struct NordveilApp: App {
     private static let alertPreviewKey = "alertPreview"
     private static let listWidthKey = "chatListWidth"
     private static let listHiddenKey = "chatListHidden"
+    private static let callsKey = "callsEnabled"
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: ShellModel
     private let lifecycle: CoreLifecycle?
     private let refreshTask: RefreshTask?
     private let notifications = NotificationBridge()
+    private let callVideo: CallVideo
 
     init() {
         let defaults = UserDefaults.standard
@@ -33,6 +35,15 @@ struct NordveilApp: App {
                 ?? .hidden)
         var activity: CoreActivity?
         var refresh: BackgroundRefresh?
+        let audio = CallAudio()
+        let engine: WebRTCCallEngine
+        let calls: CallCenter
+        let makeCalls = { (backend: any CallBackend, engine: WebRTCCallEngine) in
+            CallCenter(
+                isEnabled: defaults.object(forKey: Self.callsKey) as? Bool ?? true,
+                backend: backend, engine: engine, system: CallKitBridge(audio: audio),
+                ringer: AppRinger())
+        }
         if UpstreamCore.isLinked {
             let host = CoreHost(makeSession: { CoreSession(transport: UpstreamCore.transport()) })
             let client = ChatClient(link: host)
@@ -40,14 +51,21 @@ struct NordveilApp: App {
             let round = BackgroundRefresh(
                 client: client, activity: linked, router: host.router,
                 post: notifications.post)
-            lifecycle = CoreLifecycle(activity: linked, refresh: round)
+            engine = WebRTCCallEngine(audio: audio) { try await host.mediaFrames(for: $0) }
+            calls = makeCalls(client, engine)
+            lifecycle = CoreLifecycle(activity: linked, refresh: round, calls: calls)
             activity = linked
             refresh = round
             backend = client
         } else {
             lifecycle = nil
-            backend = SampleBackend()
+            let sample = SampleBackend()
+            // Never a call that only looks encrypted.
+            engine = WebRTCCallEngine(audio: audio) { _ in throw CoreError.invalidMediaKey }
+            calls = makeCalls(sample, engine)
+            backend = sample
         }
+        callVideo = CallVideo(engine: engine)
         let model = ShellModel(
             isCoreLinked: lifecycle != nil,
             requiresAuthentication: defaults.bool(forKey: Self.requiresUnlockKey),
@@ -64,6 +82,7 @@ struct NordveilApp: App {
             // The sample chats have no store, and their drafts must not wait for real ones.
             drafts: lifecycle == nil ? nil : DraftKeychain(),
             voice: SystemVoice.tools(),
+            calls: calls,
             backend: backend,
             authenticate: DeviceOwner.authenticate,
             decode: ImagePicture.decode,
@@ -89,9 +108,11 @@ struct NordveilApp: App {
 
     private var root: ShellRootView {
         #if PERSONAL_OTA
-            ShellRootView(model: model, settingsAccessory: AnyView(PersonalUpdatePill()))
+            ShellRootView(
+                model: model, callVideo: callVideo,
+                settingsAccessory: AnyView(PersonalUpdatePill()))
         #else
-            ShellRootView(model: model)
+            ShellRootView(model: model, callVideo: callVideo)
         #endif
     }
 
@@ -135,6 +156,9 @@ struct NordveilApp: App {
                 }
                 .onChange(of: model.appearance) { _, appearance in
                     appearance.save(to: .standard)
+                }
+                .onChange(of: model.calls?.isEnabled) { _, isOn in
+                    UserDefaults.standard.set(isOn ?? true, forKey: Self.callsKey)
                 }
                 .onChange(of: model.split) { _, split in
                     UserDefaults.standard.set(

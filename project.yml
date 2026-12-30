@@ -24,6 +24,11 @@ packages:
     path: CoreBridge
   GlassShell:
     path: Packages/GlassShell
+  # The build that upstream's app at the pin uses. Its frame encryption is not in Google's WebRTC.
+  # UPSTREAM.json has the same revision, and `make preflight` compares them.
+  WebRTC:
+    url: https://github.com/simplex-chat/WebRTC.git
+    revision: 7771ab09f540f620d7780298e378e006a5fe5a7d
 
 settings:
   base:
@@ -53,6 +58,7 @@ targets:
     dependencies:
       - package: CoreBridge
       - package: GlassShell
+      - package: WebRTC
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -70,11 +76,12 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         CADisableMinimumFrameDurationOnPhone: true
         NSFaceIDUsageDescription: Unlocks your conversations on this device.
-        NSCameraUsageDescription: Takes photos and videos you send, and scans the QR code of someone you want to connect to or of an iPhone you are moving from.
-        NSMicrophoneUsageDescription: Records voice messages and the sound of videos you send.
+        NSCameraUsageDescription: Shows you in video calls, takes photos and videos you send, and scans the QR code of someone you want to connect to or of an iPhone you are moving from.
+        NSMicrophoneUsageDescription: Lets others hear you in voice and video calls, and records voice messages and the sound of videos you send.
         NSLocalNetworkUsageDescription: Moves your encrypted chats directly to a new iPhone over local Wi-Fi.
         NSBonjourServices: [_nordveil-move._tcp]
-        UIBackgroundModes: [fetch]
+        # `audio` keeps a call going. `voip` needs PushKit, which this app does not use.
+        UIBackgroundModes: [fetch, audio]
         BGTaskSchedulerPermittedIdentifiers: ["$(APP_REFRESH_TASK)"]
         # The share sheet ends the app without this when someone picks Save Image.
         NSPhotoLibraryAddUsageDescription: Saves a photo you share to your library.

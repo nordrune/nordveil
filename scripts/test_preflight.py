@@ -180,6 +180,30 @@ class RepoRules(unittest.TestCase):
         }
         self.assertGreaterEqual(len(preflight.check_project(spec, Path("/nonexistent"))), 3)
 
+    def test_webrtc_is_the_only_remote_package_and_follows_the_pin(self):
+        pinned = {"repo": "https://example.org/w.git", "revision": "a" * 40}
+        good = {"url": pinned["repo"], "revision": pinned["revision"]}
+        self.assertEqual(preflight.check_remote_package("WebRTC", good, pinned), [])
+        for bad in (
+            good | {"url": "https://example.org/other.git"},
+            good | {"revision": "b" * 40},
+            {"url": pinned["repo"], "branch": "main"},
+            good | {"branch": "main"},
+        ):
+            with self.subTest(bad):
+                self.assertEqual(len(preflight.check_remote_package("WebRTC", bad, pinned)), 1)
+
+    def test_voip_needs_pushkit(self):
+        self.assertEqual(preflight.check_background_modes({"UIBackgroundModes": ["audio"]}), [])
+        self.assertTrue(preflight.check_background_modes({"UIBackgroundModes": ["voip"]}))
+
+    def test_call_frameworks_stay_in_the_app(self):
+        for framework in ("WebRTC", "CallKit"):
+            code = HEADER + f"@preconcurrency import {framework}\n"
+            with self.subTest(framework):
+                self.assertTrue(preflight.check_swift(VIEW, code))
+                self.assertEqual(preflight.check_swift("Sources/App/Calls/A.swift", code), [])
+
     def test_updater_keys_stay_in_the_overlay(self):
         self.assertEqual(preflight.check_updater_keys("path: project.ota.yml"), [])
         for key in preflight.UPDATER_KEYS:

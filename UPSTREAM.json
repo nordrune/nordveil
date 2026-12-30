@@ -23,6 +23,12 @@
     "prebuilt_ios_core_in_release": false,
     "local_output": "Vendor/UpstreamCore.xcframework"
   },
+  "webrtc": {
+    "repo": "https://github.com/simplex-chat/WebRTC.git",
+    "revision": "7771ab09f540f620d7780298e378e006a5fe5a7d",
+    "release": "156.0.0",
+    "pinned_by": "apps/ios/SimpleX.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+  },
   "sha256": {
     "LICENSE": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
     "apps/ios/SimpleXChat/SimpleX.h": "a0edb44a09af70de8eb819673719ecce3df64b632b1d48fa72c852d6218f2c83",
@@ -31,6 +37,9 @@
     "apps/ios/SimpleXChat/objc.h": "42342270ba8142098ca0e179e3de4bdf83dd247a34df98798f36e7537b0e441b",
     "apps/ios/SimpleXChat/objc.m": "5168ca447b81a2b9a8334d2877327c0aef4b4ca5c0fd55d7ebe9dc6771ac2d67",
     "scripts/ci/ios-sim/build-core.sh": "dc960968859f910dfa181c672aec44bfff99a0c222f6e936a2d8cba344b1eb88",
-    "scripts/ci/ios-sim/prepare-libs.sh": "2a3374f528e047c28e052b271171b3be342340d444167f9ee812530fb4470c05"
+    "scripts/ci/ios-sim/prepare-libs.sh": "2a3374f528e047c28e052b271171b3be342340d444167f9ee812530fb4470c05",
+    "apps/ios/SimpleX.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved": "adb5c77ba17058595b9dd323b77044c6ff6f51b822bc75fa0ae3603a0c476a5c",
+    "apps/ios/Shared/Views/Call/WebRTCClient.swift": "e2f87fb77bb7cbcfc791280c5ab8f4db9a1c26f0ebecbd38e7422e94e3a67be4",
+    "src/Simplex/Chat/Call.hs": "a4c4bd372eb7732c799bf65da9a62457d642caee425f95a19aa9c115d1495e32"
   }
 }

@@ -265,6 +265,11 @@ actor CoreHost: CoreLink {
         try await session.imageURI(data, limit: limit)
     }
 
+    /// The frame encryption of one call.
+    func mediaFrames(for key: CallKey) async throws -> MediaFrames {
+        try await session.mediaFrames(for: MediaKey(key.rawValue))
+    }
+
     private func path(of source: FileSource) throws -> String {
         guard let file = try CoreStorage.prepare().file(named: source.filePath) else {
             throw ChatFailure.unreadableFile
