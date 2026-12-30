@@ -8,8 +8,8 @@
     import SwiftUI
     import UniformTypeIdentifiers
 
-    /// Folders for videos on their way into the core. A purge empties all that no submitted message
-    /// needs, and the next launch the rest.
+    /// Folders for videos and pasted files on their way into the core. A purge empties all that no
+    /// submitted message needs, and the next launch the rest.
     enum Captures {
         #if os(iOS)
             private static let protection: [FileAttributeKey: any Sendable]? = [
@@ -20,11 +20,34 @@
         #endif
 
         /// A place in a protected folder of its own, with nothing there yet.
-        static func reserve(kind: String) throws -> URL {
+        static func reserve(kind: String) throws -> URL { try reserve(name: "raw.\(kind)") }
+
+        private static func reserve(name: String) throws -> URL {
             let folder = TemporaryExports.captureFolder.appending(path: UUID().uuidString)
             try FileManager.default.createDirectory(
                 at: folder, withIntermediateDirectories: true, attributes: protection)
-            return folder.appending(path: "raw.\(kind)")
+            return folder.appending(path: name)
+        }
+
+        /// A protected copy of a file the system only lends.
+        static func keep(_ lent: URL, name: String) throws -> URL {
+            try fill(name) { try FileManager.default.copyItem(at: lent, to: $0) }
+        }
+
+        static func write(_ data: Data, name: String) throws -> URL {
+            try fill(name) { try data.write(to: $0, options: .completeFileProtection) }
+        }
+
+        private static func fill(_ name: String, _ write: (URL) throws -> Void) throws -> URL {
+            let file = try reserve(name: FileName.safe(name))
+            do {
+                try write(file)
+            } catch {
+                remove(file)
+                throw error
+            }
+            protect(file)
+            return file
         }
 
         static func protect(_ file: URL) {
@@ -44,15 +67,9 @@
 
         static var transferRepresentation: some TransferRepresentation {
             FileRepresentation(importedContentType: .movie) { received in
-                let copy = try Captures.reserve(kind: received.file.pathExtension)
-                do {
-                    try FileManager.default.copyItem(at: received.file, to: copy)
-                } catch {
-                    Captures.remove(copy)
-                    throw error
-                }
-                Captures.protect(copy)
-                return PickedMovie(file: copy)
+                try PickedMovie(
+                    file: Captures.keep(
+                        received.file, name: "raw.\(received.file.pathExtension)"))
             }
         }
     }

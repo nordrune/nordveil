@@ -155,7 +155,7 @@
         @State private var isPickingPhoto = false
         @State private var isPickingFile = false
         @State private var picked: PhotosPickerItem?
-        @FocusState private var isFocused: Bool
+        @State private var isFocused = false
 
         init(model: ShellModel, conversation: Conversation) {
             self.model = model
@@ -247,11 +247,8 @@
                     }
                 }
                 if model.attachment != nil || model.isStaging { staged }
-                TextField("Message", text: $text, axis: .vertical)
-                    .lineLimit(1...maxLines)
-                    .textFieldStyle(.plain)
-                    .focused($isFocused)
-                    .accessibilityIdentifier("composer.text")
+                ComposerField(
+                    model: model, text: $text, isFocused: $isFocused, maxLines: maxLines)
             }
             .padding(.horizontal, Space.lg)
             .padding(.vertical, Space.md)

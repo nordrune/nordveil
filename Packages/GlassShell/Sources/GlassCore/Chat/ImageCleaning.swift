@@ -62,6 +62,11 @@ public enum ImageRule {
         }
     }
 
+    /// Whether the core takes a still image as it is. Any other has to be made again first.
+    public static func coreReads(type: String, side: Int?) -> Bool {
+        ["public.jpeg", "public.png"].contains(type) && side.map { $0 <= photoPixels } == true
+    }
+
     public static func fileAttempt(isPNG: Bool, hasAlpha: Bool) -> Attempt {
         isPNG || hasAlpha ? .png(filePixels) : .jpeg(0.9, filePixels)
     }

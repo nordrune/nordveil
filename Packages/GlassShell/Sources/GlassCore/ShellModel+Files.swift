@@ -68,16 +68,20 @@ extension ShellModel {
     }
 
     private func photoJob(_ photo: PhotoSource, isFullSize: Bool) -> StagingJob {
-        StagingJob(.photo) { job in
-            let data = try await photo.data()
-            Task { await self.show(data, for: job) }
-            // The other size may be wanted by now.
-            try Task.checkCancellation()
-            guard isFullSize else { return try await self.backend.stagePhoto(data) }
-            let image = try await self.images.cleanPhoto(data)
-            try Task.checkCancellation()
-            return try await self.backend.stageFullPhoto(image)
-        }
+        StagingJob(.photo) { try await self.staged(photo, isFullSize: isFullSize, for: $0) }
+    }
+
+    private func staged(
+        _ photo: PhotoSource, isFullSize: Bool, for job: StagingJob
+    ) async throws -> StagedFile {
+        let data = try await photo.data()
+        Task { await self.show(data, for: job) }
+        // The other size may be wanted by now.
+        try Task.checkCancellation()
+        guard isFullSize else { return try await backend.stagePhoto(data) }
+        let image = try await images.cleanPhoto(data)
+        try Task.checkCancellation()
+        return try await backend.stageFullPhoto(image)
     }
 
     /// Photos can go in full size. For anything else there is no choice.
@@ -97,23 +101,25 @@ extension ShellModel {
 
     /// Takes the place and the camera out of a still image first. Any other file goes as it is.
     public func attachFile(at url: URL) async {
-        let name = url.lastPathComponent
         await stage(
-            StagingJob(.file(name: name)) { _ in
-                let copy = try await self.backend.reserveCapture(name: "image")
-                let result: Result<StagedFile, any Error>
-                do {
-                    let format = try await self.images.cleanFile(at: url, into: copy)
-                    result = .success(
-                        try await self.backend.stageFile(
-                            at: format == nil ? url : copy,
-                            name: format.map { FileName.image(name, as: $0) } ?? name))
-                } catch {
-                    result = .failure(error)
-                }
-                await self.backend.removeCapture(copy)
-                return try result.get()
-            })
+            StagingJob(.file(name: url.lastPathComponent)) { _ in try await self.staged(url) })
+    }
+
+    private func staged(_ url: URL) async throws -> StagedFile {
+        let name = url.lastPathComponent
+        let copy = try await backend.reserveCapture(name: "image")
+        let result: Result<StagedFile, any Error>
+        do {
+            let format = try await images.cleanFile(at: url, into: copy)
+            result = .success(
+                try await backend.stageFile(
+                    at: format == nil ? url : copy,
+                    name: format.map { FileName.image(name, as: $0) } ?? name))
+        } catch {
+            result = .failure(error)
+        }
+        await backend.removeCapture(copy)
+        return try result.get()
     }
 
     /// `convert` writes a video without location and camera data into the file it gets. It can be
@@ -123,18 +129,66 @@ extension ShellModel {
         cleanUp: @escaping @Sendable () async -> Void = {}
     ) async {
         await stage(
-            StagingJob(.video(seconds: 0), cleanUp: cleanUp) { job in
-                let file = try await self.backend.reserveCapture(name: "video.mp4")
-                let clip: VideoClip
-                do {
-                    clip = try await convert(file)
-                } catch {
-                    await self.backend.removeCapture(file)
-                    throw error
-                }
-                Task { await self.show(clip.frame, for: job) }
-                return try await self.backend.stageVideo(at: file, clip)
+            StagingJob(.video(seconds: 0), cleanUp: cleanUp) {
+                try await self.staged(convert, for: $0)
             })
+    }
+
+    private func staged(
+        _ convert: @Sendable (URL) async throws -> VideoClip, for job: StagingJob
+    ) async throws -> StagedFile {
+        let file = try await backend.reserveCapture(name: "video.mp4")
+        let clip: VideoClip
+        do {
+            clip = try await convert(file)
+        } catch {
+            await backend.removeCapture(file)
+            throw error
+        }
+        Task { await self.show(clip.frame, for: job) }
+        return try await backend.stageVideo(at: file, clip)
+    }
+
+    /// Whether the composer takes an attachment now. It takes text always.
+    public var canAttach: Bool {
+        selected?.canSend == true && selected?.canSendFiles == true && editTarget == nil
+            && recording == nil && !isStaging
+    }
+
+    /// Holds the composer from the moment of the paste, so a message that is sent right after it
+    /// waits, and a chat that is left takes it along. What was read goes the same way as a picked
+    /// photo, video, or file. `convert` is the one of `attachVideo`, with the original first.
+    public func attachPaste(
+        _ kind: Message.Attachment, _ reading: Task<PastedContent, any Error>,
+        convert: @escaping @Sendable (URL, URL) async throws -> VideoClip
+    ) async {
+        let cleanUp: @Sendable () async -> Void = { [backend] in
+            reading.cancel()
+            if let file = try? await reading.value.file { await backend.removeCapture(file) }
+        }
+        let job = StagingJob(kind, cleanUp: cleanUp) { job in
+            let content = try await withTaskCancellationHandler {
+                try await reading.value
+            } onCancel: {
+                reading.cancel()
+            }
+            try Task.checkCancellation()
+            switch content {
+            case .photo(let data):
+                let photo = PhotoSource { data }
+                if self.staging === job { self.photoSource = photo }
+                return try await self.staged(photo, isFullSize: false, for: job)
+            case .video(let raw):
+                return try await self.staged({ try await convert(raw, $0) }, for: job)
+            case .file(let file):
+                return try await self.staged(file)
+            }
+        }
+        guard canAttach else {
+            job.dispose(in: backend)
+            return await job.disposed()
+        }
+        await stage(job)
     }
 
     /// Voice messages have a permission of their own, whatever the chat says about files.

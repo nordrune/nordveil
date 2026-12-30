@@ -39,6 +39,21 @@
                 atMost: ImageRule.photoBytes)
         }
 
+        /// A pasted picture in a format and size the core reads. Nil for anything but a still image,
+        /// which goes as a file.
+        @concurrent
+        static func photo(_ data: Data) async throws -> Data? {
+            guard let source = CGImageSourceCreateWithData(data as CFData, uncached) else {
+                return nil
+            }
+            let header = Header(source)
+            guard let type = header.type,
+                ImageRule.needsCleaning(type: type, frames: CGImageSourceGetCount(source))
+            else { return nil }
+            if ImageRule.coreReads(type: type, side: header.side) { return data }
+            return try await ImageStripper().cleanPhoto(data).data
+        }
+
         private static func clean(_ file: URL, into copy: URL) throws -> ImageFormat? {
             guard let source = CGImageSourceCreateWithURL(file as CFURL, uncached) else {
                 return nil
