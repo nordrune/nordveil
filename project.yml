@@ -62,6 +62,8 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         AppGroupIdentifier: "$(APP_GROUP_IDENTIFIER)"
+        # Same answer as upstream's app: published open source encryption, US EAR 742.15(b).
+        ITSAppUsesNonExemptEncryption: false
         CADisableMinimumFrameDurationOnPhone: true
         NSFaceIDUsageDescription: Unlocks your conversations on this device.
         NSCameraUsageDescription: Takes photos and videos you send, and scans the QR code of someone you want to connect to or of an iPhone you are moving from.

@@ -17,7 +17,7 @@ Not built yet:
 
 ## Privacy
 
-- No accounts, analytics, or telemetry (`Sources/App/PrivacyInfo.xcprivacy`).
+- No accounts, analytics, or telemetry. See the [privacy policy](PRIVACY.md).
 - Local SQLCipher database and Keychain passphrase stay in the App Group container, excluded from backups.
 - No remote link previews; trackers are stripped from shared links and EXIF/location metadata is stripped from sent photos and videos.
 

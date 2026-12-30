@@ -1,0 +1,45 @@
+# Privacy policy
+
+Effective December 30, 2026. This policy covers Nordveil, an unofficial third-party iOS client compatible with the SimpleX network.
+
+## What Nordveil collects
+
+Nothing. There is no Nordveil account, no analytics, no telemetry, no advertising, and no server of ours that the app talks to. The maintainers cannot see your profile, contacts, messages, or files, and cannot recover them.
+
+## What stays on your device
+
+- Profiles, contacts, groups, and messages are in an encrypted SQLite database (SQLCipher). Its passphrase is in the iOS Keychain. Both stay out of device backups.
+- Attachments the app stores are encrypted. Opening or sharing one makes a temporary decrypted copy, which is deleted afterwards.
+- Unsent drafts are in the Keychain of this device until you send or delete them. You can turn this off.
+- App settings, such as the lock and the layout, are kept by iOS on the device. They contain no messages or contacts.
+
+Backups leave the app only when you export one or move to a new iPhone. Whoever has a backup and its passphrase can read your chats.
+
+## What leaves your device
+
+- **Messages and files** go through relay servers with end-to-end encryption. A relay cannot read them. Like any server, one that your device connects to sees its IP address and when it connects.
+- **Relays** are your choice. The preset ones are run by third parties under their own terms. You can turn them off or enter your own under **Settings > Network and servers**.
+- **The people you connect to** get the profile name and picture you share with them, or a random name if you choose incognito. They keep their own copy of what you send.
+- **Notifications** use iOS background refresh. No push server is told about your messages.
+
+Links you open, including the ones in this policy, go to your browser and follow the policy of that site.
+
+## Permissions
+
+The camera, microphone, photo library, local network, Face ID, and notifications are used only for the feature that asks for them. You can refuse or withdraw each one in iOS Settings.
+
+## Apple
+
+Apple handles the download and, if you agreed to it on your device or use TestFlight, may give the maintainers crash reports and the feedback you send. Apple's privacy policy covers that.
+
+## Deleting your data
+
+Delete a chat or a profile in the app, or delete the app to remove its database. Copies that other people have stay with them.
+
+## Upstream
+
+The SimpleX core and protocols come unchanged from SimpleX Chat Ltd. Its [privacy policy and conditions of use](https://github.com/simplex-chat/simplex-chat/blob/v7.1.10/PRIVACY.md) describe the network and the servers it presets. Nordveil is not affiliated with it.
+
+## Changes and questions
+
+Changes appear in this file, with their history, in the [Nordveil repository](https://github.com/nordrune/nordveil). Ask questions there in an issue, and report security problems as described in [SECURITY.md](SECURITY.md).

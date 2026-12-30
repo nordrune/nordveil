@@ -20,7 +20,7 @@ SWIFT        := nix shell nixpkgs\#swift nixpkgs\#swiftpm nixpkgs\#stdenv.cc -c 
 SWIFT_FORMAT := nix shell nixpkgs\#swift-format -c swift-format
 endif
 
-.PHONY: help preflight release-gate test-preflight lint format test-bridge test-shell test-fast check core verify-pin gen build device ota clean
+.PHONY: help preflight release-gate test-preflight lint format test-bridge test-shell test-fast check core verify-pin gen build device ota testflight clean
 
 help:
 	@echo "make check         preflight, its tests, lint, and package tests (Linux and macOS)"
@@ -32,6 +32,7 @@ help:
 	@echo "make build         Simulator build on $(SIM_DEVICE) (macOS)"
 	@echo "make device        Release build on the paired iPhone, with a 4 second liveness check (macOS)"
 	@echo "make ota           signed Release IPA to an optional self-hosted OTA target (macOS)"
+	@echo "make testflight    signed Release build of main to App Store Connect (macOS)"
 
 preflight:
 	$(PYTHON) scripts/preflight.py
@@ -80,6 +81,9 @@ device:
 
 ota:
 	scripts/mac-ota.sh
+
+testflight:
+	scripts/mac-testflight.sh
 
 clean:
 	rm -rf build $(PROJECT)

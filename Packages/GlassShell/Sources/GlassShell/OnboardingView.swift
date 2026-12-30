@@ -10,6 +10,7 @@
         @State private var fullName = ""
         @State private var problem: String?
         @State private var isCreating = false
+        @State private var showsTerms = false
         @FocusState private var isFocused: Bool
 
         var body: some View {
@@ -36,6 +37,7 @@
                                 .accessibilityIdentifier("onboarding.problem")
                         }
                     }
+                    terms
                     Button(action: create) {
                         Text("Create profile").frame(maxWidth: .infinity)
                     }
@@ -70,6 +72,17 @@
             .scrollDismissesKeyboard(.interactively)
             .background(.black)
             .onAppear { isFocused = true }
+        }
+
+        private var terms: some View {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                Text(Terms.acknowledgment).foregroundStyle(.secondary)
+                Button("Terms & Privacy") { showsTerms = true }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("onboarding.terms")
+            }
+            .font(.footnote)
+            .sheet(isPresented: $showsTerms) { TermsSheet().privacyShield(model) }
         }
 
         private var name: String { displayName.trimmingCharacters(in: .whitespacesAndNewlines) }
