@@ -37,10 +37,10 @@
         private static func data(
             _ type: PasteType, from provider: NSItemProvider
         ) async throws -> Data {
-            try await withCheckedThrowingContinuation { continuation in
-                _ = provider.loadDataRepresentation(forTypeIdentifier: type.identifier) {
+            try await PasteLoad.value { load in
+                provider.loadDataRepresentation(forTypeIdentifier: type.identifier) {
                     @Sendable data, error in
-                    answer(continuation) {
+                    load.answer {
                         guard let data else { throw error ?? ChatFailure.unreadableFile }
                         return data
                     }
@@ -54,10 +54,10 @@
             _ source: PasteSource, from provider: NSItemProvider
         ) async throws -> URL {
             let suggested = provider.suggestedName
-            return try await withCheckedThrowingContinuation { continuation in
-                _ = provider.loadFileRepresentation(forTypeIdentifier: source.type.identifier) {
+            return try await PasteLoad.value { load in
+                provider.loadFileRepresentation(forTypeIdentifier: source.type.identifier) {
                     @Sendable file, error in
-                    answer(continuation) {
+                    load.answer {
                         guard let file else { throw error ?? ChatFailure.unreadableFile }
                         let name = suggested ?? (source.isFile ? file.lastPathComponent : nil)
                         return try Captures.keep(
@@ -69,9 +69,9 @@
 
         @MainActor
         private static func linkedFile(from provider: NSItemProvider) async throws -> URL {
-            try await withCheckedThrowingContinuation { continuation in
-                _ = provider.loadObject(ofClass: URL.self) { @Sendable link, error in
-                    answer(continuation) {
+            try await PasteLoad.value { load in
+                provider.loadObject(ofClass: URL.self) { @Sendable link, error in
+                    load.answer {
                         guard let link else { throw error ?? ChatFailure.unreadableFile }
                         return try copy(link)
                     }
@@ -79,26 +79,34 @@
             }
         }
 
-        private static func answer<Value: Sendable>(
-            _ continuation: CheckedContinuation<Value, any Error>, _ work: () throws -> Value
-        ) {
-            do {
-                continuation.resume(returning: try work())
-            } catch {
-                continuation.resume(throwing: error)
+        /// The databases and attachments are in the App Group, outside the home folder.
+        private static var ownFolders: [URL] {
+            let group = Bundle.main.object(forInfoDictionaryKey: "AppGroupIdentifier") as? String
+            let shared = group.flatMap {
+                FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)
             }
+            return [.homeDirectory, .temporaryDirectory, Bundle.main.bundleURL]
+                + (shared.map { [$0] } ?? [])
         }
 
+        /// Links inside a folder of another app resolve only while it is open to this one.
         private static func copy(_ link: URL) throws -> URL {
-            guard PasteRule.isForeign(link, home: .homeDirectory) else {
-                throw ChatFailure.unreadableFile
-            }
             let isScoped = link.startAccessingSecurityScopedResource()
             defer { if isScoped { link.stopAccessingSecurityScopedResource() } }
-            guard try link.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-                throw ChatFailure.unreadableFile
+            let own = ownFolders
+            guard PasteRule.isForeign(link, own: own) else { throw ChatFailure.unreadableFile }
+            var result: Result<URL, any Error>?
+            var problem: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: link, error: &problem) { file in
+                result = Result {
+                    guard PasteRule.isForeign(file, own: own),
+                        try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+                    else { throw ChatFailure.unreadableFile }
+                    return try Captures.keep(file, name: file.lastPathComponent)
+                }
             }
-            return try Captures.keep(link, name: link.lastPathComponent)
+            guard let result else { throw problem ?? ChatFailure.unreadableFile }
+            return try result.get()
         }
 
         /// Animations and drawings go as files.

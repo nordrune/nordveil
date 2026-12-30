@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import Foundation
+import Synchronization
 
 /// One form in which the pasteboard holds an item. The app looks up what the system knows about it,
 /// because this package has no type database.
@@ -103,10 +104,11 @@ public enum PasteRule {
         }
         if let link = item.first(where: { $0.conforms(to: fileURL) }) {
             // The Finder adds the icon.
-            let own = item.first {
+            let own = item.filter {
                 isDocument($0) && !$0.extensions.isEmpty && $0.identifier != "com.apple.icns"
             }
-            return own.map { source($0, isFile: true) }
+            return (own.first { animated.contains($0.identifier) } ?? own.first)
+                .map { source($0, isFile: true) }
                 ?? PasteSource(kind: .link, item: index, type: link, isFile: true)
         }
         let hasText = hasText(item)
@@ -146,12 +148,59 @@ public enum PasteRule {
     }
 
     /// Another app can name any path. A file of this app, such as a decrypted copy, is not one that
-    /// the user copied.
-    public static func isForeign(_ file: URL, home: URL) -> Bool {
+    /// the user copied. `own` are the folders of this app.
+    public static func isForeign(_ file: URL, own: [URL]) -> Bool {
         func parts(_ url: URL) -> [String] {
             let parts = url.standardizedFileURL.resolvingSymlinksInPath().pathComponents
             return parts.starts(with: ["/", "private"]) ? ["/"] + parts.dropFirst(2) : parts
         }
-        return file.isFileURL && !parts(file).starts(with: parts(home))
+        let place = parts(file)
+        return file.isFileURL && !own.contains { place.starts(with: parts($0)) }
+    }
+}
+
+/// One load from the pasteboard. The system answers it or the paste is given up, whichever is first.
+public final class PasteLoad<Value: Sendable>: Sendable {
+    private struct State {
+        var continuation: CheckedContinuation<Value, any Error>?
+        var progress: Progress?
+        var isCancelled = false
+    }
+    private let state = Mutex(State())
+
+    private init() {}
+
+    @MainActor
+    public static func value(_ start: (PasteLoad) -> Progress) async throws -> Value {
+        let load = PasteLoad()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                load.state.withLock { $0.continuation = continuation }
+                let progress = start(load)
+                let isCancelled = load.state.withLock { state in
+                    state.progress = progress
+                    return state.isCancelled
+                }
+                if isCancelled { progress.cancel() }
+            }
+        } onCancel: {
+            load.cancel()
+        }
+    }
+
+    /// Does not run `work` once the paste is given up, because nobody would delete its copy.
+    public func answer(_ work: () throws -> Value) {
+        let continuation = state.withLock { $0.continuation.take() }
+        continuation?.resume(with: Result(catching: work))
+    }
+
+    /// Both calls are outside the lock, because the system can answer from within them.
+    private func cancel() {
+        let (continuation, progress) = state.withLock { state in
+            state.isCancelled = true
+            return (state.continuation.take(), state.progress)
+        }
+        progress?.cancel()
+        continuation?.resume(throwing: CancellationError())
     }
 }

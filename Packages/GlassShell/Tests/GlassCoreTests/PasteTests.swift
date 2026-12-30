@@ -79,6 +79,7 @@ private let json = PasteType(
         ([link, icon, text], .link, link), ([link, raw], .link, link),
         ([link, pdf], .file, pdf), ([json, link], .file, json), ([rtf, text, link], .file, rtf),
         ([png, link, text], .image, png), ([movie, link], .video, movie),
+        ([link, png, gif], .image, gif),
     ])
     func copiedFileIsNeverItsNameOrIcon(
         item: [PasteType], kind: PasteSource.Kind, type: PasteType
@@ -124,11 +125,47 @@ private let json = PasteType(
         ("file:///var/mobile/Data/ME/tmp/export/a.pdf", false),
         ("file:///private/var/mobile/Data/ME/tmp/a.pdf", false),
         ("file:///var/mobile/Shared/../Data/ME/a.pdf", false),
-        ("file:///var/mobile/Data/MEAT/a.pdf", true), ("https://example.com/a.pdf", false),
+        ("file:///var/mobile/Data/MEAT/a.pdf", true),
+        ("file:///var/mobile/Group/OURS/core/chat_chat.db", false),
+        ("file:///private/var/mobile/Group/OURS/core/a.pdf", false),
+        ("file:///var/mobile/Group/THEIRS/a.pdf", true), ("https://example.com/a.pdf", false),
     ])
     func ownFilesAreNotRead(link: String, isForeign: Bool) throws {
-        let home = URL(filePath: "/var/mobile/Data/ME", directoryHint: .isDirectory)
-        #expect(PasteRule.isForeign(try #require(URL(string: link)), home: home) == isForeign)
+        let own = ["/var/mobile/Data/ME", "/var/mobile/Group/OURS"].map {
+            URL(filePath: $0, directoryHint: .isDirectory)
+        }
+        #expect(PasteRule.isForeign(try #require(URL(string: link)), own: own) == isForeign)
+    }
+
+    enum GivenUp: CaseIterable { case whileStarting, whileLoading }
+
+    @MainActor
+    @Test(arguments: GivenUp.allCases)
+    func givenUpLoadStopsAndCopiesNothing(when: GivenUp) async {
+        let progress = Progress(totalUnitCount: 1)
+        let copies = Mutex(0)
+        let started = Mutex<PasteLoad<Void>?>(nil)
+        let reading = Task { @MainActor in
+            try await PasteLoad<Void>.value { load in
+                started.withLock { $0 = load }
+                if when == .whileStarting { withUnsafeCurrentTask { $0?.cancel() } }
+                return progress
+            }
+        }
+        while started.withLock({ $0 == nil }) { await Task.yield() }
+        reading.cancel()
+        started.withLock(\.self)?.answer { copies.withLock { $0 += 1 } }
+        await #expect(throws: CancellationError.self) { try await reading.value }
+        #expect(progress.isCancelled && copies.withLock(\.self) == 0)
+    }
+
+    @Test func secondAnswerIsIgnored() async throws {
+        let value = try await PasteLoad.value { load in
+            load.answer { 1 }
+            load.answer { 2 }
+            return Progress(totalUnitCount: 1)
+        }
+        #expect(value == 1)
     }
 
     @Test(arguments: [

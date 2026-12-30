@@ -153,8 +153,10 @@
 
             private func pasteText(_ sender: Any?) {
                 let board = UIPasteboard.general
-                if !board.hasStrings, let link = board.url {
-                    if !link.isFileURL { insertText(link.absoluteString) }
+                if !board.hasStrings, board.hasURLs {
+                    if let link = board.urls?.first(where: { !$0.isFileURL }) {
+                        insertText(link.absoluteString)
+                    }
                 } else {
                     super.paste(sender)
                 }
@@ -172,7 +174,7 @@
                     case .file, .link: .file(name: name)
                     }
                 let reading = PasteReader.read(source, from: provider)
-                Task {
+                Task.immediate {
                     await model.attachPaste(kind, reading) {
                         try await VideoReader.convert($0, into: $1)
                     }
