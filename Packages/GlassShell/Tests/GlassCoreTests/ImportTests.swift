@@ -138,6 +138,20 @@ extension ScriptedLink {
         #expect(await link.sent.suffix(2) == [ScriptedLink.reopen, "/_app activate restore=on"])
     }
 
+    /// The archive is still being copied, so the live core has not been stopped yet.
+    @Test func leavingWhileTheArchiveIsCopiedStopsTheCore() async throws {
+        let (client, link) = try await started()
+        let hold = await link.hold("import prepare")
+        let work = Task { try await client.importArchive(from: backup, passphrase: "secret") }
+        await hold.reached()
+        let leave = Task { await client.suspend() }
+        for _ in 0..<100 { await Task.yield() }
+        hold.release()
+        #expect(await leave.value, "The caller has to wait for the core before it closes the store")
+        #expect(await link.sent.last == "/_app suspend 15000000")
+        _ = await work.result
+    }
+
     @Test func storeThatDoesNotOpenInPlaceStartsTheOldOne() async throws {
         let (client, link) = try await started()
         await link.failImport("import commit", with: .damagedBackup)

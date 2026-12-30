@@ -41,6 +41,14 @@ public actor SuspensionLatch {
     }
 }
 
+/// Counts the stops that do not wait for earlier commands.
+private final class StopCount: Sendable {
+    private let count = Mutex(0)
+
+    var current: Int { count.withLock { $0 } }
+    func add() { count.withLock { $0 += 1 } }
+}
+
 /// Stops the core and closes its database for the background, and undoes both on return, in the
 /// order the app asked for them.
 @MainActor
@@ -49,6 +57,7 @@ public final class CoreActivity {
     private let latch: SuspensionLatch
     private var lastCommand: Task<Int?, Never>?
     private var resumeCount = 0
+    private let stops = StopCount()
 
     public init(client: ChatClient, latch: SuspensionLatch) {
         self.client = client
@@ -77,9 +86,10 @@ public final class CoreActivity {
     }
 
     /// Stops the core and closes the database without waiting for sends or earlier commands.
-    /// A later resume still waits for it.
+    /// Resumes that were asked for before are dropped, and a later one still waits for this.
     @discardableResult
     public func stopNow() -> Task<Void, Never> {
+        stops.add()
         let stop = Task.detached(priority: .userInitiated) { [client] in await client.stopNow() }
         enqueue {
             await stop.value
@@ -103,9 +113,9 @@ public final class CoreActivity {
 
     public func resume() {
         resumeCount += 1
-        enqueue { [client, latch] in
+        enqueue { [client, latch, stops, stop = stops.current] in
             await latch.willResume()
-            try? await client.resume()
+            try? await client.resume { stops.current == stop }
             return nil
         }
     }
@@ -115,11 +125,11 @@ public final class CoreActivity {
     func wake() async -> Bool {
         resumeCount += 1
         let isRunning = Mutex(false)
-        _ = await enqueue { [client, latch] in
+        _ = await enqueue { [client, latch, stops, stop = stops.current] in
             await latch.willResume()
-            guard (try? await client.resume()) != nil, (try? await client.start()) != nil else {
-                return nil
-            }
+            guard (try? await client.resume { stops.current == stop }) != nil,
+                (try? await client.start()) != nil
+            else { return nil }
             isRunning.withLock { $0 = true }
             return nil
         }.value

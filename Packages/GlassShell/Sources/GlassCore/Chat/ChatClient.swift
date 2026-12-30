@@ -282,7 +282,8 @@ public actor ChatClient: ChatBackend {
         if let importing {
             importing.cancel()
             _ = await importing.result
-            return false
+            // It may have put the core to sleep already, and a second time reports nothing.
+            if mustActivate { return false }
         }
         // A start that loses its database halfway leaves the core running without connections.
         try? await starting?.value
@@ -312,7 +313,9 @@ public actor ChatClient: ChatBackend {
     }
 
     /// Opens the database, then wakes the core. After a failure, `start` tries both again.
-    public func resume() async throws {
+    /// `isWanted` is asked in here, where no `stopNow` can come between the answer and the opening.
+    public func resume(if isWanted: @Sendable () -> Bool = { true }) async throws {
+        guard isWanted() else { throw CancellationError() }
         isLeaving = false
         if isRunning { mustActivate = true }
         try await link.reopenStore()

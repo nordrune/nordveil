@@ -75,6 +75,26 @@ private func alerts(_ preview: PreviewMode, _ events: CoreEvent...) -> [MessageA
         #expect(alerts(.message, event).map(\.content.body) == ["while away"])
     }
 
+    @Test(arguments: [
+        ("activeUser", JSONValue.bool(false), false), ("showNtfs", .bool(false), true),
+        ("viewPwdHash", .object(["hash": .string("h"), "salt": .string("s")]), true),
+    ])
+    func mutedAndHiddenProfilesAreSilenced(
+        key: String, value: JSONValue, isSilenced: Bool
+    ) throws {
+        let line = try #require(
+            Fixture.mediaLines.last { $0.command == nil && $0.tag == "newChatItems" })
+        var json = try JSONDecoder().decode(JSONValue.self, from: line.json)
+        var user = try #require(json["result"]?["newChatItems"]?["user"])
+        user[key] = value
+        var items = try #require(json["result"]?["newChatItems"])
+        items["user"] = user
+        json["result"] = .object(["newChatItems": items])
+        let event = CoreEvent(json: try JSONEncoder().encode(json))
+        #expect(event.isSilenced == isSilenced)
+        #expect(alerts(.message, event).isEmpty == isSilenced)
+    }
+
     @Test func hiddenChatListAlsoHidesTheLockScreen() {
         var privacy = PrivacyOptions()
         #expect(everything.preview(under: privacy) == .message)
@@ -88,6 +108,7 @@ private func alerts(_ preview: PreviewMode, _ events: CoreEvent...) -> [MessageA
 private final class Rig {
     let link = ScriptedLink([("/u", Fixture.reply("/_create user", who: "B"))])
     let router = EventRouter()
+    let client: ChatClient
     let activity: CoreActivity
     var posted: [MessageAlert] = []
     /// Runs before each second of the window.
@@ -96,7 +117,7 @@ private final class Rig {
     private(set) var refresh: BackgroundRefresh!
 
     init() {
-        let client = ChatClient(link: link)
+        client = ChatClient(link: link)
         activity = CoreActivity(client: client, latch: SuspensionLatch())
         refresh = BackgroundRefresh(
             client: client, activity: activity, router: router,
@@ -143,6 +164,40 @@ private final class Rig {
         _ = await rig.refresh.run(everything)
         #expect(await rig.link.sent.suffix(2) == ["/_app suspend 0", ScriptedLink.close])
         #expect(rig.posted.count == 1 && rig.seconds == 1, "Reported once")
+    }
+
+    /// The round is already closing the database when iOS wants the time back.
+    @Test func expiryWaitsForACloseThatIsUnderWay() async {
+        rig.second = { [rig, arrival] in if $0 == 1 { rig.router.send(arrival) } }
+        let hold = await rig.link.hold(ScriptedLink.close)
+        let run = Task { await rig.refresh.run(everything) }
+        await hold.reached()
+        rig.refresh.expire()
+        #expect(await rig.link.sent.filter { $0 == ScriptedLink.close }.count == 2)
+        hold.release()
+        _ = await run.value
+        #expect(rig.posted.count == 1, "Reported once")
+    }
+
+    /// An earlier command still holds up the round when its time is over.
+    @Test func expiredRoundNeverOpensTheDatabase() async throws {
+        _ = try await rig.client.start()
+        let hold = await rig.link.hold("/_app suspend 15000000")
+        rig.activity.suspend()
+        await hold.reached()
+        let run = Task { await rig.refresh.run(everything) }
+        while !rig.refresh.isActive { await Task.yield() }
+        rig.refresh.expire()
+        hold.release()
+        _ = await run.value
+        await rig.activity.settled()
+        #expect(await !rig.link.sent.contains(ScriptedLink.reopen))
+        #expect(await rig.link.sent.last == ScriptedLink.close)
+        rig.activity.resume()
+        await rig.activity.settled()
+        #expect(
+            await rig.link.sent.suffix(2) == [ScriptedLink.reopen, "/_app activate restore=on"],
+            "The app itself still wakes the core")
     }
 
     @Test func openingTheAppKeepsTheCoreRunning() async {

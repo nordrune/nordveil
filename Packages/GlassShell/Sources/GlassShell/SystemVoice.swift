@@ -19,7 +19,7 @@ public enum SystemVoice {
 
 #if os(iOS)
     /// Turning the session on and off blocks its thread, so both happen here, in order.
-    private enum AudioSession {
+    enum AudioSession {
         private static let queue = DispatchQueue(label: "audio.session", qos: .userInitiated)
 
         static func use(
@@ -87,7 +87,9 @@ public enum SystemVoice {
     private final class SystemRecorder: NSObject, VoiceRecorder, AVAudioRecorderDelegate {
         private var recorder: AVAudioRecorder?
         private var ended: (@MainActor () -> Void)?
-        private var recorded: Double = 0
+        private var started = ContinuousClock.now
+        /// Seconds. Nil while it records.
+        private var recorded: Double?
         private let breaks = AudioBreaks()
 
         /// The settings of upstream's apps, which all of them can play.
@@ -120,21 +122,25 @@ public enum SystemVoice {
                 throw VoiceFailure.notAvailable
             }
             self.ended = ended
-            recorded = 0
+            (started, recorded) = (.now, nil)
             breaks.watch { [weak self] in self?.stop() }
         }
 
-        /// The time is zero again once a recorder has stopped.
         private func stop() {
-            guard let recorder else { return }
-            recorded = max(recorded, recorder.currentTime)
+            guard let recorder, recorded == nil else { return }
+            recorded = recorder.currentTime > 0 ? recorder.currentTime : elapsed
             recorder.stop()
+        }
+
+        /// A recorder that has stopped by itself says zero.
+        private var elapsed: Double {
+            min((ContinuousClock.now - started) / .seconds(1), Double(VoiceRecording.limit))
         }
 
         func finish() -> Double {
             stop()
             close()
-            return recorded
+            return recorded ?? 0
         }
 
         func cancel() {
@@ -155,8 +161,8 @@ public enum SystemVoice {
             let id = ObjectIdentifier(recorder)
             Task { @MainActor in
                 guard let current = self.recorder, ObjectIdentifier(current) == id else { return }
-                // It ran into the limit when nobody stopped it.
-                if recorded == 0 { recorded = Double(VoiceRecording.limit) }
+                // A length of zero is thrown away, like a slip of the finger.
+                recorded = flag ? recorded ?? elapsed : 0
                 ended?()
             }
         }
@@ -166,6 +172,8 @@ public enum SystemVoice {
     private final class SystemPlayer: NSObject, VoicePlayer, AVAudioPlayerDelegate {
         private var player: AVAudioPlayer?
         private var paused: (@MainActor (Bool) -> Void)?
+        /// Changes with every order, so one that waited for the speaker knows that it is outdated.
+        private var order = 0
         private let breaks = AudioBreaks()
 
         var duration: Double { player?.duration ?? 0 }
@@ -185,8 +193,11 @@ public enum SystemVoice {
 
         func play() async throws {
             guard let player else { return }
+            order += 1
+            let order = order
             try await AudioSession.use(.playback, mode: .spokenAudio, options: [])
-            guard self.player === player else { return AudioSession.release() }
+            // Whoever came in between has released the session, or uses it now.
+            guard order == self.order, self.player === player else { return }
             breaks.watch { [weak self] in
                 self?.pause()
                 self?.paused?(false)
@@ -195,12 +206,14 @@ public enum SystemVoice {
         }
 
         func pause() {
+            order += 1
             player?.pause()
             breaks.end()
             AudioSession.release()
         }
 
         func close() {
+            order += 1
             guard let player else { return }
             player.stop()
             (self.player, paused) = (nil, nil)

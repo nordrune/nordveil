@@ -70,7 +70,11 @@ final class RefreshTask {
                 DispatchQueue.main.sync { MainActor.assumeIsolated(expire) }
             }
         }
-        Task { completion.call(success: await refresh.run(options())) }
+        Task {
+            // The time can be over before this starts, and then nobody would close the database.
+            guard !completion.isFinished else { return }
+            completion.call(success: await refresh.run(options()))
+        }
     }
 
     /// iOS takes one answer for each task.
@@ -79,6 +83,8 @@ final class RefreshTask {
         private var task: BGTask?
 
         init(task: BGTask) { self.task = task }
+
+        var isFinished: Bool { task == nil }
 
         func call(success: Bool) {
             task?.setTaskCompleted(success: success)

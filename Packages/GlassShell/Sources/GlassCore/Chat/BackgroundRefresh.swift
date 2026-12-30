@@ -49,6 +49,8 @@ public final class BackgroundRefresh {
         var digest = AlertDigest()
         /// Hidden until the privacy options are known.
         var preview = PreviewMode.hidden
+        /// The alerts are out and the database is being closed.
+        var isClosing = false
     }
 
     private final class Arrivals: Sendable {
@@ -76,6 +78,8 @@ public final class BackgroundRefresh {
         self.post = post
     }
 
+    var isActive: Bool { round != nil }
+
     /// Returns when the database is closed again, or when the app is back on the screen. False when
     /// the core did not start.
     public func run(_ options: AlertOptions) async -> Bool {
@@ -98,15 +102,19 @@ public final class BackgroundRefresh {
         guard self.round === round else { return true }
         finish(round)
         await activity.stopNow().value
+        if self.round === round { self.round = nil }
         return hasStarted
     }
 
     /// iOS wants the time back. Blocks until the database is closed.
     public func expire() {
         guard let round else { return }
-        _ = collect(round)
-        finish(round)
+        if !round.isClosing {
+            _ = collect(round)
+            finish(round)
+        }
         activity.stopAndWait()
+        self.round = nil
     }
 
     /// The app is on the screen again. It keeps the core, and reads what has arrived by itself.
@@ -116,8 +124,10 @@ public final class BackgroundRefresh {
         router.divert(to: nil)
     }
 
+    /// The round stays until the database is closed, so that `expire` still waits for that.
     private func finish(_ round: Round) {
-        yield()
+        round.isClosing = true
+        router.divert(to: nil)
         let alerts = round.digest.alerts(round.preview)
         if !alerts.isEmpty { post(alerts) }
     }

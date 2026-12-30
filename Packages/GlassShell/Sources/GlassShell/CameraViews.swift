@@ -73,7 +73,9 @@
             let frame = try await generator.image(at: .zero).image
             let seconds = try await video.load(.duration).seconds
             return VideoClip(
-                frame: try PhotoReader.encoded(frame, as: .jpeg), seconds: Int(seconds.rounded()))
+                frame: try PhotoReader.encoded(frame, as: .jpeg),
+                // A movie can have no known end.
+                seconds: seconds.isFinite ? max(0, Int(seconds.rounded())) : 0)
         }
 
         /// A movie file can point to parts somewhere else, even on a server. Those are never read.
@@ -126,6 +128,8 @@
                 case .video(let raw):
                     Task {
                         await model.attachVideo { try await VideoReader.convert(raw, into: $0) }
+                        // It never gets to the conversion when the chat takes no file any more.
+                        Captures.remove(raw)
                     }
                 case nil: break
                 }
@@ -216,8 +220,11 @@
                     playerItem: AVPlayerItem(asset: VideoReader.local(file)))
                 // A floating picture would stay on the screen after the chat is covered.
                 controller.allowsPictureInPicturePlayback = false
-                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-                controller.player?.play()
+                Task { [weak controller] in
+                    try? await AudioSession.use(.playback, mode: .moviePlayback, options: [])
+                    // There is no player any more when the screen was closed meanwhile.
+                    controller?.player?.play()
+                }
                 return controller
             }
 
@@ -228,10 +235,7 @@
             ) {
                 controller.player?.pause()
                 controller.player = nil
-                DispatchQueue.global().async {
-                    try? AVAudioSession.sharedInstance().setActive(
-                        false, options: .notifyOthersOnDeactivation)
-                }
+                AudioSession.release()
             }
         }
     #endif

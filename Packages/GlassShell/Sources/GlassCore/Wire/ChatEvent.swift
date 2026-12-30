@@ -22,7 +22,7 @@ public enum ChatEvent: Equatable, Sendable {
 /// An event with the profile it belongs to. The core reports on all profiles at once.
 public struct CoreEvent: Equatable, Sendable {
     public let userID: Int64?
-    /// The user muted this profile, and it is not the active one.
+    /// The user muted this profile, or hides it behind a password.
     public let isSilenced: Bool
     public let event: ChatEvent
 
@@ -119,8 +119,7 @@ private struct EventReply: WireBody {
         let user = try? fields.nestedContainer(keyedBy: WireKey.self, forKey: "user")
         userID = try? user?.value("userId")
         isSilenced =
-            (try? user?.value("activeUser") as Bool?) == false
-            && (try? user?.value("showNtfs") as Bool?) != true
+            (try? user?.value("showNtfs") as Bool?) == false || user?.has("viewPwdHash") == true
         guard let tag = decoder.codingPath.last?.stringValue, let shape = Self.shapes[tag] else {
             event = .other
             return
