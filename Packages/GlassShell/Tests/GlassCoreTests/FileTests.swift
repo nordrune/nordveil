@@ -79,6 +79,7 @@ private func transfers(_ who: String) -> [MessageFile] {
         #expect(late.replacing(attachment(1, .photo, .moving(0.5))).file?.transfer == .moving(0.5))
         var again = attachment(1, .photo, .offered)
         #expect(again.replacing(late).file?.transfer == .waiting)
+        #expect(again.replacing(attachment(1, .photo, .moving(0.5))).file?.transfer == .moving(0.5))
         again.file?.isOfferedAgain = true
         #expect(again.replacing(late).file?.transfer == .offered)
         #expect(again.replacing(attachment(1, .photo, .moving(0.5))).file?.transfer == .offered)

@@ -552,8 +552,8 @@ public final class ShellModel {
         let isReading = isReading(chat.id)
         if isNew { chat.lastItemID = entry.itemID }
         if let message = entry.message {
-            if isNew {
-                if message.isUnread { chat.unread += 1 }
+            if isNew, message.isUnread { chat.unread += 1 }
+            if isNew || isArrival {
                 chat.lastActivity = max(chat.lastActivity, message.sentAt)
             }
             if case .setting = message.body {

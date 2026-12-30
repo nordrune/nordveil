@@ -235,6 +235,19 @@ private func changes(_ backend: FakeBackend) async -> [String] {
         #expect(model.picked == nil && model.selection == "@2")
     }
 
+    @Test func forwardedMessageShowsAfterANewerOneArrived() async {
+        let backend = FakeBackend()
+        let model = await opened(backend, [message(4)])
+        await backend.set(sent: [entry(conversation(1), message(9, outgoing: true))])
+        let hold = await backend.hold(.change("forward [4] @1 @1"))
+        let forward = Task { await model.forward([4], to: conversation(1)) }
+        await hold.reached()
+        model.receive(.newMessages([entry(conversation(1), message(10))]))
+        hold.release()
+        await forward.value
+        #expect(model.thread?.messages.map(\.id) == [4, 9, 10])
+    }
+
     @Test func copyingSeveralAlsoCleansTheirLinks() async {
         var gone = message(6, "secret")
         gone.isDeleted = true

@@ -243,6 +243,7 @@ private func at(_ id: Int64, _ second: Double, _ text: String = "hi") -> Message
         #expect(shown(after: .newMessages([entry(conversation(1), at(10, 50, "a"))])) == "a")
         #expect(shown(after: .newMessages([entry(conversation(1), at(12, 40, "old"))])) == "a")
         #expect(shown(after: .newMessages([entry(conversation(1), at(11, 60, "b"))])) == "b")
+        #expect(model.conversations.first?.lastActivity == Date(timeIntervalSince1970: 60))
         #expect(shown(after: .updatedMessages([entry(conversation(1), at(10, 50, "a2"))])) == "b")
         #expect(shown(after: .updatedMessages([entry(conversation(1), at(11, 60, "b2"))])) == "b2")
         #expect(model.conversations.first?.lastItemID == 12)

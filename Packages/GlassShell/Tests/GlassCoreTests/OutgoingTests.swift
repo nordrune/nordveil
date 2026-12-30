@@ -150,6 +150,19 @@ private func isKept(_ file: String, by backend: FakeBackend) async -> Bool {
         #expect(model.outgoing.isEmpty && model.conversations.isEmpty && model.thread == nil)
     }
 
+    @Test func sentMessageShowsAfterANewerOneArrived() async {
+        let model = await opened(backend)
+        #expect(await model.settle { model.thread?.isLoading == false })
+        await backend.set(sent: [entry(conversation(1), message(9, outgoing: true))])
+        let hold = await backend.hold(.send("hi", "@1", nil))
+        model.submit("hi")
+        await hold.reached()
+        model.receive(.newMessages([entry(conversation(1), message(10))]))
+        hold.release()
+        await model.drainOutgoing()
+        #expect(model.outgoing.isEmpty && model.thread?.messages.map(\.id) == [9, 10])
+    }
+
     @Test func refusalWhileAwayShowsOnReturnAndCanBeRetried() async throws {
         let model = await opened(backend)
         await model.attachFile(at: pdf)

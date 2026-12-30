@@ -104,7 +104,7 @@ extension ShellModel: OutgoingQueue {
                 quoting: message.quote?.messageID)
             outgoing.removeAll { $0.id == id }
             // Dropped while the chats are purged. The next load reads it from the core.
-            receive(CoreEvent(userID: message.owner, event: .updatedMessages(entries)))
+            receive(CoreEvent(userID: message.owner, event: .newMessages(entries)))
         } catch {
             fail(id, error)
         }

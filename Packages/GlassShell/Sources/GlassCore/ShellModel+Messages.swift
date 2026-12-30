@@ -63,7 +63,7 @@ extension ShellModel {
                 try await self.backend.forward(
                     ids, from: source.ref, to: target.ref, asGroup: target.sendsAsGroup)
             }
-            entries.forEach { self.apply($0) }
+            entries.forEach { self.apply($0, isArrival: true) }
             if entries.count < ids.count {
                 self.alert = ShellAlert(
                     title: "Not everything was forwarded",

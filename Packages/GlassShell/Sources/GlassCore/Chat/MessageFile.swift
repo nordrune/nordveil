@@ -104,7 +104,8 @@ public struct MessageFile: Identifiable, Equatable, Sendable {
     func replacing(_ old: MessageFile) -> MessageFile {
         switch (old.transfer, transfer) {
         case (.done, .offered), (.done, .waiting), (.done, .moving), (.moving, .waiting): old
-        case (.waiting, .offered) where !isOfferedAgain: old
+        case (.waiting, .offered) where !isOfferedAgain, (.moving, .offered) where !isOfferedAgain:
+            old
         default: self
         }
     }
