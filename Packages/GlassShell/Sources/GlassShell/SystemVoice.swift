@@ -25,13 +25,16 @@ public enum SystemVoice {
         @MainActor private(set) static var turn = 0
 
         /// On the main actor like its callers, so it takes its place in the queue when it is called
-        /// and a later `release` stays behind it.
+        /// and a later `release` stays behind it. Returns the turn it took, because `turn` may have
+        /// moved on by then.
         @MainActor
+        @discardableResult
         static func use(
             _ category: AVAudioSession.Category, mode: AVAudioSession.Mode,
             options: AVAudioSession.CategoryOptions
-        ) async throws {
+        ) async throws -> Int {
             turn += 1
+            let claimed = turn
             try await withCheckedThrowingContinuation { continuation in
                 queue.async {
                     let session = AVAudioSession.sharedInstance()
@@ -42,6 +45,7 @@ public enum SystemVoice {
                         })
                 }
             }
+            return claimed
         }
 
         /// Music of other apps goes on.

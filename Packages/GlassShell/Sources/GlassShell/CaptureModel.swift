@@ -125,6 +125,7 @@
 
         /// Also ends a recording.
         func stop() {
+            shine(.off)
             if session.isRunning { session.stopRunning() }
         }
 
@@ -146,6 +147,7 @@
         private func connect(
             _ next: AVCaptureDeviceInput, mode: CameraMode, hasSound: Bool
         ) throws {
+            shine(.off)
             session.beginConfiguration()
             defer { session.commitConfiguration() }
             // Music of other apps plays on for a photo. `CaptureModel` sets the audio up for a video.
@@ -269,7 +271,8 @@
             }
         }
 
-        /// Nothing may be at `file` yet. `onEnd` follows whenever this does not throw.
+        /// Nothing may be at `file` yet. `onEnd` follows whenever this does not throw, and only once
+        /// the torch is off, so it never darkens the next recording.
         func record(
             to file: URL, light: CameraFlash, angle: CGFloat,
             onStart: @escaping @Sendable () -> Void, onEnd: @escaping @Sendable (Bool) -> Void
@@ -285,13 +288,23 @@
                 case .off: .off
                 }
             shine(torch)
-            let receiver = MovieReceiver(onStart: onStart, onEnd: onEnd)
+            let receiver = MovieReceiver(onStart: onStart) { [weak self] isWhole in
+                Task { [weak self] in
+                    await self?.didFinishRecording()
+                    onEnd(isWhole)
+                }
+            }
             movieReceiver = receiver
             movies.startRecording(to: file, recordingDelegate: receiver)
         }
 
         func endRecording() {
             movies.stopRecording()
+            shine(.off)
+        }
+
+        /// However it ended: the limit, a phone call, an error, or `endRecording`.
+        private func didFinishRecording() {
             shine(.off)
         }
 
@@ -377,7 +390,9 @@
             preview.videoLayer?.videoGravity = .resizeAspectFill
             preview.videoLayer?.session = service.session
             do {
-                show(try await service.start())
+                let source = try await service.start()
+                guard !isClosed else { return }
+                show(source)
                 phase = .ready
             } catch {
                 phase = .unavailable(ShellModel.describe(error))
@@ -443,8 +458,10 @@
             if next == .video, soundTurn == nil { await openMicrophone() }
             guard !isClosed else { return releaseSound() }
             do {
-                show(
-                    try await service.use(front: front, mode: next, hasSound: soundTurn != nil))
+                let source = try await service.use(
+                    front: front, mode: next, hasSound: soundTurn != nil)
+                guard !isClosed else { return releaseSound() }
+                show(source)
                 mode = next
             } catch {
                 notice = ShellModel.describe(error)
@@ -452,14 +469,15 @@
             if mode == .photo || isClosed { releaseSound() }
         }
 
-        /// A video without sound is better than none.
+        /// A video without sound is better than none. The caller releases the sound when the camera
+        /// has closed by now.
         private func openMicrophone() async {
             if await AVAudioApplication.requestRecordPermission(), !isClosed,
-                (try? await AudioSession.use(
-                    .playAndRecord, mode: .videoRecording, options: .defaultToSpeaker)) != nil
+                let turn = try? await AudioSession.use(
+                    .playAndRecord, mode: .videoRecording, options: .defaultToSpeaker)
             {
-                soundTurn = AudioSession.turn
-            } else {
+                soundTurn = turn
+            } else if !isClosed {
                 notice = "The microphone is off, so the video has no sound."
             }
         }
