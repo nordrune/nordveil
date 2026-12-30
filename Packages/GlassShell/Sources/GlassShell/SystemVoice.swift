@@ -212,6 +212,8 @@ public enum SystemVoice {
         private static let sampleRate = 48_000.0
         /// One second.
         private static let pieceLength: AVAudioFrameCount = 48_000
+        /// Seconds. A sender can make up a length that no whole number holds.
+        private static let limit = 1e9
 
         let format: AVAudioFormat
         let duration: Double
@@ -224,6 +226,8 @@ public enum SystemVoice {
 
         init(_ sound: Data) throws {
             let bytes = SoundBytes(sound)
+            // Closing the file may still read, also when this throws.
+            defer { withExtendedLifetime(bytes) {} }
             var opened: AudioFileID?
             let status = AudioFileOpenWithCallbacks(
                 Unmanaged.passUnretained(bytes).toOpaque(),
@@ -264,7 +268,9 @@ public enum SystemVoice {
                     file, kExtAudioFileProperty_FileDataFormat, &sourceSize, &source) == noErr,
                 ExtAudioFileGetProperty(
                     file, kExtAudioFileProperty_FileLengthFrames, &lengthSize, &length) == noErr,
-                source.mSampleRate > 0, source.mChannelsPerFrame > 0, length > 0,
+                source.mSampleRate.isFinite, source.mSampleRate > 0,
+                source.mChannelsPerFrame > 0, length > 0,
+                Double(length) / source.mSampleRate < Self.limit,
                 let format = AVAudioFormat(
                     standardFormatWithSampleRate: Self.sampleRate,
                     channels: min(source.mChannelsPerFrame, 2)),
@@ -292,7 +298,7 @@ public enum SystemVoice {
 
         func seek(to seconds: Double) throws {
             // Counted in the frames of the file, not in the ones that come out.
-            let frame = min(fileLength, max(0, Int64(min(seconds, duration) * fileRate)))
+            let frame = min(fileLength - 1, max(0, Int64(min(seconds, duration) * fileRate)))
             guard ExtAudioFileSeek(file, frame) == noErr else { throw ChatFailure.unreadableFile }
         }
 
@@ -329,6 +335,8 @@ public enum SystemVoice {
         private var sound: SoundReader?
         /// Nil while it is paused.
         private var chain: Chain?
+        /// Where the chain plays.
+        private var outputs: Set<AVAudioSession.Port> = []
         private var changes: (any NSObjectProtocol)?
         private var paused: (@MainActor (Bool) -> Void)?
         /// Changes with every order, so one that waited for the speaker knows that it is outdated.
@@ -385,7 +393,12 @@ public enum SystemVoice {
             }
             self.turn = turn
             breaks.watch { [weak self] in self?.fail() }
-            do { try begin() } catch { throw ChatFailure.unreadableFile }
+            do {
+                try begin(on: Self.currentOutputs)
+            } catch {
+                pause()
+                throw ChatFailure.unreadableFile
+            }
         }
 
         func pause() {
@@ -407,9 +420,14 @@ public enum SystemVoice {
             paused?(false)
         }
 
-        private func begin() throws {
+        private static var currentOutputs: Set<AVAudioSession.Port> {
+            Set(AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType))
+        }
+
+        private func begin(on outputs: Set<AVAudioSession.Port>) throws {
             halt()
             guard let sound else { return }
+            self.outputs = outputs
             let chain = Chain()
             chain.pitch.rate = Float(rate)
             chain.engine.attach(chain.node)
@@ -432,7 +450,11 @@ public enum SystemVoice {
 
         private func restart(_ id: ObjectIdentifier) {
             guard let chain, ObjectIdentifier(chain.engine) == id else { return }
-            do { try begin() } catch { fail() }
+            // This can come before the break, and would go on out loud without the headphones.
+            let current = Self.currentOutputs
+            guard outputs.subtracting(current).isSubset(of: [.builtInSpeaker, .builtInReceiver])
+            else { return fail() }
+            do { try begin(on: current) } catch { fail() }
         }
 
         private func halt() {
@@ -451,8 +473,10 @@ public enum SystemVoice {
             guard let chain, let sound else { return }
             run += 1
             chain.node.stop()
+            // It still holds a tail of what played before.
+            chain.pitch.reset()
             (queued, start) = (0, reached)
-            try sound.seek(to: start)
+            if start < sound.duration { try sound.seek(to: start) }
             try fill()
             if queued == 0 {
                 // Asked to play from the very end.
@@ -463,8 +487,9 @@ public enum SystemVoice {
             }
         }
 
+        /// Nothing at the very end, where some files refuse to seek.
         private func fill() throws {
-            guard let chain, let sound else { return }
+            guard let chain, let sound, start < sound.duration else { return }
             let run = run
             while queued < Self.queueLength, let piece = try sound.next() {
                 queued += 1
