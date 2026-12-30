@@ -199,6 +199,9 @@ public struct Message: Identifiable, Equatable, Sendable {
         return line
     }
 
+    /// The order of a chat. Messages can arrive in another one.
+    func isBefore(_ other: Message) -> Bool { (sentAt, id) < (other.sentAt, other.id) }
+
     /// Newer copy of the same message, without letting an older send or file status win.
     public func replacing(_ old: Message) -> Message {
         var next = self

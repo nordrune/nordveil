@@ -20,6 +20,7 @@ Sources/App            entry point, scene phase, Face ID, Keychain, storage, cor
 - Replies are read into `Conversation` and `Message` at once. Readers name only the fields they use, and one unreadable item never hides the rest of a chat.
 - `Tests/GlassCoreTests/Fixtures` holds JSON recorded from the pinned core. Record it again when the pin moves.
 - `CoreHost` owns the session and runs the only event loop. Events reach `ShellModel` through one stream.
+- Replies and events reach `ShellModel` on two ways, so messages can come out of order. `ChatThread` keeps them sorted by the time they were sent and then by ID, and a late one never replaces a newer last message in the chat list.
 - The core reports on all profiles at once. `CoreEvent` carries the profile, and `ShellModel` drops events of the ones that are not active.
 - An edited record (profile, group profile, preferences, servers, network) goes back as the JSON that came, with only the known fields changed. `JSONValue` holds it, so fields of a newer core survive.
 - The core reports errors with whole contacts and groups inside. `ChatFailure` keeps only the case names.

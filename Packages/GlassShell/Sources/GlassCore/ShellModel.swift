@@ -18,15 +18,38 @@ public struct ChatThread: Equatable, Sendable {
     }
 
     mutating func upsert(_ message: Message) {
-        if !replace(message) { messages.append(message) }
+        guard !replace(message) else { return }
+        messages.insert(message, at: Self.place(for: message, in: messages))
     }
 
     /// False when the message is not here.
     @discardableResult
     mutating func replace(_ message: Message) -> Bool {
         guard let index = messages.lastIndex(where: { $0.id == message.id }) else { return false }
-        messages[index] = message.replacing(messages[index])
+        let next = message.replacing(messages[index])
+        if next.sentAt == messages[index].sentAt {
+            messages[index] = next
+        } else {
+            var others = messages
+            others.remove(at: index)
+            others.insert(next, at: Self.place(for: next, in: others))
+            messages = others
+        }
         return true
+    }
+
+    /// Almost always the end, so the search starts there.
+    private static func place(for message: Message, in messages: [Message]) -> Int {
+        messages.lastIndex { $0.isBefore(message) }.map { $0 + 1 } ?? 0
+    }
+
+    /// Both together, each message once. The newer copies win.
+    static func merge(_ messages: [Message], with newer: [Message]) -> [Message] {
+        var merged = Dictionary(messages.map { ($0.id, $0) }) { $1 }
+        for message in newer {
+            merged[message.id] = merged[message.id].map(message.replacing) ?? message
+        }
+        return merged.values.sorted { $0.isBefore($1) }
     }
 }
 
@@ -483,7 +506,7 @@ public final class ShellModel {
         switch event {
         case .newMessages(let entries):
             for entry in entries {
-                apply(entry)
+                apply(entry, isArrival: true)
                 if let message = entry.message { acceptPhoto(message) }
             }
         case .updatedMessages(let entries):
@@ -517,7 +540,9 @@ public final class ShellModel {
         }
     }
 
-    func apply(_ entry: ChatEntry) {
+    /// `isArrival` says that nobody has seen the message yet. It can still have a lower ID than the
+    /// last one, because replies and events reach us on two ways.
+    func apply(_ entry: ChatEntry, isArrival: Bool = false) {
         var chat = upserted(entry.conversation)
         let isNew = entry.itemID > chat.lastItemID
         let isReading = isReading(chat.id)
@@ -528,13 +553,14 @@ public final class ShellModel {
                 chat.lastActivity = max(chat.lastActivity, message.sentAt)
             }
             if case .setting = message.body {
-            } else if isNew || message.id == chat.preview?.id {
-                chat.preview = message.replacing(chat.preview ?? message)
+            } else if let preview = chat.preview, preview.id == message.id {
+                chat.preview = message.replacing(preview)
+            } else if isNew || isArrival, chat.preview?.isBefore(message) != false {
+                chat.preview = message
             }
-            if thread?.id == chat.id,
-                isNew || thread?.messages.contains(where: { $0.id == message.id }) == true
-            {
-                thread?.upsert(message)
+            if thread?.id == chat.id {
+                // An update can be about a message that is not loaded, or deleted by now.
+                if isNew || isArrival { thread?.upsert(message) } else { thread?.replace(message) }
             }
             if search?.results.id == chat.id { search?.results.replace(message) }
         }
@@ -608,19 +634,19 @@ public final class ShellModel {
         if thread?.id != id { thread = ChatThread(id: id) }
         markOpenThreadRead()
         // What is shown now is read again, because some of it may be deleted.
-        let shown = Set(thread?.messages.map(\.id) ?? [])
+        let shown = Dictionary((thread?.messages ?? []).map { ($0.id, $0) }) { $1 }
         Task {
             await perform("Could not open the chat") {
                 let page = try await self.current {
                     try await self.backend.page(of: chat.ref, before: nil, matching: nil)
                 }
-                guard self.thread?.id == id else { return }
+                guard let live = self.thread, live.id == id else { return }
                 let known = Set(page.messages.map(\.id))
-                let newest = page.messages.last?.id ?? 0
-                let arrived = self.thread?.messages.filter {
-                    $0.id > newest && !known.contains($0.id) && !shown.contains($0.id)
+                // What arrived or changed meanwhile can be newer than the page.
+                let newer = live.messages.filter {
+                    known.contains($0.id) ? shown[$0.id] != $0 : shown[$0.id] == nil
                 }
-                self.thread?.messages = page.messages + (arrived ?? [])
+                self.thread?.messages = ChatThread.merge(page.messages, with: newer)
                 self.thread?.cursor = page.cursor
                 self.thread?.hasOlder = page.hasOlder
             }
@@ -646,8 +672,10 @@ public final class ShellModel {
                 let page = try await self.current {
                     try await self.backend.page(of: chat.ref, before: cursor, matching: nil)
                 }
-                guard self.thread?.id == chat.id, self.thread?.cursor == cursor else { return }
-                self.thread?.messages.insert(contentsOf: page.messages, at: 0)
+                guard let live = self.thread, live.id == chat.id, live.cursor == cursor else {
+                    return
+                }
+                self.thread?.messages = ChatThread.merge(page.messages, with: live.messages)
                 self.thread?.cursor = page.cursor
                 self.thread?.hasOlder = page.hasOlder
             }

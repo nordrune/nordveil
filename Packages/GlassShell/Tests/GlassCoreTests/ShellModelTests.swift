@@ -13,6 +13,13 @@ private func loaded(_ backend: FakeBackend) async -> ShellModel {
     return model
 }
 
+/// A message that was sent at another time than its ID suggests.
+private func at(_ id: Int64, _ second: Double, _ text: String = "hi") -> Message {
+    var message = message(id, text)
+    message.sentAt = Date(timeIntervalSince1970: second)
+    return message
+}
+
 @MainActor
 @Suite struct ShellModelTests {
     @Test func newestChatComesFirst() async {
@@ -209,6 +216,74 @@ private func loaded(_ backend: FakeBackend) async -> ShellModel {
         await model.loadOlder()?.value
         #expect(model.thread?.messages.map(\.id) == [20, 30])
         #expect(model.loadOlder() == nil)
+    }
+
+    /// The time decides, and the ID only between messages of the same second.
+    @Test func lateArrivalsTakeTheirPlace() async {
+        let model = await loaded(FakeBackend(conversations: [conversation(1)]))
+        model.select("@1")
+        #expect(await model.settle { model.thread?.isLoading == false })
+        for new in [at(10, 50), at(12, 60), at(13, 40), at(11, 60), at(14, 70)] {
+            model.receive(.newMessages([entry(conversation(1), new)]))
+        }
+        #expect(model.thread?.messages.map(\.id) == [13, 10, 11, 12, 14])
+        let moved = at(10, 65)
+        model.receive(.updatedMessages([entry(conversation(1), moved)]))
+        #expect(model.thread?.messages.map(\.id) == [13, 11, 12, 10, 14])
+        model.receive(.updatedMessages([entry(conversation(1), at(3, 55))]))
+        #expect(model.thread?.messages.count == 5, "An update brings nothing that is not loaded")
+    }
+
+    @Test func previewIsTheNewestMessage() async {
+        let model = await loaded(FakeBackend(conversations: [conversation(1)]))
+        func shown(after event: ChatEvent) -> String? {
+            model.receive(event)
+            return model.conversations.first?.preview?.summary
+        }
+        #expect(shown(after: .newMessages([entry(conversation(1), at(10, 50, "a"))])) == "a")
+        #expect(shown(after: .newMessages([entry(conversation(1), at(12, 40, "old"))])) == "a")
+        #expect(shown(after: .newMessages([entry(conversation(1), at(11, 60, "b"))])) == "b")
+        #expect(shown(after: .updatedMessages([entry(conversation(1), at(10, 50, "a2"))])) == "b")
+        #expect(shown(after: .updatedMessages([entry(conversation(1), at(11, 60, "b2"))])) == "b2")
+        #expect(model.conversations.first?.lastItemID == 12)
+    }
+
+    @Test func openingMergesWhatArrivedMeanwhile() async {
+        let backend = FakeBackend(conversations: [conversation(1)])
+        await backend.set(
+            page: MessagePage(
+                conversation: conversation(1), messages: [at(3, 30), at(5, 50), at(6, 60)],
+                cursor: 3, hasOlder: false))
+        let hold = await backend.hold(.page("@1", nil))
+        let model = await loaded(backend)
+        model.select("@1")
+        await hold.reached()
+        for new in [at(7, 40), at(4, 55), at(6, 60, "edited")] {
+            model.receive(.newMessages([entry(conversation(1), new)]))
+        }
+        hold.release()
+        #expect(await model.settle { model.thread?.messages.map(\.id) == [3, 7, 5, 4, 6] })
+        #expect(model.thread?.messages.last?.summary == "edited", "The page was read before")
+    }
+
+    @Test func olderPageMayOverlap() async {
+        let backend = FakeBackend(conversations: [conversation(1)])
+        await backend.set(
+            page: MessagePage(
+                conversation: conversation(1), messages: [at(30, 30), at(31, 31)], cursor: 30,
+                hasOlder: true))
+        await backend.set(
+            page: MessagePage(
+                conversation: conversation(1), messages: [at(20, 20), at(29, 32), at(30, 30)],
+                cursor: 20, hasOlder: false), before: 30)
+        let model = await loaded(backend)
+        model.select("@1")
+        #expect(await model.settle { model.thread?.isLoading == false })
+        model.receive(.newMessages([entry(conversation(1), at(32, 10))]))
+        model.receive(.updatedMessages([entry(conversation(1), at(30, 30, "edited"))]))
+        await model.loadOlder()?.value
+        #expect(model.thread?.messages.map(\.id) == [32, 20, 30, 31, 29])
+        #expect(model.thread?.messages[2].summary == "edited")
     }
 
     @Test func lateReplyDoesNotUndoADeliveredStatus() async {
