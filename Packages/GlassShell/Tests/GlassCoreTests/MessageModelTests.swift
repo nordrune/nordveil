@@ -227,6 +227,31 @@ private func opened(
         #expect(model.approval == nil)
     }
 
+    @Test func lateQuestionAboutServersStaysOutOfAnotherChat() async {
+        let backend = FakeBackend()
+        let offered = attachment(5, .file(name: "a.jpg"), .offered)
+        let model = await opened(backend, [offered])
+        await backend.fail(.change("receive 50"), with: .unknownFileServers(["x.example"]))
+        let hold = await backend.hold(.change("receive 50"))
+        let receive = Task { await model.receive(offered) }
+        await hold.reached()
+        model.select("@2")
+        hold.release()
+        await receive.value
+        #expect(model.approval == nil && model.alert == nil)
+    }
+
+    @Test func leavingAChatDropsItsQuestion() async {
+        let backend = FakeBackend()
+        let offered = attachment(5, .file(name: "a.jpg"), .offered)
+        let model = await opened(backend, [offered])
+        await backend.fail(.change("receive 50"), with: .unknownFileServers(["x.example"]))
+        await model.receive(offered)
+        #expect(model.approval != nil)
+        model.select("@2")
+        #expect(model.approval == nil)
+    }
+
     @Test func tapOpensCancelsOrGets() async {
         let backend = FakeBackend()
         let model = await opened(backend, [attachment(5)])
@@ -308,5 +333,21 @@ private func opened(
         await load.value
         #expect(model.content.file == nil)
         #expect(await backend.calls.contains(.removeExport))
+    }
+
+    /// Nobody waits for this copy any more, so its failure is no news either.
+    @Test(arguments: [false, true])
+    func failedCopyOfAClosedSheetIsQuiet(isPurged: Bool) async {
+        let backend = FakeBackend()
+        let model = await opened(backend, [attachment(5)])
+        model.sheet = .file(5)
+        await backend.fail(.change("export"), with: .unreadableFile)
+        let hold = await backend.hold(.change("export"))
+        let load = Task { await model.loadFile(5) }
+        await hold.reached()
+        if isPurged { model.send(.phase(.background, at: now)) } else { model.sheet = nil }
+        hold.release()
+        await load.value
+        #expect(model.alert == nil && model.content.file == nil)
     }
 }

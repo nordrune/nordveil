@@ -100,6 +100,7 @@ extension ShellModel {
     /// Asks first when the file is on servers the user never chose.
     public func receive(_ message: Message, approvesServers: Bool = false) async {
         guard let file = message.file, file.canReceive else { return }
+        let chat = selection
         await perform("Could not get the file") {
             do {
                 self.apply(
@@ -107,6 +108,7 @@ extension ShellModel {
                         try await self.backend.receive(file.id, approvesServers: approvesServers)
                     })
             } catch ChatFailure.unknownFileServers(let hosts) {
+                guard chat == self.selection else { return }
                 self.approval = FileApproval(message: message, hosts: hosts)
             }
         }
@@ -193,12 +195,17 @@ extension ShellModel {
         let generation = sheetGeneration
         await perform("Could not open the file") {
             let (file, source) = try self.openFile(id)
-            let copy = try await self.backend.export(source, name: file.name)
+            let result: Result<URL, any Error>
+            do {
+                result = .success(try await self.backend.export(source, name: file.name))
+            } catch {
+                result = .failure(error)
+            }
             guard generation == self.sheetGeneration else {
-                await self.backend.removeExport(copy)
+                if case .success(let late) = result { await self.backend.removeExport(late) }
                 throw CancellationError()
             }
-            self.content.file = copy
+            self.content.file = try result.get()
         }
     }
 }

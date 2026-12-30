@@ -95,25 +95,47 @@ actor CoreHost: CoreLink {
     func storeFile(from url: URL, limit: Int64) async throws -> (source: FileSource, size: Int64) {
         let isScoped = url.startAccessingSecurityScopedResource()
         defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
-        try await Self.download(url)
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        guard values.isRegularFile == true, let size = values.fileSize else {
-            throw ChatFailure.unreadableFile
+        return try await Self.coordinate(url) { file in
+            let values = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values.isRegularFile == true, let size = values.fileSize else {
+                throw ChatFailure.unreadableFile
+            }
+            guard size <= limit else { throw ChatFailure.fileTooLarge }
+            let source = try await self.store(as: url.lastPathComponent) {
+                [session = self.session] in
+                try await session.encryptFile(from: file.path(percentEncoded: false), to: $0)
+            }
+            return (source, Int64(size))
         }
-        guard size <= limit else { throw ChatFailure.fileTooLarge }
-        let source = try await store(as: url.lastPathComponent) { [session] in
-            try await session.encryptFile(from: url.path(percentEncoded: false), to: $0)
-        }
-        return (source, Int64(size))
     }
 
-    /// Waits until a cloud provider has the file on this device. Blocks, so it runs elsewhere.
-    private static func download(_ url: URL) async throws {
-        try await Task.detached {
-            var problem: NSError?
-            NSFileCoordinator().coordinate(readingItemAt: url, error: &problem) { _ in }
-            if let problem { throw problem }
-        }.value
+    /// Runs `read` while the file is held still, after a cloud provider has put it on this device.
+    /// The coordinator only knows blocking work, so its thread waits here and never one of the
+    /// threads `read` needs.
+    private static func coordinate<Value: Sendable>(
+        _ url: URL, _ read: @escaping @Sendable (URL) async throws -> Value
+    ) async throws -> Value {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = OSAllocatedUnfairLock<Result<Value, any Error>?>(initialState: nil)
+                var problem: NSError?
+                NSFileCoordinator().coordinate(readingItemAt: url, error: &problem) { file in
+                    let done = DispatchSemaphore(value: 0)
+                    Task.detached(priority: .userInitiated) {
+                        let outcome: Result<Value, any Error>
+                        do { outcome = .success(try await read(file)) } catch {
+                            outcome = .failure(error)
+                        }
+                        result.withLock { $0 = outcome }
+                        done.signal()
+                    }
+                    done.wait()
+                }
+                continuation.resume(
+                    with: result.withLock { $0 }
+                        ?? .failure(problem ?? CocoaError(.fileReadUnknown)))
+            }
+        }
     }
 
     private func store(
