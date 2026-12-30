@@ -6,11 +6,10 @@ Nordveil pairs a native SwiftUI shell (Liquid Glass, iPhone Duo layouts, iOS 27+
 
 ## Status
 
-Early software. Core messaging works on the pinned upstream core: direct chats, groups, contact requests, addresses, one-time links, incognito, multiple profiles, server and network settings, editing, reactions, forwarding, search, tags, public channels, notes to self, encrypted photos/videos/voice messages/files, encrypted backups, and moving to a new iPhone over the local network.
+Early software. Core messaging works on the pinned upstream core: direct chats, groups, contact requests, addresses, one-time links, incognito, multiple profiles, server and network settings, editing, reactions, forwarding, search, tags, public channels, notes to self, encrypted photos/videos/voice messages/files, one-to-one voice and video calls, encrypted backups, and moving to a new iPhone over the local network.
 
 Not built yet:
-- Instant push notifications (background refresh wakes periodically when enabled)
-- Voice and video calls
+- Instant push notifications (background refresh wakes periodically when enabled), so calls only ring while the app is open
 - Custom database passphrase UI
 - Hidden profiles and group member verification
 - Channel relay management and server terms onboarding

@@ -20,6 +20,13 @@ Backups leave the app only when you export one or move to a new iPhone. Whoever 
 - **Messages and files** go through relay servers with end-to-end encryption. A relay cannot read them. Like any server, one that your device connects to sees its IP address and when it connects.
 - **Relays** are your choice. The preset ones are run by third parties under their own terms. You can turn them off or enter your own under **Settings > Network and servers**.
 - **The people you connect to** get the profile name and picture you share with them, or a random name if you choose incognito. They keep their own copy of what you send.
+- **Calls** are set up through your message relays with end-to-end encryption, like messages. The sound and the pictures then travel outside of them:
+  - They go through a call relay (TURN server) unless you turn off **Settings > Calls > Always use a relay**. The relay sees the IP addresses of both sides, when you talk, and how much data passes. It cannot hear or see the call.
+  - Without that setting, both devices connect directly when they can, so the person you call can see your IP address. A STUN server is asked for that address first, and sees it too.
+  - The preset call servers are run by SimpleX Chat Ltd. You can enter your own instead. Their logins stay in the encrypted database, and are part of your backups.
+  - Sound and pictures are encrypted end to end by the core. If the other app does not support that, the call says so. Before a call you made goes on that way, you are asked.
+  - Nothing of a call is recorded. The chat keeps a line that says when it was and how long it took.
+  - With **Use the iPhone call screen**, iOS learns that you are in a call. It gets the name only if your notifications may show names, or while you have the app open and unlocked. Calls are kept out of the list of recent calls.
 - **Notifications** use iOS background refresh. No push server is told about your messages.
 
 Links you open, including the ones in this policy, go to your browser and follow the policy of that site.

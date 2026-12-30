@@ -7,6 +7,7 @@ Nordveil: unofficial third-party AGPL-3.0 iOS client on the untouched upstream S
 - No custom crypto and no protocol changes. The core does both. Fix core problems upstream, then move the pin.
 - Never patch, vendor, or commit core source or binaries. `Vendor/` is build output.
 - Only `CoreBridge/Live/UpstreamCoreTransport.swift` calls the C interface.
+- WebRTC, CallKit, and audio routing stay in `Sources/App/Calls/`. The packages see them through `CallPorts`.
 - "SimpleX" never appears in the app name, bundle ID, icon, scheme, or target names. Use it only to state compatibility.
 - Never copy upstream artwork or screenshots. They are not AGPL. Upstream Swift code is AGPL, so keep its copyright notice if you adapt any.
 - Decrypted content lives in `ShellModel` only. Do not log it, write it to `UserDefaults`, or cache it on disk. There are two exceptions. Opening or sharing a file and playing a video need a temporary copy. It goes through `TemporaryExports`, with complete protection, and is deleted when the sheet closes, on a purge, and at launch. Unsent drafts go through `DraftStore` into the Keychain and nowhere else, and never hold what someone else wrote.
@@ -25,5 +26,6 @@ Nordveil: unofficial third-party AGPL-3.0 iOS client on the untouched upstream S
 
 1. Pick a stable tag, never a beta. Update `tag`, `commit`, `released`, and `core_version` in `UPSTREAM.json`.
 2. Read the upstream diff of each file under `sha256`, then update its hash.
-3. Check that `ghc` and `cabal` still match upstream's workflow files.
-4. Run `make verify-pin`, then `make core` and `make build` on the Mac.
+3. Copy the WebRTC revision from upstream's `Package.resolved` into `webrtc` and `project.yml`.
+4. Check that `ghc` and `cabal` still match upstream's workflow files.
+5. Run `make verify-pin`, then `make core` and `make build` on the Mac.

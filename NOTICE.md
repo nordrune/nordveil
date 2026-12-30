@@ -8,6 +8,11 @@ Nordveil is an unofficial third-party iOS client compatible with the SimpleX net
 - [UPSTREAM.json](UPSTREAM.json) pins the exact release and commit. The core is built from that commit without changes. This repository contains no core source, no patches to it, and no cryptography or protocol code of its own.
 - `scripts/sync-upstream-core.sh` packs upstream's C header and its two small C and Objective-C shims with the core, also unchanged.
 
+## WebRTC
+
+- Calls use the WebRTC framework from [simplex-chat/WebRTC](https://github.com/simplex-chat/WebRTC), a build of Google's WebRTC with a frame encryption API, under the BSD license of the WebRTC project authors. `UPSTREAM.json` pins its revision. Xcode downloads it, and this repository does not contain it.
+- `Sources/App/Calls/WebRTCCallEngine.swift` and `FrameCrypto.swift` follow the call setup of upstream's iOS app, copyright SimpleX Chat, under AGPL-3.0.
+
 ## This shell
 
 - Copyright (C) 2026 Nordveil contributors.

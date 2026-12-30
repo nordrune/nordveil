@@ -5,6 +5,7 @@
 ```
 Sources/App            entry point, scene phase, Face ID, Keychain, storage, core lifecycle
   Packages/GlassShell  GlassShell (SwiftUI) on GlassCore (rules, commands, JSON readers)
+    Sources/App/Calls  WebRTC, CallKit, and audio behind the ports of GlassCore
   CoreBridge           CoreSession, CoreTransport, CoreReply
     CoreBridge/Live    only caller of the C interface
       Vendor/UpstreamCore.xcframework   built from the pinned upstream commit
@@ -27,6 +28,10 @@ Sources/App            entry point, scene phase, Face ID, Keychain, storage, cor
 - **Duo layout:** `LayoutMetrics` drives layout from measured container size (never size classes or screen bounds), placing chat list beside thread only in unfolded landscape (`867 x 669` beside rail). `SplitState` decides how wide the list is (220 to 440 points, with 400 left for the thread) and when a drag hides it. Only the chosen width and whether the list is hidden go to `UserDefaults`.
 - **Developer console:** `ChatClient.runRawCommand` sends typed text to the core and returns the reply unread, except that it follows a manual `/_stop` and `/_start`, because a stopped core must never be suspended. It refuses while a backup or a move runs. The log is part of `SheetContent`, so it goes with the sheet and with a purge.
 - **Personal updater:** `Sources/App/PersonalUpdate.swift` exists only under `PERSONAL_OTA`, which `OTA_CONDITIONS` in the gitignored `Config/Local.xcconfig` turns on. `make preflight` keeps the settings empty in tracked files, and `make testflight` clears them and checks the archive.
+- **Calls:** `CallMachine` holds every rule of a one-to-one call as a pure reducer, and `CallCenter` carries out its effects through `CallEngine` (WebRTC), `CallSystem` (CallKit), and `CallBackend` (`/_call ...`). One lane keeps the commands of the core in order, and another the steps of the engine. Stopping the engine never waits for either.
+- **Call encryption:** The core derives the media key and encrypts each frame (`chat_encrypt_media`, `chat_decrypt_media`). `MediaFrames` leaves only the first bytes readable that WebRTC's packetizer needs: 1 for audio, 10 for a VP8 key frame, and 3 for any other. So VP8 is the only video codec. A frame the core refuses is dropped, and a call with a key never starts without its cipher. Session data and keys never reach a log.
+- **Call addresses:** `webrtcPolicyRelay` is on by default, which makes WebRTC use only relays. `CallCenter` also drops every other candidate before it is sent. A call does not start while the saved servers cannot be read or hide nothing. Settings live in the core's `AppSettings`, and only the on/off switch is in `UserDefaults`.
+- **Calls in the background:** `CoreLifecycle` keeps the core awake while `CallCenter.needsCore`, and stops it when the call is over and its last command is sent. Returning to the app must not send `/_app activate` then, because `restoreCalls` would replace the running call in the core. Without PushKit, which needs upstream's push server, calls ring only while the app runs, and the `voip` background mode stays out.
 - **Notifications:** Instant APNs requires a notification server signed for this app's bundle ID, whereas the untouched core only talks to upstream's servers. Only periodic `BGAppRefreshTask` (`APP_REFRESH_TASK`, off by default) is enabled until upstream supports configurable notification servers.
 
 ## Core v7.1.10 quirks
@@ -39,6 +44,8 @@ Check these whenever the pin in `UPSTREAM.json` moves:
 - `/_db export` requires a stopped core and an existing `assets/wallpapers` directory.
 - `/_db import` overwrites the active store without verifying checksums; `ArchiveImport` isolates import and runs `PRAGMA cipher_integrity_check`.
 - `/_update item` replaces `msgContent` if only text is sent (stripping video previews), so edits preserve the original content wrapper.
+- `/_call reject` is not sent to the caller, who keeps ringing. An app that calls rings for 180 seconds at most.
+- The core keeps one call for each contact. When two contacts call each other at the same moment, each core replaces its own call with the other one, and neither can be answered. Calling again works.
 - `/_forward` silently drops attachments missing from local disk; `CoreHost.hasFiles` checks before offering forward.
 
 ## Build the core
