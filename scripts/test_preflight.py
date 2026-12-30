@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import preflight
 
@@ -51,18 +52,39 @@ class RepoRules(unittest.TestCase):
         self.assertEqual([len(x) for x in preflight.check_identity(config, False)], [0, 1])
         self.assertEqual([len(x) for x in preflight.check_identity(config, True)], [1, 0])
 
-    def test_rejects_private_infrastructure(self):
+    def test_rejects_private_addresses(self):
+        for octets in ((10, 0, 0, 1), (172, 16, 0, 1), (172, 31, 9, 9), (192, 168, 1, 20)):
+            address = ".".join(map(str, octets))
+            for text in (address, f"user@{address}:22", f"Use {address}."):
+                with self.subTest(text):
+                    self.assertTrue(preflight.check_public("Makefile", text))
         for text in (
-            "https://ota.private" + ".example",
-            "user@198.51" + ".100.1",
-            "198.51" + ".100.2",
-            "~/.ssh/id_pri" + "vate",
+            "https://ota.example.com",
+            "v7.1.10",
+            "v10.1.2.3",
+            "10.1.2",
+            "10.1.2.3.4",
+            "110.101.2.3",
+            "172.32.0.1",
+            "192.0.2.1",
         ):
             with self.subTest(text):
-                self.assertTrue(preflight.check_public("Makefile", text))
-        for text in ("https://ota.example.com", "v7.1.10", "192.0.2.1"):
-            with self.subTest(text):
                 self.assertEqual(preflight.check_public("Makefile", text), [])
+
+    def test_local_deny_list_is_optional_and_takes_regexes_or_substrings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(preflight.load_deny_list(root), [])
+            path = root / preflight.DENY_FILE
+            path.parent.mkdir()
+            path.write_text("# synthetic\n\nhost-\\d+\\.example\\.org\nid_example_key\nodd[name\n")
+            deny = preflight.load_deny_list(root)
+        self.assertEqual(len(deny), 3)
+        for text in ("https://HOST-7.example.org", "~/.ssh/id_example_key", "an odd[name here"):
+            with self.subTest(text):
+                self.assertTrue(preflight.check_public("Makefile", text, deny))
+                self.assertEqual(preflight.check_public("Makefile", text), [])
+        self.assertEqual(preflight.check_public("Makefile", "# synthetic", deny), [])
 
     def test_rejects_large_embedded_images(self):
         limit = preflight.MAX_EMBEDDED_IMAGE
@@ -81,6 +103,18 @@ class RepoRules(unittest.TestCase):
             (root / "new.sh").write_text("")
             names = [path.name for path in preflight.repo_files(root)]
             self.assertEqual(names, [".gitignore", "new.sh"])
+
+    def test_lists_files_without_git(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("a.sh", "build/b.sh", *preflight.LOCAL_FILES):
+                (root / name).parent.mkdir(exist_ok=True)
+                (root / name).write_text("")
+            missing = mock.patch("preflight.shutil.which", return_value=None)
+            vanished = mock.patch("preflight.subprocess.run", side_effect=FileNotFoundError)
+            for case in (missing, vanished):
+                with case:
+                    self.assertEqual(preflight.repo_files(root), [root / "a.sh"])
 
     def test_display_name_never_uses_the_mark(self):
         config = {"APP_DISPLAY_NAME": "SimpleX Glass", "PRODUCT_BUNDLE_IDENTIFIER": "a.b"}

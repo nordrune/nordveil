@@ -6,7 +6,7 @@
 #   scripts/mac-ota.sh                build, upload, verify
 #   SKIP_BUILD=1 scripts/mac-ota.sh   upload the last export again
 #
-# The target comes from the environment or the gitignored Config/Local.ota.sh.
+# The target comes from the environment, then from the gitignored Config/Local.ota.sh.
 
 set -euo pipefail
 
@@ -25,13 +25,23 @@ meta="$EXPORT_PATH/meta.json"
 
 require_macos
 
+ota_names=(OTA_BASE_URL OTA_SSH_HOST OTA_SSH_KEY OTA_RECEIVER_CMD)
+ota_preset=()
+for name in "${ota_names[@]}"; do
+  [ -z "${!name:-}" ] || ota_preset+=("$name=${!name}")
+done
 if [ -f Config/Local.ota.sh ]; then
   # shellcheck source=Config/Local.ota.example.sh
   source Config/Local.ota.sh
 fi
-for name in OTA_BASE_URL OTA_SSH_HOST OTA_SSH_KEY OTA_RECEIVER_CMD; do
+for pair in ${ota_preset[@]+"${ota_preset[@]}"}; do
+  printf -v "${pair%%=*}" %s "${pair#*=}"
+done
+for name in "${ota_names[@]}"; do
   [ -n "${!name:-}" ] || die "set $name in Config/Local.ota.sh (see Config/Local.ota.example.sh)"
 done
+while [[ "$OTA_BASE_URL" == */ ]]; do OTA_BASE_URL="${OTA_BASE_URL%/}"; done
+[ -f "$OTA_SSH_KEY" ] || die "no SSH key at OTA_SSH_KEY=$OTA_SSH_KEY"
 
 if [ "${SKIP_BUILD:-0}" = 1 ]; then
   for file in "$ipa" "$manifest" "$meta"; do

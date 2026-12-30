@@ -20,6 +20,7 @@ xcuserdata/
 # Local signing and secrets
 Config/Local.xcconfig
 Config/Local.ota.sh
+Config/Local.preflight-deny.txt
 *.p8
 *.p12
 *.cer

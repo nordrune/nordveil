@@ -10,12 +10,12 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LIVE_ADAPTER = "CoreBridge/Live/UpstreamCoreTransport.swift"
 SKIP_DIRS = {".git", ".build", "build", "Vendor", "DerivedData"}
-LOCAL_FILES = {"Config/Local.xcconfig", "Config/Local.ota.sh"}
 SPDX = "SPDX-License-Identifier: AGPL-3.0-only"
 
 CRYPTO = re.compile(
@@ -41,7 +41,13 @@ CORE_SOURCE_SUFFIXES = {".hs", ".cabal", ".patch", ".diff", ".a", ".xcframework"
 APP_GROUP = "$(APP_GROUP_IDENTIFIER)"
 PLACEHOLDERS = ("com.example.simplexglass", "Glass Placeholder")
 
-PRIVATE = re.compile(r"private\.exampl[e]|\b198\.51\.100\.|id_privat[e]", re.I)
+OCTET = r"\.\d{1,3}"
+PRIVATE_IP = re.compile(
+    rf"(?<![\dv.])(?:10{OCTET}|192\.168|172\.(?:1[6-9]|2\d|3[01])){OCTET}{OCTET}(?!\.?\d)"
+)
+# Gitignored. One regex or substring per line for names that must never be committed.
+DENY_FILE = "Config/Local.preflight-deny.txt"
+LOCAL_FILES = {"Config/Local.xcconfig", "Config/Local.ota.sh", DENY_FILE}
 MAX_EMBEDDED_IMAGE = 4096
 EMBEDDED_IMAGE = re.compile(
     r"(?:data:image/[\w.+-]+;base64,|/9j/|iVBORw0KGgo|R0lGOD|UklGR)"
@@ -72,10 +78,26 @@ def check_swift(path: str, text: str) -> list[str]:
     return problems
 
 
-def check_public(path: str, text: str) -> list[str]:
+def load_deny_list(root: Path) -> list[re.Pattern[str]]:
+    path = root / DENY_FILE
+    if not path.is_file():
+        return []
+    patterns = []
+    for line in map(str.strip, path.read_text().splitlines()):
+        if not line or line.startswith("#"):
+            continue
+        try:
+            patterns.append(re.compile(line, re.I))
+        except re.error:
+            patterns.append(re.compile(re.escape(line), re.I))
+    return patterns
+
+
+def check_public(path: str, text: str, deny: Sequence[re.Pattern[str]] = ()) -> list[str]:
     problems = []
-    if match := PRIVATE.search(text):
-        problems.append(f"{path}: private infrastructure: {match.group(0)}")
+    for pattern in (PRIVATE_IP, *deny):
+        if match := pattern.search(text):
+            problems.append(f"{path}: private infrastructure: {match.group(0)}")
     if EMBEDDED_IMAGE.search(text):
         problems.append(f"{path}: embedded image over 4 KiB, use an empty placeholder")
     return problems
@@ -166,16 +188,27 @@ def check_project(spec: dict, root: Path) -> list[str]:
     return problems
 
 
+def git_files(root: Path) -> list[Path] | None:
+    if not shutil.which("git"):
+        return None
+    try:
+        listed = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError:
+        return None
+    if listed.returncode != 0:
+        return None
+    paths = sorted({root / name for name in listed.stdout.split("\0") if name})
+    return [path for path in paths if path.is_file()]
+
+
 def repo_files(root: Path) -> list[Path]:
     """What git tracks or would add. Without git, everything but build output and local settings."""
-    listed = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        capture_output=True,
-        text=True,
-    )
-    if listed.returncode == 0:
-        paths = sorted({root / name for name in listed.stdout.split("\0") if name})
-        return [path for path in paths if path.is_file()]
+    if (tracked := git_files(root)) is not None:
+        return tracked
     return [
         path
         for path in sorted(root.rglob("*"))
@@ -190,11 +223,12 @@ def repo_files(root: Path) -> list[Path]:
 
 def run(root: Path, release: bool = False) -> tuple[list[str], list[str]]:
     problems, warnings = [], []
+    deny = load_deny_list(root)
     for path in repo_files(root):
         relative = path.relative_to(root).as_posix()
         data = path.read_bytes()
         if b"\0" not in data:
-            problems += check_public(relative, data.decode(errors="replace"))
+            problems += check_public(relative, data.decode(errors="replace"), deny)
         if path.suffix in CORE_SOURCE_SUFFIXES:
             problems.append(f"{relative}: core source, patches, and binaries stay out of this repo")
         elif path.suffix == ".swift":

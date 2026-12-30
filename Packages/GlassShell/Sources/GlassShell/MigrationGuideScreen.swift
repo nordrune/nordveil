@@ -44,9 +44,11 @@
                     step(
                         4, "Check, then clean up",
                         """
-                        Look through your chats and media here first. Then tap **Delete database** in \
-                        SimpleX Chat without turning **Run chat** back on, or uninstall it. Delete the \
-                        ZIP file from **Files** and from **Recently Deleted**.
+                        Look through your chats and media here first. Then uninstall SimpleX Chat \
+                        straight from the Home Screen. Do not open it again, because it can start the \
+                        chat by itself. Only if it is still open on the export screen with the chat \
+                        stopped can you tap **Delete database** there instead. Last, delete the ZIP \
+                        file from **Files** and from **Recently Deleted**.
                         """)
                     if offersRestore {
                         NavigationLink {
