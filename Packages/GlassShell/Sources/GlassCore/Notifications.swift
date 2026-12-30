@@ -103,7 +103,11 @@ struct AlertDigest {
             }
         case .conversation(let chat, _) where chat.pendingRequest != nil:
             add(chat, of: user, item: 0, chat.summary)
-        case .updatedMessages, .conversation, .stale, .suspended, .other:
+        case .call(.invitation(let call)):
+            chats.removeAll { $0.id == "\(user) call" }
+            chats.append(
+                Chat(id: "\(user) call", name: call.peer.name, lines: [(0, "Incoming call")]))
+        case .updatedMessages, .conversation, .stale, .call, .suspended, .other:
             break
         }
     }

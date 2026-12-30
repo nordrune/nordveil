@@ -112,6 +112,11 @@ public enum WireCommand: Equatable, Sendable {
     case createMemberContact(group: Int64, member: Int64)
     case inviteMemberContact(Int64)
 
+    /// One step of the call with a contact.
+    case call(Int64, CallCommand)
+    /// Calls that still ring.
+    case callInvitations
+
     case network
     case setNetwork(JSONValue)
     /// The saved settings, or these where nothing was saved.
@@ -280,6 +285,20 @@ public enum WireCommand: Equatable, Sendable {
         case .createMemberContact(let group, let member):
             "/_create member contact #\(group) \(member)"
         case .inviteMemberContact(let contact): "/_invite member contact @\(contact)"
+
+        case .call(let contact, .invite(let type)):
+            "/_call invite @\(contact) \(Self.json(type))"
+        case .call(let contact, .reject): "/_call reject @\(contact)"
+        case .call(let contact, .offer(let offer)):
+            "/_call offer @\(contact) \(Self.json(offer))"
+        case .call(let contact, .answer(let session)):
+            "/_call answer @\(contact) \(Self.json(session))"
+        case .call(let contact, .extra(let info)):
+            "/_call extra @\(contact) \(Self.json(info))"
+        case .call(let contact, .end): "/_call end @\(contact)"
+        case .call(let contact, .status(let status)):
+            "/_call status @\(contact) \(status.rawValue)"
+        case .callInvitations: "/_call get"
 
         case .network: "/network"
         case .setNetwork(let config): "/_network \(Self.json(config))"

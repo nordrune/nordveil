@@ -8,6 +8,8 @@ public struct Message: Identifiable, Equatable, Sendable {
         case attachment(Attachment, caption: String)
         /// A line from the core, such as a member joining.
         case notice(String)
+        /// One call, which changes as the call goes on.
+        case call(CallRecord)
         /// A chat preference line. New chats start with about ten of them.
         case setting(String)
     }
@@ -187,14 +189,14 @@ public struct Message: Identifiable, Equatable, Sendable {
         guard !isDeleted else { return nil }
         switch body {
         case .text(let text), .attachment(_, caption: let text): return text.isEmpty ? nil : text
-        case .notice, .setting: return nil
+        case .notice, .setting, .call: return nil
         }
     }
 
     public var isBubble: Bool {
         switch body {
         case .text, .attachment: true
-        case .notice, .setting: false
+        case .notice, .setting, .call: false
         }
     }
 
@@ -205,6 +207,7 @@ public struct Message: Identifiable, Equatable, Sendable {
             case .text(let text), .notice(let text), .setting(let text): text
             case .attachment(let attachment, let caption):
                 caption.isEmpty ? attachment.label : caption
+            case .call(let record): record.label(isOutgoing: isOutgoing)
             }
         if let sender, isBubble, !isOutgoing { return "\(sender): \(line)" }
         return line

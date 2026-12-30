@@ -644,7 +644,7 @@ public final class ShellModel {
             // The results may be gone as well, and an answer on its way is already old.
             if search?.results.id == ref.id, search?.text.isEmpty == false { endSearch() }
             Task { await refresh() }
-        case .suspended, .other:
+        case .call, .suspended, .other:
             break
         }
     }

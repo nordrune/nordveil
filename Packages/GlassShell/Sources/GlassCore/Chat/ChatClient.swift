@@ -212,6 +212,10 @@ public actor ChatClient: ChatBackend {
         PrivacyOptions(settings: try await appSettings())
     }
 
+    public func callSettings() async throws -> CallSettings {
+        CallSettings(settings: try await appSettings())
+    }
+
     /// Stops the core for the export, and starts it again whatever happens. Suspending waits for
     /// this. If iOS closes the database first, the next `start` finds a stopped core and starts it.
     public func exportArchive() async throws -> ArchiveExport {

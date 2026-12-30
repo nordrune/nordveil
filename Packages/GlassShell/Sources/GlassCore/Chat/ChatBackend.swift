@@ -3,7 +3,7 @@ import Foundation
 
 /// Everything the shell asks of a chat engine.
 public protocol ChatBackend: MessageBackend, FileBackend, ProfileBackend, ContactBackend,
-    GroupBackend, NetworkBackend, SettingsBackend, TagBackend
+    GroupBackend, NetworkBackend, SettingsBackend, TagBackend, CallBackend
 {
     /// Changes the engine reports on its own, for every profile. One consumer.
     var events: AsyncStream<CoreEvent> { get }
@@ -104,6 +104,15 @@ public protocol SettingsBackend: Sendable {
     func setRetention(_ seconds: Int) async throws
     /// Nil follows the profile.
     func setRetention(_ seconds: Int?, for ref: ConversationRef) async throws
+}
+
+/// Signalling of calls, which the core encrypts, and their settings for all profiles.
+public protocol CallBackend: Sendable {
+    /// Calls that still ring, of every profile that is not muted.
+    func incomingCalls() async throws -> [IncomingCall]
+    func send(_ command: CallCommand, to contact: Int64) async throws
+    func callSettings() async throws -> CallSettings
+    func set(_ settings: CallSettings) async throws
 }
 
 /// Tags of the active profile, in the user's order.

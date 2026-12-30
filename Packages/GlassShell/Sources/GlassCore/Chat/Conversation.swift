@@ -95,6 +95,9 @@ public struct Conversation: Identifiable, Equatable, Sendable {
     public var canReact: Bool
     public var canSendFiles: Bool
     public var canSendVoice: Bool
+    /// Both sides allow calls. Only a contact can be called.
+    public var canCall: Bool
+    public var canResumeCalls: Bool
     public var image: ProfileImage?
     public var tags: [ChatTag.ID]
     /// The user compared the security code.
@@ -116,6 +119,8 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         canReact: Bool = true,
         canSendFiles: Bool = true,
         canSendVoice: Bool = true,
+        canCall: Bool = true,
+        canResumeCalls: Bool = false,
         image: ProfileImage? = nil,
         tags: [ChatTag.ID] = [],
         isVerified: Bool = false
@@ -135,6 +140,8 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         self.canReact = canReact
         self.canSendFiles = canSendFiles
         self.canSendVoice = canSendVoice
+        self.canCall = canCall
+        self.canResumeCalls = canResumeCalls
         self.image = image
         self.tags = tags
         self.isVerified = isVerified
@@ -142,6 +149,11 @@ public struct Conversation: Identifiable, Equatable, Sendable {
 
     public var id: String { ref.id }
     public var canSend: Bool { status == .ready }
+    /// Nil for groups, notes, and links, because the core only knows calls between two people.
+    public var callPeer: CallPeer? {
+        guard case .contact(let id) = ref else { return nil }
+        return CallPeer(contactID: id, name: name, image: image, canResume: canResumeCalls)
+    }
     var isClosed: Bool { if case .closed = status { true } else { false } }
     public var isMuted: Bool { settings?.alerts == ChatSettings.Alerts.none }
     public var isUnread: Bool { unread > 0 || isMarkedUnread }

@@ -10,6 +10,7 @@ public enum ChatEvent: Equatable, Sendable {
     case conversation(Conversation, replaces: ConversationRef?)
     /// Something changed that is cheaper to read back than to patch.
     case stale(ConversationRef)
+    case call(CallEvent)
     case suspended
     case other
 
@@ -55,6 +56,11 @@ private struct EventReply: WireBody {
         case contactRequest
         case chatInfo
         case groupItemsDeleted
+        case callInvitation
+        case callOffer
+        case callAnswer
+        case callExtraInfo
+        case callEnded
         case suspended
     }
 
@@ -105,6 +111,11 @@ private struct EventReply: WireBody {
         "groupUpdated": .group("toGroup", connection: nil),
         "memberBlockedForAll": .group("groupInfo", connection: nil),
         "groupLinkDataUpdated": .group("groupInfo", connection: nil),
+        "callInvitation": .callInvitation,
+        "callOffer": .callOffer,
+        "callAnswer": .callAnswer,
+        "callExtraInfo": .callExtraInfo,
+        "callEnded": .callEnded,
         "chatSuspended": .suspended,
     ]
 
@@ -115,12 +126,20 @@ private struct EventReply: WireBody {
         let activeConn: WireConnection?
     }
 
+    /// Calls only need to know whose they are, so nothing else in the contact can hide one.
+    private struct Caller: Decodable {
+        let contactId: Int64
+    }
+
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: WireKey.self)
-        let user = try? fields.nestedContainer(keyedBy: WireKey.self, forKey: "user")
+        // An invitation is the only event that keeps its profile one level deeper.
+        let owner =
+            fields.has("callInvitation")
+            ? try fields.nestedContainer(keyedBy: WireKey.self, forKey: "callInvitation") : fields
+        let user = try? owner.nestedContainer(keyedBy: WireKey.self, forKey: "user")
         userID = try? user?.value("userId")
-        isSilenced =
-            (try? user?.value("showNtfs") as Bool?) == false || user?.has("viewPwdHash") == true
+        isSilenced = user?.isSilencedUser == true
         guard let tag = decoder.codingPath.last?.stringValue, let shape = Self.shapes[tag] else {
             event = .other
             return
@@ -164,8 +183,25 @@ private struct EventReply: WireBody {
         case .groupItemsDeleted:
             let group: WireGroup = try fields.value("groupInfo")
             event = .stale(group.conversation.ref)
+        case .callInvitation:
+            event = .call(.invitation(try fields.value("callInvitation")))
+        case .callOffer:
+            event = .call(
+                .offer(
+                    contact: try Self.caller(fields), try fields.value("offer"),
+                    key: try fields.optional("sharedKey")))
+        case .callAnswer:
+            event = .call(.answer(contact: try Self.caller(fields), try fields.value("answer")))
+        case .callExtraInfo:
+            event = .call(.extra(contact: try Self.caller(fields), try fields.value("extraInfo")))
+        case .callEnded:
+            event = .call(.ended(contact: try Self.caller(fields)))
         case .suspended:
             event = .suspended
         }
+    }
+
+    private static func caller(_ fields: WireFields) throws -> Int64 {
+        try fields.value("contact", as: Caller.self).contactId
     }
 }

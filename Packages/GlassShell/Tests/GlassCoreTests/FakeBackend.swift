@@ -80,6 +80,9 @@ actor FakeBackend: ChatBackend {
     fileprivate var labels: [ChatTag] = []
     fileprivate var isMissingFiles = false
     fileprivate var channelRelays: [ChannelRelay] = []
+    fileprivate var ringing: [IncomingCall] = []
+    fileprivate var callOptions = CallSettings()
+    fileprivate(set) var callCommands: [(contact: Int64, command: CallCommand)] = []
 
     init(
         conversations: [Conversation] = [],
@@ -559,6 +562,41 @@ extension FakeBackend {
     func setTags(_ ids: [ChatTag.ID], for ref: ConversationRef) async throws -> [ChatTag.ID] {
         try await record(.change("tags \(ref.id) \(ids)"))
         return ids
+    }
+}
+
+extension FakeBackend {
+    func incomingCalls() async throws -> [IncomingCall] {
+        try await read("incoming calls")
+        return ringing
+    }
+    func send(_ command: CallCommand, to contact: Int64) async throws {
+        callCommands.append((contact, command))
+        try await record(.change("call \(command.name) \(contact)"))
+    }
+    func callSettings() async throws -> CallSettings {
+        try await read("call settings")
+        return callOptions
+    }
+    func set(_ settings: CallSettings) async throws {
+        try await record(.change("call settings"))
+        callOptions = settings
+    }
+    func set(ringing: [IncomingCall]) { self.ringing = ringing }
+    func set(callOptions: CallSettings) { self.callOptions = callOptions }
+}
+
+extension CallCommand {
+    var name: String {
+        switch self {
+        case .invite: "invite"
+        case .reject: "reject"
+        case .offer: "offer"
+        case .answer: "answer"
+        case .extra: "extra"
+        case .end: "end"
+        case .status(let status): "status \(status.rawValue)"
+        }
     }
 }
 

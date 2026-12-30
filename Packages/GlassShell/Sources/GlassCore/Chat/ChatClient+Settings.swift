@@ -270,6 +270,22 @@ extension ChatClient {
     }
 }
 
+// MARK: Calls
+
+extension ChatClient {
+    public func incomingCalls() async throws -> [IncomingCall] {
+        try await ask(.callInvitations, CallInvitationsReply.self).calls
+    }
+
+    public func send(_ command: CallCommand, to contact: Int64) async throws {
+        try await run(.call(contact, command))
+    }
+
+    public func set(_ settings: CallSettings) async throws {
+        try await editAppSettings { settings.apply(to: &$0) }
+    }
+}
+
 // MARK: App settings and local data
 
 extension ChatClient {

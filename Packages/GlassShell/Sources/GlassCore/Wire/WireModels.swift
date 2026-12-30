@@ -70,6 +70,12 @@ struct WireConnection: Decodable {
     let isVerified: Bool
     /// Both directions use keys that a quantum computer cannot break.
     let isQuantumResistant: Bool
+    /// The newest chat protocol their app speaks.
+    let peerVersion: Int
+
+    private struct Versions: Decodable {
+        let maxVersion: Int
+    }
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: WireKey.self)
@@ -84,12 +90,16 @@ struct WireConnection: Decodable {
         isQuantumResistant =
             try fields.optional("pqSndEnabled") == true
             && fields.optional("pqRcvEnabled") == true
+        peerVersion = (try? fields.value("peerChatVRange", as: Versions.self))?.maxVersion ?? 0
     }
 
     var ref: ConversationRef { .pending(id) }
 }
 
 struct WireContact: Decodable {
+    /// `CALL_RECONNECT_VERSION` in the pinned app.
+    private static let callResumeVersion = 22
+
     let conversation: Conversation
     let connection: WireConnection?
     let profile: WireProfile
@@ -160,7 +170,8 @@ struct WireContact: Decodable {
                 ? try fields.date("chatTs") : try fields.date("updatedAt"),
             isIncognito: connection?.isIncognito ?? false, settings: settings,
             canReact: allows(.reactions), canSendFiles: allows(.files),
-            canSendVoice: allows(.voice),
+            canSendVoice: allows(.voice), canCall: allows(.calls),
+            canResumeCalls: (connection?.peerVersion ?? 0) >= Self.callResumeVersion,
             image: ProfileImage(profile.image), tags: try fields.optional("chatTags") ?? [],
             isVerified: connection?.isVerified ?? false)
     }
@@ -359,6 +370,7 @@ struct WireItem: Decodable {
         "rcvChatFeature", "sndChatFeature", "rcvGroupFeature", "sndGroupFeature",
         "rcvChatPreference", "sndChatPreference",
     ]
+    private static let callTags: Set = ["rcvCall", "sndCall"]
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: WireKey.self)
@@ -378,6 +390,7 @@ struct WireItem: Decodable {
             switch tag {
             case _ where written != nil: written?.body(fileName: file?.name) ?? .text("")
             case _ where Self.settingTags.contains(tag): .setting(itemText)
+            case _ where Self.callTags.contains(tag): Self.call(content) ?? .notice(itemText)
             default: .notice(itemText.prefix(1).uppercased() + itemText.dropFirst())
             }
         let status = try meta.sum("itemStatus").tag
@@ -412,6 +425,15 @@ struct WireItem: Decodable {
             timer: try meta.optional("itemTimed", as: Timed.self)?.ttl,
             isPrivatelyRouted: try meta.optional("sentViaProxy")
         )
+    }
+
+    /// Nil for a state newer than this app.
+    private static func call(_ content: WireFields) -> Message.Body? {
+        guard let status = try? content.value("status", as: CallRecord.Status.self) else {
+            return nil
+        }
+        return .call(
+            CallRecord(status: status, seconds: (try? content.value("duration")) ?? 0))
     }
 
     private struct Timed: Decodable {

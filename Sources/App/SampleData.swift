@@ -23,6 +23,7 @@ actor SampleBackend: ChatBackend {
     private var networkConfig = NetworkConfig()
     private var serverList = SampleBackend.sampleServers
     private var options = PrivacyOptions()
+    private var callOptions = CallSettings()
     private var keptSeconds = Retention.never
     private var labels = [
         ChatTag(id: 1, emoji: "🏔", text: "Trips"), ChatTag(id: 2, text: "Work"),
@@ -415,4 +416,10 @@ extension SampleBackend {
     }
     func serverStats() async throws -> ServerStats { throw Self.unavailable }
     func resetServerStats() async throws {}
+
+    /// An invitation goes nowhere, so the call screen shows until nobody has answered.
+    func incomingCalls() async throws -> [IncomingCall] { [] }
+    func send(_ command: CallCommand, to contact: Int64) async throws {}
+    func callSettings() async throws -> CallSettings { callOptions }
+    func set(_ settings: CallSettings) async throws { callOptions = settings }
 }

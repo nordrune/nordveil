@@ -523,6 +523,7 @@
                     if !caption.isEmpty { Text(Links.attributed(caption)) }
                 case .text(let text), .notice(let text), .setting(let text):
                     Text(Links.attributed(text))
+                case .call: Text(message.summary)
                 }
             }
         }
