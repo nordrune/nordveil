@@ -33,6 +33,38 @@ enum UpstreamCore {
         let pointer: chat_ctrl
     }
 
+    /// `chat_encrypt_media` and `chat_decrypt_media`. Both change the buffer in place and answer with
+    /// an empty text, or with an error that is dropped here.
+    private struct UpstreamMediaCipher: MediaCipher {
+        let controller: Controller
+        /// With the zero that ends a C string.
+        let key: [CChar]
+
+        func encrypt(_ buffer: UnsafeMutableRawBufferPointer) -> Bool {
+            transform(buffer) { chat_encrypt_media(controller.pointer, $0, $1, $2) }
+        }
+
+        func decrypt(_ buffer: UnsafeMutableRawBufferPointer) -> Bool {
+            transform(buffer) { chat_decrypt_media($0, $1, $2) }
+        }
+
+        private func transform(
+            _ buffer: UnsafeMutableRawBufferPointer,
+            _ work: (
+                UnsafeMutablePointer<CChar>?, UnsafeMutablePointer<CChar>?, Int32
+            ) -> UnsafeMutablePointer<CChar>?
+        ) -> Bool {
+            guard let length = Int32(exactly: buffer.count), let start = buffer.baseAddress else {
+                return false
+            }
+            var key = key
+            guard let problem = work(&key, start.assumingMemoryBound(to: CChar.self), length)
+            else { return false }
+            defer { free(problem) }
+            return problem.pointee == 0
+        }
+    }
+
     private actor UpstreamCoreTransport: CoreTransport {
         private static let runtime: Void = haskell_init()
 
@@ -166,6 +198,13 @@ enum UpstreamCore {
             }
             guard let text else { throw CoreError.fileFailed }
             return String(decoding: text, as: UTF8.self)
+        }
+
+        func mediaCipher(for key: MediaKey) async throws -> any MediaCipher {
+            guard let controller else { throw CoreError.notOpen }
+            guard !key.rawValue.isEmpty else { throw CoreError.invalidMediaKey }
+            return UpstreamMediaCipher(
+                controller: controller, key: Array(key.rawValue.utf8CString))
         }
 
         private static func length(of data: Data) throws -> Int32 {

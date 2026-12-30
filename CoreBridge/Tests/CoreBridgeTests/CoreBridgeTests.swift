@@ -53,6 +53,7 @@ private actor ScriptedTransport: CoreTransport {
     func decryptFile(at path: String, key: FileKey, to target: String) async throws {}
     func resizeImage(_ data: Data, limit: Int32) async throws -> Data { data }
     func imageURI(_ data: Data, limit: Int32) async throws -> String { "data:" }
+    func mediaCipher(for key: MediaKey) async throws -> any MediaCipher { FakeCipher() }
 
     private static let fileKey = FileKey(key: "k", nonce: "n")
 

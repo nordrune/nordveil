@@ -94,6 +94,12 @@ public actor CoreSession {
         try await openTransport().imageURI(data, limit: limit)
     }
 
+    // MARK: Calls
+
+    public func mediaFrames(for key: MediaKey) async throws -> MediaFrames {
+        MediaFrames(cipher: try await openTransport().mediaCipher(for: key))
+    }
+
     /// Files are not touched while the store is closed, because the app is on its way out then.
     private func openTransport() throws -> any CoreTransport {
         guard state == .open else { throw CoreError.notOpen }

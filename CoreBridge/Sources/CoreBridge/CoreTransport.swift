@@ -44,6 +44,7 @@ public enum CoreError: Error, Equatable {
     case closeFailed(String)
     case reopenFailed(String)
     case fileFailed
+    case invalidMediaKey
 }
 
 extension CoreError: LocalizedError {
@@ -58,6 +59,7 @@ extension CoreError: LocalizedError {
         case .closeFailed: "The chat database could not be closed."
         case .reopenFailed: "The chat database could not be opened again."
         case .fileFailed: "The file could not be read or written."
+        case .invalidMediaKey: "The call could not be encrypted."
         }
     }
 }
@@ -88,4 +90,7 @@ public protocol CoreTransport: Sendable {
     func resizeImage(_ data: Data, limit: Int32) async throws -> Data
     /// The same as a data URI of at most `limit` characters.
     func imageURI(_ data: Data, limit: Int32) async throws -> String
+
+    /// Encrypts and decrypts the frames of one call. It outlives a closed store.
+    func mediaCipher(for key: MediaKey) async throws -> any MediaCipher
 }
