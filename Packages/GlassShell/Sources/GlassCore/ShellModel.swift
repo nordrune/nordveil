@@ -209,6 +209,8 @@ public final class ShellModel {
     @ObservationIgnored var mustRemoveLeftovers = false
     /// Changes when another sound is wanted, or none.
     @ObservationIgnored var playbackGeneration = 0
+    /// The voice message that was tapped before it was here. It plays as soon as it is.
+    var pendingVoicePlay: Message.ID?
 
     let voice: VoiceTools?
     let askForAlerts: @Sendable () async -> Bool
@@ -565,6 +567,7 @@ public final class ShellModel {
             if search?.results.id == chat.id { search?.results.replace(message) }
         }
         store(chat)
+        if let message = entry.message { playIfPending(message, in: chat.id) }
         if isReading { markOpenThreadRead() }
     }
 
@@ -579,6 +582,7 @@ public final class ShellModel {
                     thread?.messages.removeAll { $0.id == id }
                     search?.results.messages.removeAll { $0.id == id }
                     picked?.remove(id)
+                    if pendingVoicePlay == id { pendingVoicePlay = nil }
                 }
                 if conversations.contains(where: { $0.id == ref.id && $0.preview?.id == id }) {
                     previewIsGone = true

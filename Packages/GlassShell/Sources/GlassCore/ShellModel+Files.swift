@@ -210,17 +210,21 @@ extension ShellModel {
 
     // MARK: Transfers
 
-    /// Asks first when the file is on servers the user never chose.
+    /// Only for a tap, because a voice message plays as soon as it is here. Asks first when the file
+    /// is on servers the user never chose.
     public func receive(_ message: Message, approvesServers: Bool = false) async {
         guard let file = message.file, file.canReceive else { return }
         let chat = selection
+        if case .voice = message.attachment { pendingVoicePlay = message.id }
         await perform("Could not get the file") {
             do {
                 self.apply(
                     try await self.current {
                         try await self.backend.receive(file.id, approvesServers: approvesServers)
                     })
-            } catch ChatFailure.unknownFileServers(let hosts) {
+            } catch let error where !(error is CancellationError) {
+                if self.pendingVoicePlay == message.id { self.pendingVoicePlay = nil }
+                guard case ChatFailure.unknownFileServers(let hosts) = error else { throw error }
                 guard chat == self.selection else { return }
                 self.approval = FileApproval(message: message, hosts: hosts)
             }
@@ -229,8 +233,10 @@ extension ShellModel {
 
     public func cancelTransfer(_ message: Message) async {
         guard let file = message.file, file.canCancel else { return }
+        if pendingVoicePlay == message.id { pendingVoicePlay = nil }
         await perform("Could not cancel") {
-            let entry = try await self.current { try await self.backend.cancel(file.id) }
+            var entry = try await self.current { try await self.backend.cancel(file.id) }
+            entry?.message?.file?.isOfferedAgain = true
             if let entry { self.apply(entry) }
         }
     }

@@ -347,6 +347,133 @@ private func opened(
 }
 
 @MainActor
+@Suite struct VoiceDownloadTests {
+    let backend = FakeBackend()
+    private let voice = FakeVoice()
+
+    private func note(_ transfer: MessageFile.Transfer, again: Bool = false) -> Message {
+        var note = attachment(7, .voice(seconds: 3), transfer)
+        note.file?.isOfferedAgain = again
+        return note
+    }
+
+    private func update(_ message: Message) -> ChatEvent {
+        .updatedMessages([entry(conversation(1), message)])
+    }
+
+    /// The voice message was tapped, and the core has taken the order.
+    private func tapped() async -> ShellModel {
+        let model = await opened(backend, voice)
+        #expect(await model.settle { model.thread?.isLoading == false })
+        model.receive(.newMessages([entry(conversation(1), note(.offered))]))
+        await backend.set(updated: entry(conversation(1), note(.waiting)))
+        await model.open(note(.offered))
+        #expect(model.message(7)?.file?.transfer == .waiting)
+        return model
+    }
+
+    private func finish(_ model: ShellModel) async {
+        model.receive(update(note(.done)))
+        for _ in 0..<100 { await Task.yield() }
+    }
+
+    @Test func tappedMessagePlaysOnceItIsHere() async {
+        let model = await tapped()
+        #expect(model.pendingVoicePlay == 7)
+        model.receive(update(note(.moving(0.5))))
+        #expect(voice.log.isEmpty)
+        model.receive(update(note(.done)))
+        #expect(await model.settle { model.playback?.isPlaying == true })
+        #expect(voice.log == ["open a.jpg", "play"] && model.pendingVoicePlay == nil)
+        await finish(model)
+        #expect(voice.log.count == 2, "A repeated event starts nothing")
+    }
+
+    /// The download can end before the core has answered the tap.
+    @Test func finishedDownloadOvertakesTheAnswer() async {
+        let model = await opened(backend, voice)
+        #expect(await model.settle { model.thread?.isLoading == false })
+        model.receive(.newMessages([entry(conversation(1), note(.offered))]))
+        await backend.set(updated: entry(conversation(1), note(.waiting)))
+        let hold = await backend.hold(.change("receive 70"))
+        let tap = Task { await model.open(note(.offered)) }
+        await hold.reached()
+        await finish(model)
+        hold.release()
+        await tap.value
+        #expect(voice.log == ["open a.jpg", "play"])
+        #expect(model.message(7)?.file?.transfer == .done)
+    }
+
+    @Test func messageThatWasNotTappedStaysSilent() async {
+        let model = await opened(backend, voice)
+        await finish(model)
+        #expect(voice.log.isEmpty)
+    }
+
+    enum Change: CaseIterable {
+        case otherChat, cancel, recording, otherMessage, purge, deletion, takenBack, aborted
+        case otherScreen, cover
+    }
+
+    @Test(arguments: Change.allCases)
+    func changeOfMindKeepsItSilent(_ change: Change) async {
+        let model = await tapped()
+        switch change {
+        case .otherChat:
+            model.select("@2")
+            model.select("@1")
+        case .cancel:
+            await backend.set(updated: entry(conversation(1), note(.offered)))
+            await model.cancelTransfer(note(.waiting))
+            #expect(model.message(7)?.file?.canReceive == true, "It can be tapped again")
+        case .recording:
+            await model.startRecording()
+            model.cancelRecording()
+        case .otherMessage: await model.togglePlayback(of: voiceSource("b.m4a"))
+        case .purge:
+            model.send(.phase(.background, at: .now))
+            await model.send(.phase(.active, at: .now))?.value
+        case .deletion: model.receive(.removedMessages([.gone(.contact(1), id: 7)]))
+        case .takenBack: model.receive(update(note(.cancelled)))
+        case .aborted:
+            model.receive(update(note(.offered, again: true)))
+            #expect(model.message(7)?.file?.canReceive == true, "It can be tapped again")
+        case .otherScreen: model.sheet = .settings
+        case .cover: model.send(.phase(.inactive, at: .now))
+        }
+        await finish(model)
+        #expect(!voice.log.contains("open a.jpg") && model.pendingVoicePlay == nil)
+    }
+
+    @Test func refusedDownloadIsForgotten() async {
+        let model = await opened(backend, voice)
+        await backend.fail(.change("receive 70"), with: .network)
+        await model.open(note(.offered))
+        #expect(model.pendingVoicePlay == nil && model.alert != nil)
+    }
+
+    @Test func approvedServersStillPlayIt() async throws {
+        let model = await opened(backend, voice)
+        await backend.fail(.change("receive 70"), with: .unknownFileServers(["files.example"]))
+        await model.open(note(.offered))
+        #expect(model.pendingVoicePlay == nil, "The question may be declined")
+        await backend.set(updated: entry(conversation(1), note(.waiting)))
+        await model.receive(try #require(model.approval).message, approvesServers: true)
+        model.receive(update(note(.done)))
+        #expect(await model.settle { model.playback?.isPlaying == true })
+    }
+
+    @Test func lateInvitationKeepsTheDownload() async {
+        let model = await tapped()
+        model.receive(update(note(.offered)))
+        #expect(model.message(7)?.file?.transfer == .waiting && model.pendingVoicePlay == 7)
+        model.receive(update(note(.done)))
+        #expect(await model.settle { model.playback?.isPlaying == true })
+    }
+}
+
+@MainActor
 @Suite struct CaptionTests {
     @Test func captionCanBeChangedAndRemoved() async {
         let backend = FakeBackend()

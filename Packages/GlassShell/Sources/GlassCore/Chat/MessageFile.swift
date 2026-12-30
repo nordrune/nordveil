@@ -53,10 +53,12 @@ public struct MessageFile: Identifiable, Equatable, Sendable {
     public let source: FileSource?
     /// Above the size the core accepts from this sender.
     public let isRefused: Bool
+    /// Offered again because its download ended, so this is newer than the download.
+    var isOfferedAgain: Bool
 
     public init(
         id: Int64, name: String, size: Int64, isOutgoing: Bool, transfer: Transfer,
-        source: FileSource? = nil, isRefused: Bool = false
+        source: FileSource? = nil, isRefused: Bool = false, isOfferedAgain: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -65,6 +67,7 @@ public struct MessageFile: Identifiable, Equatable, Sendable {
         self.transfer = transfer
         self.source = source
         self.isRefused = isRefused
+        self.isOfferedAgain = isOfferedAgain
     }
 
     public var canReceive: Bool { transfer == .offered && !isOutgoing && !isRefused }
@@ -95,11 +98,13 @@ public struct MessageFile: Identifiable, Equatable, Sendable {
         return [size, state].compactMap(\.self).joined(separator: ", ")
     }
 
-    /// Keeps the further state when a late reply arrives after the events that followed it. A
-    /// cancelled download goes back through `offered`, so starting it again still shows.
+    /// Keeps the further state when a late reply arrives after the events that followed it, or a late
+    /// invitation after the tap that accepted it. A cancelled download goes back through `offered`,
+    /// so starting it again still shows.
     func replacing(_ old: MessageFile) -> MessageFile {
         switch (old.transfer, transfer) {
         case (.done, .offered), (.done, .waiting), (.done, .moving), (.moving, .waiting): old
+        case (.waiting, .offered) where !isOfferedAgain: old
         default: self
         }
     }

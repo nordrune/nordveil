@@ -93,6 +93,7 @@ extension ShellModel {
     /// Plays, pauses, or goes on. Starting one voice message stops the one before.
     public func togglePlayback(of source: FileSource) async {
         guard let voice, recording == nil else { return }
+        pendingVoicePlay = nil
         if isCurrent(source) {
             if playback?.isPlaying == true {
                 voice.player.pause()
@@ -120,6 +121,27 @@ extension ShellModel {
         if succeeded { await play() }
     }
 
+    /// Plays the message that was tapped before it was here, or forgets it when it will not come.
+    func playIfPending(_ update: Message, in chat: Conversation.ID) {
+        guard pendingVoicePlay == update.id, chat == selection else { return }
+        let message = message(update.id) ?? update
+        guard !message.isDeleted, let file = message.file else { return pendingVoicePlay = nil }
+        switch file.transfer {
+        case .waiting, .moving: return
+        case .offered where !file.isOfferedAgain: return
+        case .offered, .done, .cancelled, .failed: pendingVoicePlay = nil
+        }
+        // Nothing starts to sound behind a cover or another screen.
+        guard file.transfer == .done, message.isPlayable, let source = file.source,
+            gate.showsContent, sheet == nil, recording == nil
+        else { return }
+        let generation = playbackGeneration
+        Task {
+            guard generation == playbackGeneration else { return }
+            await togglePlayback(of: source)
+        }
+    }
+
     private func play() async {
         let generation = playbackGeneration
         playback?.isPlaying = true
@@ -138,8 +160,9 @@ extension ShellModel {
         voice.player.position = min(playback.duration, max(0, seconds))
     }
 
-    /// Forgets the decrypted sound.
+    /// Forgets the decrypted sound, and the message that waits to play.
     public func stopPlayback() {
+        pendingVoicePlay = nil
         playbackGeneration += 1
         guard playback != nil else { return }
         playback = nil

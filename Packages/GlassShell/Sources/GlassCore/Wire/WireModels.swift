@@ -489,7 +489,7 @@ struct WireFile: Decodable {
         MessageFile(
             id: fields.fileId, name: fields.fileName, size: fields.fileSize,
             isOutgoing: direction.isOutgoing, transfer: transfer, source: source,
-            isRefused: isRefused)
+            isRefused: isRefused, isOfferedAgain: status == "rcvAborted")
     }
 
     private var transfer: MessageFile.Transfer {
@@ -579,7 +579,7 @@ private struct WireQuote: Decodable {
 public struct ChatEntry: Equatable, Sendable {
     public let conversation: Conversation
     public let itemID: Int64
-    public let message: Message?
+    public internal(set) var message: Message?
 
     public init(conversation: Conversation, itemID: Int64, message: Message?) {
         self.conversation = conversation

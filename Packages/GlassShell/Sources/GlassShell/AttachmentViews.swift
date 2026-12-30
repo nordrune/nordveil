@@ -51,8 +51,12 @@
         private var hint: String {
             if model.isBlurred(message) { return "Uncovers it" }
             guard let file = message.file else { return "" }
-            return file.source != nil
-                ? "Opens it" : file.canReceive ? "Downloads it" : file.canCancel ? "Cancels it" : ""
+            if file.source != nil { return "Opens it" }
+            if file.canReceive {
+                if case .voice = attachment { return "Downloads and plays it" }
+                return "Downloads it"
+            }
+            return file.canCancel ? "Cancels it" : ""
         }
     }
 
