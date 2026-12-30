@@ -91,6 +91,9 @@ struct CoreStorage {
         CorePaths(files: path("files"), temporary: path("temp"), assets: path("assets"))
     }
 
+    /// The encrypted attachments of all profiles.
+    var files: FileFolder { FileFolder(root: root.appending(path: "files")) }
+
     /// Nil for anything but a plain name, so a record can never point outside the folder.
     func file(named name: String) -> URL? {
         guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { return nil }

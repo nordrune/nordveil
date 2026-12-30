@@ -10,6 +10,14 @@ public enum Space {
     public static let xl: CGFloat = 24
     /// Side of an avatar and of a round composer control.
     public static let control: CGFloat = 40
+    /// Smallest side of something to tap in a bar of its own.
+    public static let touch: CGFloat = 44
+}
+
+/// Sides of the round pictures of people and groups. Lists use `Space.control`.
+public enum AvatarSize {
+    public static let title: CGFloat = 28
+    public static let info: CGFloat = 88
 }
 
 /// Longest sides of a photo.

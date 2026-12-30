@@ -5,10 +5,10 @@ extension ChatClient {
     // MARK: Messages
 
     public func send(
-        _ text: String, file: StagedFile?, to ref: ConversationRef, quoting: Int64?
+        _ text: String, file: StagedFile?, to ref: ConversationRef, asGroup: Bool, quoting: Int64?
     ) async throws -> [ChatEntry] {
         try await ask(
-            .send(ref, text: text, quoting: quoting, file: file), ItemsReply.self
+            .send(ref, text: text, quoting: quoting, file: file, asGroup: asGroup), ItemsReply.self
         ).entries
     }
 
@@ -25,13 +25,13 @@ extension ChatClient {
     }
 
     public func forward(
-        _ ids: [Int64], from source: ConversationRef, to target: ConversationRef
+        _ ids: [Int64], from source: ConversationRef, to target: ConversationRef, asGroup: Bool
     ) async throws -> [ChatEntry] {
         let entries = try await ask(
-            .forward(to: target, from: source, ids: ids), ItemsReply.self
+            .forward(to: target, from: source, ids: ids, asGroup: asGroup), ItemsReply.self
         ).entries
         // The core skips what it cannot forward and reports success.
-        guard entries.count == ids.count else { throw ChatFailure.notPossibleNow }
+        guard !entries.isEmpty else { throw ChatFailure.notPossibleNow }
         return entries
     }
 
@@ -106,4 +106,11 @@ extension ChatClient {
 
     public func removeExport(_ file: URL) async { await link.removeExport(file) }
     public func removeExports() async { await link.removeExports() }
+
+    public func hasFiles(_ sources: [FileSource]) async throws -> Bool {
+        try await link.hasFiles(sources)
+    }
+
+    public func fileUsage() async throws -> FileUsage { try await link.fileUsage() }
+    public func removeAllFiles() async throws { try await link.removeAllFiles() }
 }

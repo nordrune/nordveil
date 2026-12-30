@@ -125,9 +125,10 @@ extension ShellModel {
     /// The one thing a tap on an attachment does.
     public func open(_ message: Message) async {
         guard let file = message.file else { return }
-        if file.source != nil {
-            let isPhoto = message.attachment == .photo && file.size <= MessageFile.photoLimit
-            sheet = isPhoto ? .photo(message.id) : .file(message.id)
+        if isBlurred(message) {
+            revealed.insert(message.id)
+        } else if file.source != nil {
+            sheet = message.opensAsPhoto ? .photo(message.id) : .file(message.id)
         } else if file.canReceive {
             await receive(message)
         } else if file.canCancel {
@@ -136,6 +137,27 @@ extension ShellModel {
     }
 
     // MARK: Pictures
+
+    /// The first tap on a blurred picture only uncovers it. It is covered again when the chat closes.
+    public func isBlurred(_ message: Message) -> Bool {
+        privacy.blurRadius > 0 && message.preview != nil && !message.isDeleted
+            && !revealed.contains(message.id)
+    }
+
+    public func avatar(for image: ProfileImage) -> (any DecodedPicture)? {
+        avatars.pictures[image]
+    }
+
+    public func loadAvatar(_ image: ProfileImage) async {
+        guard avatars.pictures[image] == nil else { return }
+        await perform(nil) {
+            let picture = try await self.current {
+                guard let data = image.data else { return (any DecodedPicture)?.none }
+                return await self.decoded(data, ProfileImage.pixels)
+            }
+            if let picture { self.avatars.add(picture, for: image) }
+        }
+    }
 
     public func picture(for id: Message.ID) -> (any DecodedPicture)? { shelf.pictures[id]?.picture }
 
@@ -170,7 +192,7 @@ extension ShellModel {
     }
 
     private func openFile(_ id: Message.ID) throws -> (file: MessageFile, source: FileSource) {
-        guard let file = thread?.messages.first(where: { $0.id == id })?.file,
+        guard let file = message(id)?.file,
             let source = file.source
         else { throw ChatFailure.notFound }
         return (file, source)

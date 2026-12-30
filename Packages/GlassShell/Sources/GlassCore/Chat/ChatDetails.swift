@@ -75,6 +75,26 @@ public struct ContactDetails: Equatable, Sendable {
         case unavailable
     }
 
+    /// The servers between us and this contact.
+    public struct Route: Equatable, Sendable {
+        public enum State: Equatable, Sendable {
+            case connected
+            case connecting
+            case failed
+            case unknown
+        }
+
+        public let state: State
+        public let receiving: [String]
+        public let sending: [String]
+
+        public init(state: State, receiving: [String], sending: [String]) {
+            self.state = state
+            self.receiving = receiving
+            self.sending = sending
+        }
+    }
+
     public let name: String
     public let fullName: String
     public let bio: String
@@ -87,13 +107,20 @@ public struct ContactDetails: Equatable, Sendable {
     public let preferences: ChatPreferences
     /// What the profile allows, for features without an exception.
     public let defaults: ChatPreferences
+    public let image: ProfileImage?
+    public let isQuantumResistant: Bool
+    /// Nil while there is no connection.
+    public let route: Route?
+    /// Seconds that messages stay here. Nil follows the profile.
+    public let retention: Int?
 
     public init(
         name: String, fullName: String = "", bio: String = "", alias: String = "",
         identity: ChatIdentity, isConnected: Bool = true, isVerified: Bool = false,
         encryption: Encryption = .fine, settings: ChatSettings = ChatSettings(),
         preferences: ChatPreferences = ChatPreferences(),
-        defaults: ChatPreferences = ChatPreferences()
+        defaults: ChatPreferences = ChatPreferences(), image: ProfileImage? = nil,
+        isQuantumResistant: Bool = false, route: Route? = nil, retention: Int? = nil
     ) {
         self.name = name
         self.fullName = fullName
@@ -106,6 +133,10 @@ public struct ContactDetails: Equatable, Sendable {
         self.settings = settings
         self.preferences = preferences
         self.defaults = defaults
+        self.image = image
+        self.isQuantumResistant = isQuantumResistant
+        self.route = route
+        self.retention = retention
     }
 }
 
@@ -131,16 +162,22 @@ public struct GroupDetails: Equatable, Sendable {
     public let access: GroupAccess
     public let settings: ChatSettings
     public let preferences: GroupPreferences
+    public let image: ProfileImage?
+    /// Seconds that messages stay here. Nil follows the profile.
+    public let retention: Int?
 
     public init(
         names: ProfileNames, identity: ChatIdentity, access: GroupAccess,
-        settings: ChatSettings = ChatSettings(), preferences: GroupPreferences = GroupPreferences()
+        settings: ChatSettings = ChatSettings(), preferences: GroupPreferences = GroupPreferences(),
+        image: ProfileImage? = nil, retention: Int? = nil
     ) {
         self.names = names
         self.identity = identity
         self.access = access
         self.settings = settings
         self.preferences = preferences
+        self.image = image
+        self.retention = retention
     }
 
     /// The core starts one chat for each member, and only where the group allows direct messages.

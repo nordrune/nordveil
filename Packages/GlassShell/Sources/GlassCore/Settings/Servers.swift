@@ -53,6 +53,20 @@ public struct ChatServer: Identifiable, Equatable, Sendable {
     }
 }
 
+/// `UserChatRelay`: a server that channels can use.
+public struct ChatRelay: Identifiable, Equatable, Sendable {
+    var raw: JSONValue
+
+    public var address: String { raw["address", default: ""] }
+    public var id: String { address }
+    public var name: String { raw["relayProfile"]?["displayName"]?.string ?? host }
+    public var host: String { URL(string: address)?.host() ?? address }
+    public var isEnabled: Bool { raw["enabled", default: false] }
+    var isDeleted: Bool { raw["deleted", default: false] }
+    /// Nil until the core has saved it.
+    var savedID: Int64? { raw["chatRelayId"]?.int.map(Int64.init) }
+}
+
 /// `ServerOperator`: a company that runs preset servers.
 public struct ServerOperator: Identifiable, Equatable, Sendable {
     public enum Role: CaseIterable, Identifiable, Sendable {
@@ -106,6 +120,11 @@ public struct ServerList: Equatable, Sendable {
         /// Without the ones marked for deletion.
         public func servers(_ kind: ServerAddress.Kind) -> [ChatServer] {
             all(kind).filter { !$0.isDeleted }
+        }
+
+        /// They stay in the record as they came, because the core takes a missing one as deleted.
+        public var relays: [ChatRelay] {
+            (raw["chatRelays"]?.array ?? []).map(ChatRelay.init).filter { !$0.isDeleted }
         }
 
         fileprivate func all(_ kind: ServerAddress.Kind) -> [ChatServer] {

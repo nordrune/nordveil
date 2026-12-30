@@ -78,6 +78,10 @@ public struct Message: Identifiable, Equatable, Sendable {
     public var file: MessageFile?
     /// The small picture inside the message, encoded.
     public var preview: Data?
+    /// Seconds after which it disappears for everyone. Nil when it stays.
+    public var timer: Int?
+    /// Whether our server passed it on, so theirs never saw this device. Nil until it is sent.
+    public var isPrivatelyRouted: Bool?
 
     public init(
         id: Int64,
@@ -96,7 +100,9 @@ public struct Message: Identifiable, Equatable, Sendable {
         isShared: Bool = false,
         reactions: [Reaction] = [],
         file: MessageFile? = nil,
-        preview: Data? = nil
+        preview: Data? = nil,
+        timer: Int? = nil,
+        isPrivatelyRouted: Bool? = nil
     ) {
         self.id = id
         self.body = body
@@ -115,10 +121,17 @@ public struct Message: Identifiable, Equatable, Sendable {
         self.reactions = reactions
         self.file = file
         self.preview = preview
+        self.timer = timer
+        self.isPrivatelyRouted = isPrivatelyRouted
     }
 
     public var attachment: Attachment? {
         if case .attachment(let attachment, _) = body { attachment } else { nil }
+    }
+
+    /// A photo small enough to be kept in memory.
+    var opensAsPhoto: Bool {
+        attachment == .photo && file.map { $0.size <= MessageFile.photoLimit } == true
     }
 
     /// Text to copy or quote. Nil when there is nothing a person wrote.

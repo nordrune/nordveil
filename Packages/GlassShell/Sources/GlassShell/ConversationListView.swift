@@ -11,6 +11,7 @@
 
         var body: some View {
             List {
+                if model.queriedLink != nil { linkRow }
                 if !model.sections.requests.isEmpty {
                     Section {
                         ForEach(model.sections.requests) { chat in
@@ -33,11 +34,11 @@
                 }
             }
             .oledList()
-            .safeAreaBar(edge: .top) { if showsFilters { FilterBar(filter: $model.filter) } }
+            .safeAreaBar(edge: .top) { if showsFilters { FilterBar(model: model) } }
             .shellSoftTopEdge()
             .refreshable { await model.refresh() }
             .overlay { placeholder }
-            .searchable(text: $model.query, prompt: "Search")
+            .searchable(text: $model.query, prompt: "Search or paste a link")
             .toolbar { toolbar }
             .inlineTitle("Chats")
             .confirmationDialog(
@@ -55,6 +56,37 @@
             .onChange(of: model.gate.showsContent) { _, shown in
                 if !shown { removalID = nil }
             }
+            .task(id: model.gate.showsContent) {
+                while model.gate.showsContent, !Task.isCancelled {
+                    await model.refreshSubscriptions()
+                    try? await Task.sleep(for: .seconds(5))
+                }
+            }
+        }
+
+        private var linkRow: some View {
+            Button {
+                Task { await model.openQueriedLink() }
+            } label: {
+                HStack(spacing: Space.md) {
+                    Image(systemName: "link")
+                        .frame(width: Space.control, height: Space.control)
+                        .foregroundStyle(.tint)
+                        .background(.tint.opacity(GlassTint.bubble), in: .circle)
+                    VStack(alignment: .leading, spacing: Space.xxs) {
+                        Text("Connect").font(.headline).foregroundStyle(.tint)
+                        Text("Opens the link you pasted").font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: Space.sm)
+                    Image(systemName: "chevron.forward").foregroundStyle(.tertiary)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .accessibilityIdentifier("shell.connectLink")
         }
 
         private func row(_ chat: Conversation) -> some View {
@@ -62,7 +94,9 @@
                 model.select(chat.id)
             } label: {
                 ConversationRow(
+                    model: model,
                     conversation: chat,
+                    hidesMessage: !model.privacy.showsPreviews && chat.summaryQuotesMessage,
                     isSelected: metrics.allowsSplit && model.selection == chat.id,
                     isBusy: model.busy.contains(chat.id)
                 )
@@ -81,6 +115,7 @@
             .contextMenu {
                 unreadButton(chat)
                 muteButton(chat)
+                tagsButton(chat)
                 removeButton(chat)
             }
             .accessibilityIdentifier("shell.conversation.\(chat.id)")
@@ -105,6 +140,17 @@
                     systemImage: chat.isMuted ? "bell" : "bell.slash"
                 ) { model.toggleMute(chat) }
                 .accessibilityIdentifier("chat.mute.\(chat.id)")
+            }
+        }
+
+        /// The core keeps tags for contacts and groups only.
+        @ViewBuilder
+        private func tagsButton(_ chat: Conversation) -> some View {
+            switch chat.ref {
+            case .contact, .group:
+                Button("Tags", systemImage: "tag") { model.sheet = .tags(chat.id) }
+                    .accessibilityIdentifier("chat.tags.\(chat.id)")
+            case .pending, .request, .notes: EmptyView()
             }
         }
 
@@ -143,9 +189,15 @@
                     .accessibilityIdentifier("shell.settings")
             }
             ToolbarItem(placement: .primaryAction) {
+                ConnectionButton(model: model).disabled(model.stage != .ready)
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Menu("New", systemImage: "plus") {
                     Button("Connect", systemImage: "qrcode") { model.sheet = .connect }
                     Button("New group", systemImage: "person.2") { model.sheet = .newGroup }
+                    Button("New public channel", systemImage: "megaphone") {
+                        model.sheet = .newChannel
+                    }
                 }
                 .disabled(model.stage != .ready)
                 .accessibilityIdentifier("shell.new")
@@ -204,35 +256,57 @@
         }
     }
 
+    /// Whether messages arrive, at a glance. Opens what the servers do.
+    private struct ConnectionButton: View {
+        let model: ShellModel
+
+        var body: some View {
+            Button {
+                model.sheet = .servers
+            } label: {
+                Label("Servers", systemImage: symbol)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(health == .connected ? AnyShapeStyle(.tint) : style)
+            }
+            .accessibilityValue(health?.label ?? "")
+            .accessibilityIdentifier("shell.servers")
+        }
+
+        private var health: Subscriptions.Health? { model.subscriptions?.health }
+        private var style: AnyShapeStyle {
+            health == .partial ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary)
+        }
+        private var symbol: String {
+            health == .offline
+                ? "antenna.radiowaves.left.and.right.slash" : "antenna.radiowaves.left.and.right"
+        }
+    }
+
     private struct FilterBar: View {
         @Environment(\.layoutMetrics) private var metrics
-        @Binding var filter: ChatList.Filter
+        let model: ShellModel
 
         var body: some View {
             GlassEffectContainer(spacing: Space.sm) {
                 ScrollView(.horizontal) {
                     HStack(spacing: Space.sm) {
-                        ForEach(ChatList.Filter.allCases, id: \.self) { choice in
-                            Button {
-                                filter = choice
-                            } label: {
-                                Text(choice.title)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(
-                                        filter == choice
-                                            ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)
-                                    )
-                                    .lineLimit(1)
-                                    .padding(.horizontal, Space.md)
-                                    .padding(.vertical, Space.sm)
-                                    .shellGlassPill(isSelected: filter == choice)
-                                    .padding(.vertical, Space.xs)
-                                    .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(filter == choice ? .isSelected : [])
-                            .accessibilityIdentifier("filter.\(choice)")
+                        ForEach(ChatList.Filter.fixed, id: \.self) { choice in
+                            pill(choice).accessibilityIdentifier("filter.\(choice)")
                         }
+                        ForEach(model.tags) { tag in
+                            pill(.tag(tag.id))
+                                .privacySensitive()
+                                .accessibilityIdentifier("filter.tag.\(tag.id)")
+                        }
+                        Button {
+                            model.sheet = .tags(nil)
+                        } label: {
+                            shape(isSelected: false) {
+                                Label("Edit tags", systemImage: "tag").labelStyle(.iconOnly)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("filter.editTags")
                     }
                 }
                 .scrollIndicators(.hidden)
@@ -240,18 +314,53 @@
                 // List rows start this much further in than the gutter.
                 .contentMargins(.horizontal, metrics.gutter + Space.xs, for: .scrollContent)
             }
-            .sensoryFeedback(.selection, trigger: filter)
+            // A scroll view also draws beyond the safe area, which here is under the clock and the
+            // buttons of the side rail.
+            .clipped()
+            .sensoryFeedback(.selection, trigger: model.filter)
+        }
+
+        private func pill(_ choice: ChatList.Filter) -> some View {
+            let isSelected = model.filter == choice
+            return Button {
+                model.filter = choice
+            } label: {
+                shape(isSelected: isSelected) { Text(choice.title(among: model.tags)) }
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
+
+        private func shape(
+            isSelected: Bool, @ViewBuilder content: () -> some View
+        ) -> some View {
+            content()
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                .lineLimit(1)
+                .padding(.horizontal, Space.md)
+                .padding(.vertical, Space.sm)
+                .shellGlassPill(isSelected: isSelected)
+                .padding(.vertical, Space.xs)
+                .contentShape(.rect)
         }
     }
 
     private struct ConversationRow: View, Equatable {
+        let model: ShellModel
         let conversation: Conversation
+        let hidesMessage: Bool
         let isSelected: Bool
         let isBusy: Bool
 
+        nonisolated static func == (left: ConversationRow, right: ConversationRow) -> Bool {
+            left.conversation == right.conversation && left.hidesMessage == right.hidesMessage
+                && left.isSelected == right.isSelected && left.isBusy == right.isBusy
+        }
+
         var body: some View {
             HStack(spacing: Space.md) {
-                Avatar(conversation: conversation)
+                Avatar(model: model, conversation: conversation)
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(conversation.name)
@@ -275,10 +384,16 @@
                         ActivityTime(date: conversation.lastActivity)
                     }
                     HStack(alignment: .firstTextBaseline) {
-                        Text(conversation.summary)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        Group {
+                            if hidesMessage {
+                                HiddenLine()
+                            } else {
+                                Text(conversation.summary)
+                            }
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                         Spacer(minLength: Space.sm)
                         if isBusy {
                             ProgressView().controlSize(.small)
@@ -304,6 +419,25 @@
         }
     }
 
+    /// Stands in for a message. It is always the same, so not even the length shows.
+    private struct HiddenLine: View {
+        var body: some View {
+            Text(verbatim: "Message")
+                .hidden()
+                .overlay(alignment: .leading) {
+                    HStack(spacing: Space.xs) {
+                        Capsule().frame(width: Space.control * 2)
+                        Capsule().frame(width: Space.control)
+                    }
+                    .frame(height: Space.sm)
+                    .fixedSize()
+                    .foregroundStyle(.quaternary)
+                }
+                .accessibilityElement()
+                .accessibilityLabel("Message hidden")
+        }
+    }
+
     private struct ActivityTime: View {
         let date: Date
 
@@ -316,6 +450,8 @@
                 }
             }
             .font(.caption)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
             .foregroundStyle(.secondary)
         }
     }
@@ -327,7 +463,7 @@
         var body: some View {
             VStack(alignment: .leading, spacing: Space.sm) {
                 HStack(spacing: Space.md) {
-                    Avatar(conversation: conversation)
+                    Avatar(model: model, conversation: conversation)
                     VStack(alignment: .leading, spacing: Space.xxs) {
                         Text(conversation.name).font(.headline).lineLimit(1)
                         Text(conversation.summary).font(.subheadline).foregroundStyle(.secondary)

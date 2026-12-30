@@ -94,6 +94,10 @@ public struct Conversation: Identifiable, Equatable, Sendable {
     public var isMarkedUnread: Bool
     public var canReact: Bool
     public var canSendFiles: Bool
+    public var image: ProfileImage?
+    public var tags: [ChatTag.ID]
+    /// The user compared the security code.
+    public var isVerified: Bool
 
     public init(
         ref: ConversationRef,
@@ -109,7 +113,10 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         settings: ChatSettings? = nil,
         isMarkedUnread: Bool = false,
         canReact: Bool = true,
-        canSendFiles: Bool = true
+        canSendFiles: Bool = true,
+        image: ProfileImage? = nil,
+        tags: [ChatTag.ID] = [],
+        isVerified: Bool = false
     ) {
         self.ref = ref
         self.name = name
@@ -125,12 +132,18 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         self.isMarkedUnread = isMarkedUnread
         self.canReact = canReact
         self.canSendFiles = canSendFiles
+        self.image = image
+        self.tags = tags
+        self.isVerified = isVerified
     }
 
     public var id: String { ref.id }
     public var canSend: Bool { status == .ready }
     public var isMuted: Bool { settings?.alerts == ChatSettings.Alerts.none }
     public var isUnread: Bool { unread > 0 || isMarkedUnread }
+    public var isChannel: Bool { group?.usesRelays == true }
+    /// An owner writes in the name of the channel. Everyone else writes as a member.
+    var sendsAsGroup: Bool { isChannel && group?.role == .owner }
 
     public var pendingRequest: Request? {
         if case .request(let request) = status { request } else { nil }
@@ -156,6 +169,14 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         case .closed(let reason): preview?.summary ?? reason
         case .ready, .readOnly:
             preview?.summary ?? (ref.isNotes ? "Only on this device" : "No messages yet")
+        }
+    }
+
+    /// Whether `summary` shows what someone wrote.
+    public var summaryQuotesMessage: Bool {
+        switch status {
+        case .request, .invite, .prepared, .unsentInvite: false
+        case .ready, .readOnly, .connecting, .closed: preview != nil
         }
     }
 
@@ -200,6 +221,8 @@ public struct GroupAccess: Equatable, Sendable {
     /// Name, description, and preferences. An admin is not enough.
     public var canEdit: Bool { isActive && role == .owner }
     public var canManageLink: Bool { isAdmin && !usesRelays }
+    /// The link of a channel is fixed. The owner can only give it away.
+    public var ownsChannel: Bool { isActive && usesRelays && role == .owner }
     /// Contacts know our real name, so the core refuses to bring them where we are incognito.
     public var canInvite: Bool { isAdmin && !usesRelays && !isIncognito }
 
@@ -231,10 +254,11 @@ public struct GroupMember: Identifiable, Equatable, Sendable {
     public let isInvited: Bool
     /// Blocked for everyone by an admin or moderator.
     public let isBlocked: Bool
+    public let image: ProfileImage?
 
     public init(
         id: Int64, name: String, role: GroupRole, contactID: Int64?, isCurrent: Bool,
-        isInvited: Bool, isBlocked: Bool = false
+        isInvited: Bool, isBlocked: Bool = false, image: ProfileImage? = nil
     ) {
         self.id = id
         self.name = name
@@ -243,6 +267,7 @@ public struct GroupMember: Identifiable, Equatable, Sendable {
         self.isCurrent = isCurrent
         self.isInvited = isInvited
         self.isBlocked = isBlocked
+        self.image = image
     }
 }
 
@@ -253,18 +278,23 @@ public enum ChatList {
         public let chats: [Conversation]
     }
 
-    public enum Filter: CaseIterable, Sendable {
+    public enum Filter: Hashable, Sendable {
         case all
         case unread
         case direct
         case groups
+        case tag(ChatTag.ID)
 
-        public var title: String {
+        /// The ones that are always there.
+        public static let fixed: [Filter] = [.all, .unread, .direct, .groups]
+
+        public func title(among tags: [ChatTag]) -> String {
             switch self {
             case .all: "All"
             case .unread: "Unread"
             case .direct: "Direct"
             case .groups: "Groups"
+            case .tag(let id): tags.first { $0.id == id }?.title ?? ""
             }
         }
 
@@ -274,6 +304,7 @@ public enum ChatList {
             case .unread: "No unread chats"
             case .direct: "No direct chats"
             case .groups: "No groups"
+            case .tag: "No chats with this tag"
             }
         }
 
@@ -283,13 +314,15 @@ public enum ChatList {
             case (.unread, _): chat.isUnread || chat.pendingRequest != nil
             case (.direct, .contact), (.direct, .pending), (.direct, .request): true
             case (.groups, .group): true
+            case (.tag(let id), _): chat.tags.contains(id)
             case (.direct, _), (.groups, _): false
             }
         }
     }
 
     public static func sections(
-        _ all: [Conversation], matching query: String, filter: Filter = .all
+        _ all: [Conversation], matching query: String, filter: Filter = .all,
+        searchesMessages: Bool = true
     ) -> Sections {
         let words = query.split(whereSeparator: \.isWhitespace)
         let shown = all.filter { chat in
@@ -297,13 +330,23 @@ public enum ChatList {
                 && words.allSatisfy { word in
                     chat.name.localizedStandardContains(word)
                         || chat.detail?.localizedStandardContains(word) == true
-                        || chat.preview?.summary.localizedStandardContains(word) == true
+                        || searchesMessages
+                            && chat.preview?.summary.localizedStandardContains(word) == true
                 }
         }
         return Sections(
             requests: shown.filter { $0.pendingRequest != nil },
             chats: shown.filter { $0.pendingRequest == nil }
         )
+    }
+
+    /// Everyone the user is connected to, by name.
+    public static func contacts(_ all: [Conversation], matching query: String) -> [Conversation] {
+        let direct = all.filter {
+            if case .contact = $0.ref { $0.status == .ready } else { false }
+        }
+        return sections(direct, matching: query, searchesMessages: false).chats
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     /// Why the list has nothing to show.

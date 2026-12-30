@@ -70,11 +70,15 @@
             switch sheet {
             case .connect: ConnectSheet(model: model)
             case .newGroup: NewGroupSheet(model: model)
+            case .newChannel: NewChannelSheet(model: model)
+            case .tags(let id): TagsSheet(model: model, chatID: id)
+            case .servers: ServersSheet(model: model)
             case .settings: SettingsSheet(model: model)
             case .contact(let id): ContactSheet(model: model, contactID: id)
             case .group(let id): GroupSheet(model: model, groupID: id)
             case .message(let id): MessageInfoSheet(model: model, messageID: id)
-            case .forward(let id): ForwardSheet(model: model, messageID: id)
+            case .forward(let ids): ForwardSheet(model: model, messageIDs: ids)
+            case .share(let id): ShareScreen(model: model, messageID: id)
             case .photo(let id): PhotoScreen(model: model, messageID: id)
             case .file(let id): FileScreen(model: model, messageID: id)
             }

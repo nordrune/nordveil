@@ -87,8 +87,8 @@ private func reply(network: NetworkConfig) throws -> Data {
 @Test func networkSettingsAreAppliedThenSaved() async throws {
     let (client, link) = try await started()
     try await client.set(try recordedNetwork())
-    let verbs = await link.sent.suffix(2).map { $0.prefix(9) }
-    #expect(verbs == ["/_network", "/_save ap"])
+    let verbs = await link.sent.suffix(3).map { $0.prefix(9) }
+    #expect(verbs == ["/_network", "/_get app", "/_save ap"])
     await link.answer("/_network", with: refusal)
     await #expect(throws: ChatFailure.self) { try await client.set(NetworkConfig()) }
     #expect(await link.sent.last?.hasPrefix("/_network") == true, "Refused settings are not saved")

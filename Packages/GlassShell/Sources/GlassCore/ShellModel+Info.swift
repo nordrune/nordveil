@@ -34,6 +34,22 @@ extension ShellModel {
         }
     }
 
+    /// Nil follows the profile. A shorter time deletes the older messages at once.
+    public func setRetention(_ seconds: Int?, for chat: Conversation) async {
+        await work("Could not change the setting") { generation in
+            try await self.current { try await self.backend.setRetention(seconds, for: chat.ref) }
+            self.receive(.stale(chat.ref))
+            try await self.readInfo(chat.ref, for: generation)
+        }
+    }
+
+    /// Closes the info sheet and looks for messages in the chat it was about.
+    public func beginSearch(in chat: Conversation) {
+        sheet = nil
+        select(chat.id)
+        beginSearch()
+    }
+
     // MARK: Contact
 
     public func loadContact(_ id: Int64) async {
@@ -133,12 +149,54 @@ extension ShellModel {
         await perform("Could not read the group") {
             try await self.readInfo(.group(id), for: generation)
             try await self.readMembers(id, for: generation)
-            if self.content.group?.access.canManageLink == true {
+            guard let access = self.content.group?.access else { return }
+            if access.canManageLink || access.ownsChannel {
                 self.content.groupLink = try await self.currentSheet {
                     try await self.backend.link(of: id)
                 }
             }
+            if access.ownsChannel {
+                self.content.relays = try await self.currentSheet {
+                    try await self.backend.relays(of: id)
+                }
+            }
         }
+    }
+
+    // MARK: Channel
+
+    public func createChannel(name: String) async {
+        await work("Could not create the channel") { generation in
+            let channel = try await self.current {
+                try await self.backend.createChannel(name: name)
+            }
+            self.upsert(channel.conversation)
+            try self.requireSheet(generation)
+            self.content.channel = channel
+        }
+    }
+
+    /// Reads the relays of a new channel until none of them is still connecting. The core tells
+    /// nobody when a relay fails.
+    public func followRelays(every interval: Duration = .seconds(2)) async {
+        while let channel = content.channel, case .group(let id) = channel.conversation.ref,
+            channel.relays.contains(where: { $0.state == .connecting })
+        {
+            do { try await Task.sleep(for: interval) } catch { return }
+            await perform(nil) {
+                // Assigning it through `?` would tell the views before the answer is there.
+                let relays = try await self.currentSheet {
+                    try await self.backend.relays(of: id)
+                }
+                self.content.channel?.relays = relays
+            }
+        }
+    }
+
+    public func openChannel() {
+        guard let channel = content.channel else { return }
+        sheet = nil
+        select(channel.conversation.id)
     }
 
     private func readMembers(_ id: Int64, for generation: Int) async throws {
@@ -152,6 +210,15 @@ extension ShellModel {
         let chat = try await current { try await self.backend.rename(group: id, names) }
         upsert(chat)
         try await readInfo(.group(id), for: generation)
+    }
+
+    public func setImage(_ read: (@Sendable () async throws -> Data)?, group id: Int64) async {
+        await work("Could not change the picture") { generation in
+            let image = try await self.profileImage(read)
+            let chat = try await self.current { try await self.backend.set(image, group: id) }
+            self.upsert(chat)
+            try await self.readInfo(.group(id), for: generation)
+        }
     }
 
     @discardableResult

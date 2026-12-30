@@ -26,7 +26,7 @@ extension ShellModel {
     @discardableResult
     public func react(_ emoji: String, to message: Message) -> Task<Void, Never>? {
         guard let chat = selected,
-            let current = thread?.messages.first(where: { $0.id == message.id }),
+            let current = self.message(message.id),
             MessageActions(for: current, in: chat).reactions.contains(emoji)
         else { return nil }
         let isOn = !current.reactions.contains { $0.emoji == emoji && $0.isMine }
@@ -46,16 +46,30 @@ extension ShellModel {
         return open.filter(\.ref.isNotes) + open.filter { !$0.ref.isNotes }
     }
 
-    /// Forwards from the open chat, then shows where it went.
-    public func forward(_ id: Message.ID, to target: Conversation) async {
-        guard let source = selected else { return }
-        await work("Message not forwarded") { generation in
+    /// Forwards from the open chat, then shows where it went. A message still names a file that the
+    /// user deleted from this device, and the core would send it without the file and say nothing.
+    public func forward(_ ids: [Message.ID], to target: Conversation) async {
+        guard let source = selected, !ids.isEmpty else { return }
+        let files = ids.compactMap { message($0)?.file?.source }
+        await work(ids.count == 1 ? "Message not forwarded" : "Messages not forwarded") {
+            generation in
+            if !files.isEmpty {
+                let areHere = try await self.current { try await self.backend.hasFiles(files) }
+                guard areHere else { throw ChatFailure.fileRemoved }
+            }
             let entries = try await self.current {
-                try await self.backend.forward([id], from: source.ref, to: target.ref)
+                try await self.backend.forward(
+                    ids, from: source.ref, to: target.ref, asGroup: target.sendsAsGroup)
             }
             entries.forEach { self.apply($0) }
+            if entries.count < ids.count {
+                self.alert = ShellAlert(
+                    title: "Not everything was forwarded",
+                    message: "\(entries.count) of \(ids.count) messages were sent.")
+            }
             try self.requireSheet(generation)
             self.sheet = nil
+            self.picked = nil
             self.select(target.id)
         }
     }

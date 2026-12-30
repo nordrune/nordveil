@@ -21,6 +21,8 @@ enum Fixture {
     static let messageLines = load("messages-v7.1.10")
     /// Photos and files, sent, received, and cancelled.
     static let fileLines = load("files-v7.1.10")
+    /// App settings, tags, retention, search, server counters, and a channel.
+    static let parityLines = load("parity-v7.1.10")
 
     private static func load(_ name: String) -> [Line] {
         let url = Bundle.module.url(
@@ -64,6 +66,10 @@ enum Fixture {
 
     static func file(_ prefix: String, last: Bool = false) -> Data {
         pick(fileLines, prefix, last)
+    }
+
+    static func parity(_ prefix: String, last: Bool = false) -> Data {
+        pick(parityLines, prefix, last)
     }
 
     private static func pick(_ lines: [Line], _ prefix: String, _ last: Bool) -> Data {

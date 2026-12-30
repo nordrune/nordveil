@@ -89,6 +89,9 @@ actor ScriptedLink: CoreLink {
     }
     func removeExport(_ file: URL) async {}
     func removeExports() async {}
+    func hasFiles(_ sources: [FileSource]) async throws -> Bool { true }
+    func fileUsage() async throws -> FileUsage { FileUsage(count: 0, bytes: 0) }
+    func removeAllFiles() async throws { await log("remove files") }
     func resizeImage(_ data: Data, limit: Int32) async throws -> Data { Self.png }
     func imageURI(_ data: Data, limit: Int32) async throws -> String {
         "data:image/jpg;base64,AAAA"

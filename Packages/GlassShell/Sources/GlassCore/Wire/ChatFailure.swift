@@ -31,6 +31,12 @@ public enum ChatFailure: Error, Equatable, Sendable {
     case fileGone
     case fileTooLarge
     case unreadableFile
+    /// The user deleted the files of this device. The message still names it.
+    case fileRemoved
+    /// No relay is on, and a channel needs one.
+    case noRelays
+    /// Names of the relays that did not take the channel.
+    case relaysRefused([String])
     case featureNotAllowed
     case tooManyReactions
     case network
@@ -68,6 +74,10 @@ public enum ChatFailure: Error, Equatable, Sendable {
         case .fileGone: "The sender deleted this file, or it has expired."
         case .fileTooLarge: "This file is too large. The limit is 1 GB."
         case .unreadableFile: "This file is damaged or has an unknown format."
+        case .fileRemoved: "This file is no longer on this device."
+        case .noRelays: "Turn on a server operator first. A channel needs its relays."
+        case .relaysRefused(let names):
+            "These relays did not accept the channel: \(names.formatted())."
         case .featureNotAllowed: "The settings of this chat do not allow this."
         case .tooManyReactions: "You can add up to three reactions to a message."
         case .network: "The server did not answer. Check your connection and try again."

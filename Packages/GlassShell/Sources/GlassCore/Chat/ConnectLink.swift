@@ -20,6 +20,22 @@ public struct ConnectLink: Equatable, Sendable {
     }
 }
 
+extension ConnectLink {
+    private static let kinds: Set = ["a", "c", "g", "i", "r"]
+
+    /// The link in a search field, where most web addresses are just words to look for. A short
+    /// link names its server, a one-letter kind, and a key after `#`.
+    public init?(searching text: String) {
+        self.init(text)
+        guard let url = URL(string: value), url.scheme?.lowercased() == "https" else { return }
+        let path = url.path().split(separator: "/")
+        let isShort =
+            path.count == 1 && Self.kinds.contains(String(path[0]))
+            && url.fragment()?.isEmpty == false
+        guard isShort || url.host()?.lowercased() == "simplex.chat" else { return nil }
+    }
+}
+
 /// What a link leads to, before anything is sent to the other side.
 public struct ConnectOffer: Equatable, Sendable {
     public enum Step: Equatable, Sendable {

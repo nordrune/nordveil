@@ -20,11 +20,13 @@ public struct ChatProfile: Identifiable, Equatable, Sendable {
     public var unread: Int
     public let preferences: ChatPreferences
     public let options: Set<Option>
+    public let image: ProfileImage?
 
     public init(
         userID: Int64, displayName: String, fullName: String = "", bio: String = "",
         isActive: Bool = true, isMuted: Bool = false, unread: Int = 0,
-        preferences: ChatPreferences = ChatPreferences(), options: Set<Option> = []
+        preferences: ChatPreferences = ChatPreferences(), options: Set<Option> = [],
+        image: ProfileImage? = nil
     ) {
         self.userID = userID
         self.displayName = displayName
@@ -35,6 +37,7 @@ public struct ChatProfile: Identifiable, Equatable, Sendable {
         self.unread = unread
         self.preferences = preferences
         self.options = options
+        self.image = image
     }
 
     public var id: Int64 { userID }

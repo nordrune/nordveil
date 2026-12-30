@@ -28,6 +28,9 @@ public protocol CoreLink: Sendable {
     func exportFile(_ source: FileSource, name: String) async throws -> URL
     func removeExport(_ file: URL) async
     func removeExports() async
+    func hasFiles(_ sources: [FileSource]) async throws -> Bool
+    func fileUsage() async throws -> FileUsage
+    func removeAllFiles() async throws
     func resizeImage(_ data: Data, limit: Int32) async throws -> Data
     func imageURI(_ data: Data, limit: Int32) async throws -> String
 }
@@ -46,6 +49,9 @@ public actor ChatClient: ChatBackend {
     private var userID: Int64?
     private var isConfigured = false
     private var isNetworkRestored = false
+    /// What the core has to assume for the network until the user saves other settings.
+    private var networkFallback: JSONValue?
+    private var lastSettingsEdit: Task<Void, any Error>?
     /// The core is started. A stopped core must not be suspended, or it never starts again.
     private var isRunning = false
     private var starting: Task<Void, any Error>?
@@ -122,10 +128,40 @@ public actor ChatClient: ChatBackend {
         let current = try await ask(.network, NetworkReply.self).networkConfig
         var fallback = NetworkConfig(raw: current)
         fallback.reset()
-        let saved = try await ask(.networkSettings(default: fallback.raw), AppSettingsReply.self)
-            .appSettings.networkConfig
+        networkFallback = fallback.raw
+        guard let saved = try await appSettings()["networkConfig"] else {
+            throw ChatFailure.unreadableReply
+        }
         if saved != current { try await run(.setNetwork(saved)) }
         isNetworkRestored = true
+    }
+
+    /// Everything that is saved, with our defaults where nothing is.
+    private func appSettings() async throws -> JSONValue {
+        var defaults = PrivacyOptions.defaults
+        defaults["networkConfig"] = networkFallback
+        return try await ask(.appSettings(default: .object(defaults)), AppSettingsReply.self)
+            .appSettings
+    }
+
+    /// Changes some fields and keeps the others. The core replaces the whole record, so two changes
+    /// never overlap. Without our network defaults, saving would fix the core's own ones, which
+    /// never route privately.
+    func editAppSettings(_ change: @escaping @Sendable (inout JSONValue) -> Void) async throws {
+        guard networkFallback != nil else { throw ChatFailure.noActiveUser }
+        let previous = lastSettingsEdit
+        let edit = Task {
+            _ = await previous?.result
+            var settings = try await appSettings()
+            change(&settings)
+            try await run(.saveAppSettings(settings))
+        }
+        lastSettingsEdit = edit
+        try await edit.value
+    }
+
+    public func privacy() async throws -> PrivacyOptions {
+        PrivacyOptions(settings: try await appSettings())
     }
 
     /// Stops the core for the export, and starts it again whatever happens. Suspending waits for
@@ -211,8 +247,11 @@ public actor ChatClient: ChatBackend {
         try await ask(.chats(user: user()), ChatsReply.self).conversations
     }
 
-    public func page(of ref: ConversationRef, before cursor: Int64?) async throws -> MessagePage {
-        let command = WireCommand.chat(ref, before: cursor, count: Self.pageSize)
+    public func page(
+        of ref: ConversationRef, before cursor: Int64?, matching text: String?
+    ) async throws -> MessagePage {
+        let command = WireCommand.chat(
+            ref, before: cursor, count: Self.pageSize, matching: text)
         let chat = try await ask(command, ChatReply.self).chat
         guard let conversation = chat.conversation else { throw ChatFailure.notFound }
         return MessagePage(

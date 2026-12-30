@@ -20,12 +20,21 @@
 
         @ViewBuilder
         private var content: some View {
+            if let actions = model.pickedActions {
+                SelectionBar(model: model, actions: actions)
+            } else if model.search == nil {
+                status
+            }
+        }
+
+        @ViewBuilder
+        private var status: some View {
             switch conversation.status {
             case .ready:
                 ComposerView(model: model, conversation: conversation)
             case .request:
                 VStack(spacing: Space.sm) {
-                    status(conversation.summary)
+                    note(conversation.summary)
                     RequestButtons(model: model, conversation: conversation)
                 }
             case .prepared:
@@ -39,9 +48,12 @@
                     .shellGlassButton(prominent: true)
                     .disabled(model.busy.contains(conversation.id))
                     .accessibilityIdentifier("thread.sendInvite")
-            case .connecting: status("Connecting. You can write once they are online.")
-            case .readOnly: status("You can read this group but not write.")
-            case .closed(let reason): status(reason)
+            case .connecting: note("Connecting. You can write once they are online.")
+            case .readOnly:
+                note(
+                    "You can read this \(conversation.isChannel ? "channel" : "group") but not write."
+                )
+            case .closed(let reason): note(reason)
             case .invite: EmptyView()
             }
         }
@@ -60,7 +72,7 @@
                 .accessibilityIdentifier(id)
         }
 
-        private func status(_ text: String) -> some View {
+        private func note(_ text: String) -> some View {
             Text(text)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -68,8 +80,67 @@
         }
     }
 
+    /// Replaces the composer while messages are picked.
+    private struct SelectionBar: View {
+        let model: ShellModel
+        let actions: PickedActions
+        @State private var isDeleting = false
+
+        var body: some View {
+            HStack(spacing: Space.sm) {
+                button("Cancel selection", "xmark", id: "selection.cancel") { model.endPicking() }
+                Text("\(actions.count) selected")
+                    .font(.subheadline.monospacedDigit().weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("selection.count")
+                button("Forward", "arrowshape.turn.up.right", id: "selection.forward") {
+                    model.forwardPicked()
+                }
+                .disabled(!actions.canForward)
+                button("Delete", "trash", id: "selection.delete") { isDeleting = true }
+                    .foregroundStyle(.red)
+                    .disabled(actions.count == 0)
+            }
+            .padding(.horizontal, Space.sm)
+            .padding(.vertical, Space.xs)
+            .shellGlassSurface(in: .capsule)
+            // A dialog and no menu, because a menu over glass loses touches.
+            .question(
+                actions.count == 1 ? "Delete this message?" : "Delete \(actions.count) messages?",
+                isPresented: $isDeleting, model: model
+            ) {
+                Button("Delete for me", role: .destructive) {
+                    model.deletePicked(forEveryone: false)
+                }
+                if actions.canDeleteForEveryone {
+                    Button("Delete for everyone", role: .destructive) {
+                        model.deletePicked(forEveryone: true)
+                    }
+                }
+            }
+        }
+
+        private func button(
+            _ title: String, _ symbol: String, id: String, action: @escaping () -> Void
+        ) -> some View {
+            Button(action: action) {
+                Label(title, systemImage: symbol)
+                    .labelStyle(.iconOnly)
+                    .font(.headline)
+                    .frame(width: Space.touch, height: Space.touch)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(id)
+        }
+    }
+
     /// Owns the text while typing, so a keystroke redraws this bar and never the message list.
     private struct ComposerView: View {
+        @Environment(\.layoutMetrics) private var metrics
+        @Environment(\.dynamicTypeSize) private var textSize
         let model: ShellModel
         let conversation: Conversation
         @State private var text: String
@@ -104,7 +175,7 @@
                             }
                             if model.attachment != nil || model.isStaging { staged }
                             TextField("Message", text: $text, axis: .vertical)
-                                .lineLimit(1...6)
+                                .lineLimit(1...maxLines)
                                 .textFieldStyle(.plain)
                                 .focused($isFocused)
                                 .accessibilityIdentifier("composer.text")
@@ -152,6 +223,11 @@
                 guard case .success(let url) = result else { return }
                 Task { await model.attachFile(at: url) }
             }
+        }
+
+        /// Leaves room for the messages when the text is very large or the screen is low.
+        private var maxLines: Int {
+            textSize.isAccessibilitySize || metrics.posture == .compactLandscape ? 3 : 6
         }
 
         private var attachMenu: some View {
@@ -227,7 +303,7 @@
         }
     }
 
-    private struct CancelButton: View {
+    struct CancelButton: View {
         let title: String
         let action: () -> Void
 

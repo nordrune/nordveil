@@ -81,7 +81,7 @@ private func started(_ replies: [(String, Data)]) async throws -> (ChatClient, S
 
 @Test func pageCursorIncludesHiddenItems() async throws {
     let (client, _) = try await started([("/_get chat ", Fixture.reply("/_get chat @3", who: "B"))])
-    let page = try await client.page(of: .contact(3), before: nil)
+    let page = try await client.page(of: .contact(3), before: nil, matching: nil)
     #expect(page.cursor == 1)
     #expect(page.messages.first?.id != 1)
     #expect(!page.hasOlder)

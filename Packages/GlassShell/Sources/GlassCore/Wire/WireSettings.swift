@@ -10,16 +10,17 @@ struct ContactInfoReply: WireBody {
     let contact: WireContact
     let customUserProfile: WireProfile?
     let encryption: ContactDetails.Encryption
+    let route: ContactDetails.Route?
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: WireKey.self)
         user = try? fields.value("user")
         contact = try fields.value("contact")
         customUserProfile = try fields.optional("customUserProfile")
+        let stats: Stats? = try fields.optional("connectionStats_")
+        route = stats?.route
         encryption =
-            if let stats: Stats = try fields.optional("connectionStats_"),
-                stats.ratchetSyncSupported
-            {
+            if let stats, stats.ratchetSyncSupported {
                 switch stats.ratchetSyncState {
                 case "allowed", "required": .needsSync
                 case "started", "agreed": .syncing
@@ -33,6 +34,32 @@ struct ContactInfoReply: WireBody {
     private struct Stats: Decodable {
         let ratchetSyncState: String
         let ratchetSyncSupported: Bool
+        let route: ContactDetails.Route
+
+        init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: WireKey.self)
+            ratchetSyncState = try fields.value("ratchetSyncState")
+            ratchetSyncSupported = try fields.value("ratchetSyncSupported")
+            let state: ContactDetails.Route.State =
+                switch fields.has("subStatus") ? try fields.sum("subStatus").tag : "" {
+                case "active": .connected
+                case "pending": .connecting
+                case "removed": .failed
+                default: .unknown
+                }
+            route = ContactDetails.Route(
+                state: state, receiving: Self.hosts(fields, "rcvQueuesInfo", "rcvServer"),
+                sending: Self.hosts(fields, "sndQueuesInfo", "sndServer"))
+        }
+
+        /// More than one while the connection moves to another server.
+        private static func hosts(
+            _ fields: WireFields, _ queues: WireKey, _ server: String
+        ) -> [String] {
+            let records = (try? fields.value(queues, as: [JSONValue].self)) ?? []
+            return records.compactMap { $0[server]?.string }
+                .compactMap { ServerAddress($0)?.name }
+        }
     }
 
     func details(of profile: ChatProfile) -> ContactDetails {
@@ -44,7 +71,9 @@ struct ContactInfoReply: WireBody {
             isConnected: contact.conversation.status == .ready,
             isVerified: contact.connection?.isVerified ?? false, encryption: encryption,
             settings: contact.settings, preferences: contact.preferences,
-            defaults: profile.preferences)
+            defaults: profile.preferences, image: contact.conversation.image,
+            isQuantumResistant: contact.connection?.isQuantumResistant ?? false, route: route,
+            retention: contact.retention)
     }
 }
 
@@ -71,7 +100,8 @@ struct GroupInfoReply: WireBody {
                 bio: groupInfo.record["shortDescr", default: ""]),
             identity: groupInfo.access.isIncognito ? .incognito(name) : .profile(name),
             access: groupInfo.access, settings: groupInfo.settings,
-            preferences: groupInfo.preferences)
+            preferences: groupInfo.preferences, image: groupInfo.conversation.image,
+            retention: groupInfo.retention)
     }
 }
 
@@ -85,14 +115,15 @@ struct GroupLinkReply: WireBody {
     struct Link: Decodable {
         let connLinkContact: InviteLink
         let acceptMemberRole: String
+
+        var link: GroupLink {
+            GroupLink(
+                link: connLinkContact, role: GroupRole(rawValue: acceptMemberRole) ?? .member)
+        }
     }
     let groupLink: Link
 
-    var link: GroupLink {
-        GroupLink(
-            link: groupLink.connLinkContact,
-            role: GroupRole(rawValue: groupLink.acceptMemberRole) ?? .member)
-    }
+    var link: GroupLink { groupLink.link }
 }
 
 struct NetworkReply: WireBody {
@@ -100,12 +131,10 @@ struct NetworkReply: WireBody {
     let networkConfig: JSONValue
 }
 
+/// The whole record, because saving replaces all of it.
 struct AppSettingsReply: WireBody {
     static let tags: Set = ["appSettings"]
-    struct Settings: Decodable {
-        let networkConfig: JSONValue
-    }
-    let appSettings: Settings
+    let appSettings: JSONValue
 }
 
 struct OperatorsReply: WireBody {

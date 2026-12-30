@@ -35,7 +35,8 @@
                             .foregroundStyle(.secondary)
                     } else {
                         Section {
-                            ContactPicker(contacts: model.contacts, picked: $picked)
+                            ContactPicker(
+                                model: model, contacts: model.contacts, picked: $picked)
                         } header: {
                             Text(model.contacts.isEmpty ? "No contacts to invite yet" : "Invite")
                         }
@@ -80,9 +81,19 @@
             NavigationStack {
                 ScreenList(title: chat?.name ?? "Group") {
                     if let details = model.content.group {
+                        if let chat {
+                            InfoHeader(model: model, chat: chat, settings: details.settings)
+                        }
                         profile(details)
                         IdentitySection(identity: details.identity, title: "Members know you as")
                         thisGroup(details)
+                        if !model.content.relays.isEmpty {
+                            Section {
+                                RelayRows(relays: model.content.relays)
+                            } header: {
+                                Text("Relays")
+                            }
+                        }
                         members(details)
                         if details.access.canInvite, !candidates.isEmpty { invite }
                         leaving
@@ -109,9 +120,11 @@
                     Text(details.names.bio).foregroundStyle(.secondary)
                 }
                 if details.access.canEdit {
-                    NavigationLink("Edit name and description") {
+                    NavigationLink("Edit picture, name, and description") {
                         NamesForm(
-                            title: "Edit group", nameLabel: "Group name", bioLabel: "Description",
+                            title: details.access.usesRelays ? "Edit channel" : "Edit group",
+                            picture: PictureEditor(model: model, subject: .group(groupID)),
+                            nameLabel: "Name", bioLabel: "Description",
                             hasFullName: false, original: details.names
                         ) { try await model.rename(group: groupID, $0) }
                     }
@@ -134,9 +147,16 @@
                     GroupPreferencesScreen(model: model, groupID: groupID, details: details)
                 }
                 .accessibilityIdentifier("group.preferences")
-                if details.access.canManageLink {
+                if let chat {
+                    RetentionPicker(model: model, current: details.retention, isForChat: true) {
+                        await model.setRetention($0, for: chat)
+                    }
+                }
+                if details.access.canManageLink || details.access.ownsChannel {
                     NavigationLink {
-                        GroupLinkScreen(model: model, groupID: groupID)
+                        GroupLinkScreen(
+                            model: model, groupID: groupID,
+                            isFixed: details.access.ownsChannel)
                     } label: {
                         LabeledContent(
                             "Invite link", value: model.content.groupLink == nil ? "None" : "On")
@@ -144,7 +164,7 @@
                     .accessibilityIdentifier("group.link")
                 }
             } header: {
-                Text("This group")
+                Text(details.access.usesRelays ? "This channel" : "This group")
             }
         }
 
@@ -162,7 +182,7 @@
 
         private var invite: some View {
             Section {
-                ContactPicker(contacts: candidates, picked: $picked)
+                ContactPicker(model: model, contacts: candidates, picked: $picked)
                 Button("Invite \(picked.count)") {
                     let chosen = picked
                     picked = []
@@ -248,6 +268,7 @@
 
         var body: some View {
             HStack(spacing: Space.md) {
+                Avatar(model: model, name: member.name, image: member.image)
                 LabeledContent(member.name, value: status)
                 if hasActions {
                     Menu("Actions for \(member.name)", systemImage: "ellipsis") { actions }
@@ -324,6 +345,8 @@
     private struct GroupLinkScreen: View {
         let model: ShellModel
         let groupID: Int64
+        /// The link of a channel cannot be changed or taken back.
+        let isFixed: Bool
         @State private var isDeleting = false
 
         var body: some View {
@@ -331,24 +354,8 @@
                 VStack(spacing: Space.lg) {
                     if let link = model.content.groupLink {
                         LinkCard(link: link.link, caption: "Anyone with this link can join.")
-                        Picker("New members join as", selection: role(link.role)) {
-                            ForEach(GroupRole.forLink, id: \.self) {
-                                Text($0.rawValue.capitalized).tag($0)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .accessibilityIdentifier("groupLink.role")
-                        Text(
-                            link.role == .observer
-                                ? "New members can read but not write."
-                                : "New members can read and write."
-                        )
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        Button("Delete link", role: .destructive) { isDeleting = true }
-                            .shellGlassButton()
-                            .accessibilityIdentifier("groupLink.delete")
-                    } else {
+                        if !isFixed { settings(link) }
+                    } else if !isFixed {
                         Text("A link lets people join without an invitation from you.")
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -373,6 +380,26 @@
                     Task { await model.deleteLink(of: groupID) }
                 }
             }
+        }
+
+        @ViewBuilder
+        private func settings(_ link: GroupLink) -> some View {
+            Picker("New members join as", selection: role(link.role)) {
+                ForEach(GroupRole.forLink, id: \.self) {
+                    Text($0.rawValue.capitalized).tag($0)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("groupLink.role")
+            Text(
+                link.role == .observer
+                    ? "New members can read but not write." : "New members can read and write."
+            )
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            Button("Delete link", role: .destructive) { isDeleting = true }
+                .shellGlassButton()
+                .accessibilityIdentifier("groupLink.delete")
         }
 
         private func role(_ current: GroupRole) -> Binding<GroupRole> {

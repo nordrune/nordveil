@@ -17,6 +17,17 @@ extension ChatClient {
         try await editProfile { names.apply(to: &$0) }
     }
 
+    /// The core makes the picture again from the pixels, like a photo.
+    public func profileImage(from data: Data) async throws -> ProfileImage {
+        let uri = try await link.imageURI(data, limit: ProfileImage.characters)
+        guard let image = ProfileImage(uri) else { throw ChatFailure.unreadableFile }
+        return image
+    }
+
+    public func set(_ image: ProfileImage?) async throws {
+        try await editProfile { ProfileImage.set(image, in: &$0) }
+    }
+
     public func set(_ preferences: ChatPreferences) async throws {
         try await editProfile { preferences.apply(to: &$0) }
     }
@@ -127,6 +138,22 @@ extension ChatClient {
         try await editGroup(group) { names.apply(to: &$0.record) }
     }
 
+    public func set(_ image: ProfileImage?, group: Int64) async throws -> Conversation {
+        try await editGroup(group) { ProfileImage.set(image, in: &$0.record) }
+    }
+
+    public func createChannel(name: String) async throws -> NewChannel {
+        var random = SystemRandomNumberGenerator()
+        let relays = try await servers().pickRelays(using: &random)
+        guard !relays.isEmpty else { throw ChatFailure.noRelays }
+        let command = WireCommand.createChannel(user: try user(), name: name, relays: relays)
+        return try await ask(command, ChannelReply.self).channel.get()
+    }
+
+    public func relays(of channel: Int64) async throws -> [ChannelRelay] {
+        try await ask(.relays(group: channel), RelaysReply.self).groupRelays.map(\.relay)
+    }
+
     public func set(_ preferences: GroupPreferences, group: Int64) async throws {
         _ = try await editGroup(group) {
             preferences.apply(to: &$0.record, replacing: $0.preferences)
@@ -195,7 +222,7 @@ extension ChatClient {
     /// So they are applied first.
     public func set(_ network: NetworkConfig) async throws {
         try await run(.setNetwork(network.raw))
-        try await run(.saveNetworkSettings(network.raw))
+        try await editAppSettings { $0["networkConfig"] = network.raw }
     }
 
     public func reconnect() async throws { try await run(.reconnectServers) }
@@ -233,5 +260,60 @@ extension ChatClient {
 
     public func test(_ server: ServerAddress) async throws -> ServerTest {
         try await ask(.testServer(user: user(), server), ServerTestReply.self).result
+    }
+}
+
+// MARK: App settings and local data
+
+extension ChatClient {
+    public func set(_ privacy: PrivacyOptions) async throws {
+        try await editAppSettings { privacy.apply(to: &$0) }
+    }
+
+    public func retention() async throws -> Int {
+        try await ask(.retention(user: user()), RetentionReply.self).chatItemTTL ?? Retention.never
+    }
+
+    public func setRetention(_ seconds: Int) async throws {
+        try await run(.setRetention(user: user(), seconds))
+    }
+
+    public func setRetention(_ seconds: Int?, for ref: ConversationRef) async throws {
+        try await run(.setChatRetention(user: user(), ref, seconds))
+    }
+
+    public func subscriptions() async throws -> Subscriptions {
+        try await ask(.subscriptions(user: user()), SubscriptionsReply.self).subscriptions
+    }
+
+    public func serverStats() async throws -> ServerStats {
+        try await ask(.serverStats(user: user()), ServerStatsReply.self).stats
+    }
+
+    public func resetServerStats() async throws { try await run(.resetServerStats) }
+}
+
+// MARK: Tags
+
+extension ChatClient {
+    public func tags() async throws -> [ChatTag] {
+        try await ask(.tags(user: user()), TagsReply.self).userTags.map(\.tag)
+    }
+
+    public func createTag(_ draft: ChatTag.Draft) async throws -> [ChatTag] {
+        try await ask(.createTag(draft), TagsReply.self).userTags.map(\.tag)
+    }
+
+    public func updateTag(_ id: ChatTag.ID, _ draft: ChatTag.Draft) async throws {
+        try await run(.updateTag(id, draft))
+    }
+
+    public func deleteTag(_ id: ChatTag.ID) async throws { try await run(.deleteTag(id)) }
+    public func reorderTags(_ ids: [ChatTag.ID]) async throws { try await run(.reorderTags(ids)) }
+
+    public func setTags(
+        _ ids: [ChatTag.ID], for ref: ConversationRef
+    ) async throws -> [ChatTag.ID] {
+        try await ask(.setTags(ref, ids), TagsReply.self).chatTags ?? ids
     }
 }

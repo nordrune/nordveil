@@ -87,6 +87,22 @@ extension ShellModel {
         try await readProfiles(for: generation)
     }
 
+    /// `read` gets the bytes from the picker. Nil removes the picture.
+    public func setImage(_ read: (@Sendable () async throws -> Data)?) async {
+        await work("Could not change the picture") { generation in
+            let image = try await self.profileImage(read)
+            try await self.current { try await self.backend.set(image) }
+            try await self.readProfiles(for: generation)
+        }
+    }
+
+    func profileImage(
+        _ read: (@Sendable () async throws -> Data)?
+    ) async throws -> ProfileImage? {
+        guard let read else { return nil }
+        return try await current { try await self.backend.profileImage(from: read()) }
+    }
+
     @discardableResult
     public func set(_ preferences: ChatPreferences) async -> Bool {
         await work("Could not save the preferences") { generation in

@@ -19,9 +19,13 @@
             NavigationStack {
                 ScreenList(title: chat?.name ?? "Contact") {
                     if let details = model.content.contact {
+                        if let chat {
+                            InfoHeader(model: model, chat: chat, settings: details.settings)
+                        }
                         profile(details)
                         IdentitySection(identity: details.identity, title: "They know you as")
                         if details.isConnected { security(details) }
+                        servers(details)
                         thisChat(details)
                         maintenance(details)
                     }
@@ -67,20 +71,45 @@
                         "Security code", value: details.isVerified ? "Verified" : "Not verified")
                 }
                 .accessibilityIdentifier("contact.code")
+                LabeledContent(
+                    "End-to-end encryption",
+                    value: details.isQuantumResistant ? "Quantum resistant" : "Standard"
+                )
+                .accessibilityIdentifier("contact.encryption")
+            }
+        }
+
+        @ViewBuilder
+        private func servers(_ details: ContactDetails) -> some View {
+            if let route = details.route {
+                Section {
+                    LabeledContent("Network status") {
+                        HStack(spacing: Space.sm) {
+                            StatusDot(style: route.state.style)
+                            Text(route.state.label)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    .accessibilityIdentifier("contact.network")
+                    hosts("Receiving via", route.receiving)
+                    hosts("Sending via", route.sending)
+                } header: {
+                    Text("Servers")
+                }
+            }
+        }
+
+        @ViewBuilder
+        private func hosts(_ title: String, _ hosts: [String]) -> some View {
+            if !hosts.isEmpty {
+                LabeledContent(title) {
+                    Text(hosts.joined(separator: "\n")).textSelection(.enabled)
+                }
             }
         }
 
         private func thisChat(_ details: ContactDetails) -> some View {
             Section {
-                Toggle(
-                    "Mute",
-                    isOn: change(details.settings) {
-                        $0.alerts == .none
-                    } set: {
-                        $0.alerts = $1 ? .none : .all
-                    }
-                )
-                .accessibilityIdentifier("chat.mute")
                 Picker(
                     "Delivery receipts",
                     selection: change(details.settings) {
@@ -100,6 +129,11 @@
                             model: model, contactID: contactID, details: details)
                     }
                     .accessibilityIdentifier("contact.preferences")
+                }
+                if let chat {
+                    RetentionPicker(model: model, current: details.retention, isForChat: true) {
+                        await model.setRetention($0, for: chat)
+                    }
                 }
             } header: {
                 Text("This chat")
@@ -189,6 +223,26 @@
                     Task { await model.clear(chat) }
                 }
             case nil: EmptyView()
+            }
+        }
+    }
+
+    extension ContactDetails.Route.State {
+        fileprivate var label: String {
+            switch self {
+            case .connected: "Connected"
+            case .connecting: "Connecting"
+            case .failed: "Failed"
+            case .unknown: "Unknown"
+            }
+        }
+
+        fileprivate var style: AnyShapeStyle {
+            switch self {
+            case .connected: AnyShapeStyle(.green)
+            case .connecting: AnyShapeStyle(.orange)
+            case .failed: AnyShapeStyle(.red)
+            case .unknown: AnyShapeStyle(.tertiary)
             }
         }
     }

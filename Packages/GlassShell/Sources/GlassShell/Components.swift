@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #if canImport(SwiftUI)
     import GlassCore
+    import PhotosUI
     import SwiftUI
     import UniformTypeIdentifiers
 
@@ -181,6 +182,8 @@
     struct NamesForm: View {
         @Environment(\.dismiss) private var dismiss
         let title: String
+        /// Saves on its own, apart from the names.
+        let picture: PictureEditor?
         let nameLabel: String
         let bioLabel: String?
         let hasFullName: Bool
@@ -191,11 +194,13 @@
         @State private var isSaving = false
 
         init(
-            title: String, nameLabel: String = "Display name", bioLabel: String? = "Short bio",
+            title: String, picture: PictureEditor? = nil, nameLabel: String = "Display name",
+            bioLabel: String? = "Short bio",
             hasFullName: Bool = true, original: ProfileNames = ProfileNames(displayName: ""),
             save: @escaping (ProfileNames) async throws -> Void
         ) {
             self.title = title
+            self.picture = picture
             self.nameLabel = nameLabel
             self.bioLabel = bioLabel
             self.hasFullName = hasFullName
@@ -206,6 +211,7 @@
 
         var body: some View {
             ScreenList(title: title) {
+                if let picture { picture }
                 Section {
                     TextField(nameLabel, text: $names.displayName)
                         .accessibilityIdentifier("names.displayName")
@@ -256,37 +262,228 @@
         }
     }
 
-    /// First letters on a quiet disc. Groups get a symbol instead.
+    /// A round picture. Without one, first letters or a symbol on a quiet disc.
     struct Avatar: View {
-        let conversation: Conversation
+        let model: ShellModel
+        let name: String
+        let image: ProfileImage?
+        var symbol: String?
+        var size = Space.control
 
         var body: some View {
             Circle()
                 .fill(.quaternary)
-                .frame(width: Space.control, height: Space.control)
                 .overlay {
-                    if let symbol {
-                        Image(systemName: symbol)
+                    if let image, let picture = model.avatar(for: image) {
+                        PictureImage(picture: picture).scaledToFill()
+                    } else if let symbol {
+                        Image(systemName: symbol).font(.system(size: size * Self.letters))
                     } else {
-                        Text(initials).font(.callout.weight(.semibold))
+                        Text(initials)
+                            .font(.system(size: size * Self.letters, weight: .semibold))
                     }
                 }
+                .clipShape(.circle)
+                .frame(width: size, height: size)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
+                .privacySensitive()
+                .task(id: image) {
+                    if let image { await model.loadAvatar(image) }
+                }
         }
 
-        private var symbol: String? {
-            switch conversation.ref {
-            case .group: "person.2.fill"
-            case .pending: "link"
-            case .notes: "note.text"
-            case .contact, .request: nil
+        /// Height of the letters as a part of the circle, which does not grow with the text size.
+        private static let letters = 0.4
+
+        private var initials: String {
+            name.split(separator: " ").prefix(2).compactMap(\.first)
+                .map(String.init).joined().uppercased()
+        }
+    }
+
+    extension Avatar {
+        init(model: ShellModel, conversation: Conversation, size: CGFloat = Space.control) {
+            let symbol: String? =
+                switch conversation.ref {
+                case .group: conversation.isChannel ? Symbols.channel : "person.2.fill"
+                case .pending: "link"
+                case .notes: "note.text"
+                case .contact, .request: nil
+                }
+            self.init(
+                model: model, name: conversation.name, image: conversation.image, symbol: symbol,
+                size: size)
+        }
+    }
+
+    /// Picks or removes the picture of the active profile or of the group in the open sheet.
+    struct PictureEditor: View {
+        enum Subject {
+            case profile
+            case group(Int64)
+        }
+
+        let model: ShellModel
+        let subject: Subject
+        @State private var item: PhotosPickerItem?
+
+        var body: some View {
+            Section {
+                HStack(spacing: Space.lg) {
+                    Avatar(
+                        model: model, name: name, image: image, symbol: symbol,
+                        size: AvatarSize.info)
+                    VStack(alignment: .leading, spacing: Space.sm) {
+                        PhotosPicker(
+                            image == nil ? "Choose a picture" : "Change picture", selection: $item,
+                            matching: .images, preferredItemEncoding: .compatible
+                        )
+                        .rowButton(prominent: false)
+                        .accessibilityIdentifier("picture.choose")
+                        if image != nil {
+                            Button("Remove", role: .destructive) { save(nil) }
+                                .rowButton(prominent: false)
+                                .accessibilityIdentifier("picture.remove")
+                        }
+                    }
+                    .buttonBorderShape(.capsule)
+                    if model.isWorking { ProgressView() }
+                }
+                .disabled(model.isWorking)
+            }
+            .onChange(of: item) { _, picked in
+                guard let picked else { return }
+                item = nil
+                save { try await PhotoReader.readSquare(picked) }
             }
         }
 
-        private var initials: String {
-            conversation.name.split(separator: " ").prefix(2).compactMap(\.first)
-                .map(String.init).joined().uppercased()
+        private func save(_ read: (@Sendable () async throws -> Data)?) {
+            Task {
+                switch subject {
+                case .profile: await model.setImage(read)
+                case .group(let id): await model.setImage(read, group: id)
+                }
+            }
+        }
+
+        private var name: String {
+            switch subject {
+            case .profile: model.profile?.displayName ?? ""
+            case .group: model.content.group?.names.displayName ?? ""
+            }
+        }
+
+        private var image: ProfileImage? {
+            switch subject {
+            case .profile: model.profile?.image
+            case .group: model.content.group?.image
+            }
+        }
+
+        private var symbol: String? {
+            if case .group = subject { "person.2.fill" } else { nil }
+        }
+    }
+
+    /// The picture and the two quick actions on top of an info sheet.
+    struct InfoHeader: View {
+        let model: ShellModel
+        let chat: Conversation
+        let settings: ChatSettings
+
+        var body: some View {
+            Section {
+                VStack(spacing: Space.md) {
+                    Avatar(model: model, conversation: chat, size: AvatarSize.info)
+                    HStack(spacing: Space.md) {
+                        Button("Search", systemImage: "magnifyingglass") {
+                            model.beginSearch(in: chat)
+                        }
+                        .accessibilityIdentifier("info.search")
+                        Button(
+                            isMuted ? "Unmute" : "Mute",
+                            systemImage: isMuted ? "bell" : "bell.slash"
+                        ) {
+                            var changed = settings
+                            changed.alerts = isMuted ? .all : .none
+                            Task { await model.set(changed, for: chat) }
+                        }
+                        .disabled(model.isWorking)
+                        .accessibilityIdentifier("info.mute")
+                    }
+                    .lineLimit(1)
+                    .rowButton(prominent: false)
+                    .buttonBorderShape(.capsule)
+                }
+                .frame(maxWidth: .infinity)
+                .listRowSeparator(.hidden)
+            }
+        }
+
+        private var isMuted: Bool { settings.alerts == .none }
+    }
+
+    /// How long messages stay on this device. Asks first when that deletes some at once.
+    struct RetentionPicker: View {
+        private struct Choice: Hashable {
+            /// Nil follows the profile.
+            let seconds: Int?
+        }
+
+        let model: ShellModel
+        let current: Int?
+        /// One chat can follow the profile. The profile itself has nothing to follow.
+        let isForChat: Bool
+        let save: (Int?) async -> Void
+        @State private var asked: Choice?
+
+        var body: some View {
+            Picker("Delete messages after", selection: selection) {
+                if isForChat { Text("Default").tag(Choice(seconds: nil)) }
+                ForEach(Retention.choices(including: current), id: \.self) {
+                    Text(Retention.label($0)).tag(Choice(seconds: $0))
+                }
+            }
+            .disabled(model.isWorking)
+            .accessibilityIdentifier("retention")
+            .question(title, isPresented: isAsking, model: model) {
+                Button("Delete older messages", role: .destructive) {
+                    guard let asked else { return }
+                    Task { await save(asked.seconds) }
+                }
+            }
+        }
+
+        private var selection: Binding<Choice> {
+            Binding {
+                Choice(seconds: current)
+            } set: { next in
+                if Retention.deletesNow(from: current, to: next.seconds) {
+                    asked = next
+                } else {
+                    Task { await save(next.seconds) }
+                }
+            }
+        }
+
+        private var isAsking: Binding<Bool> {
+            Binding {
+                asked != nil
+            } set: { shown in
+                if !shown { asked = nil }
+            }
+        }
+
+        private var title: String {
+            let place = isForChat ? "in this chat" : "in every chat without its own setting"
+            guard let seconds = asked?.seconds else {
+                return "Messages \(place) that are older than your default are deleted from this "
+                    + "device now."
+            }
+            return "Messages \(place) that are older than \(Retention.label(seconds)) are deleted "
+                + "from this device now."
         }
     }
 
@@ -303,6 +500,7 @@
 
     /// Checklist of contacts, shared by the new group and invite screens.
     struct ContactPicker: View {
+        let model: ShellModel
         let contacts: [Conversation]
         @Binding var picked: Set<Conversation.ID>
 
@@ -313,7 +511,7 @@
                     if isPicked { picked.remove(contact.id) } else { picked.insert(contact.id) }
                 } label: {
                     HStack(spacing: Space.md) {
-                        Avatar(conversation: contact)
+                        Avatar(model: model, conversation: contact)
                         Text(contact.name)
                         Spacer(minLength: Space.sm)
                         Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")

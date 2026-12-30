@@ -5,6 +5,7 @@
 
     #if os(iOS)
         import QuickLook
+        import UniformTypeIdentifiers
     #endif
 
     struct MessageInfoSheet: View {
@@ -34,6 +35,12 @@
                 }
                 if let delivery = info.message.delivery {
                     LabeledContent("Status", value: delivery.label)
+                }
+                if let isPrivate = info.message.isPrivatelyRouted {
+                    LabeledContent("Route", value: isPrivate ? "Private routing" : "Direct")
+                }
+                if let timer = info.message.timer {
+                    LabeledContent("Disappears after", value: MessageTimer.label(timer))
                 }
                 if let file = info.message.file { LabeledContent("File", value: file.detail) }
             }
@@ -77,17 +84,17 @@
 
     struct ForwardSheet: View {
         let model: ShellModel
-        let messageID: Message.ID
+        let messageIDs: [Message.ID]
         @State private var query = ""
 
         var body: some View {
             NavigationStack {
                 List(targets) { chat in
                     Button {
-                        Task { await model.forward(messageID, to: chat) }
+                        Task { await model.forward(messageIDs, to: chat) }
                     } label: {
                         HStack(spacing: Space.md) {
-                            Avatar(conversation: chat)
+                            Avatar(model: model, conversation: chat)
                             Text(chat.name).lineLimit(1)
                             Spacer(minLength: Space.sm)
                         }
@@ -115,8 +122,46 @@
         }
 
         private var targets: [Conversation] {
-            ChatList.sections(model.forwardTargets, matching: query).chats
+            ChatList.sections(
+                model.forwardTargets, matching: query,
+                searchesMessages: model.privacy.showsPreviews
+            ).chats
         }
+    }
+
+    /// The system's share sheet for the file of a message, as a child of our sheet, so the privacy
+    /// cover stays above it and the decrypted copy goes with it.
+    struct ShareScreen: View {
+        let model: ShellModel
+        let messageID: Message.ID
+
+        var body: some View {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                #if os(iOS)
+                    if let item {
+                        ActivityView(item: item) { model.sheet = nil }.ignoresSafeArea()
+                    }
+                #endif
+            }
+            .loading("Could not open the file", isReady: isReady) {
+                await model.loadShared(messageID)
+            }
+            .presentationDetents([.medium, .large])
+            .presentationBackground(.black)
+        }
+
+        private var isReady: Bool { model.content.photo != nil || model.content.file != nil }
+
+        #if os(iOS)
+            private var item: ActivityView.Item? {
+                if let photo = model.content.photo {
+                    .photo(photo.data, name: photo.name)
+                } else {
+                    model.content.file.map(ActivityView.Item.file)
+                }
+            }
+        #endif
     }
 
     struct PhotoScreen: View {
@@ -226,6 +271,55 @@
     }
 
     #if os(iOS)
+        private struct ActivityView: UIViewControllerRepresentable {
+            enum Item {
+                case photo(Data, name: String)
+                case file(URL)
+            }
+
+            let item: Item
+            let finish: @MainActor () -> Void
+
+            func makeUIViewController(context: Context) -> UIActivityViewController {
+                let controller =
+                    switch item {
+                    case .file(let url):
+                        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                    case .photo(let data, let name):
+                        UIActivityViewController(
+                            activityItemsConfiguration: Self.configuration(data, name: name))
+                    }
+                controller.completionWithItemsHandler = { [finish] _, _, _, _ in finish() }
+                return controller
+            }
+
+            func updateUIViewController(
+                _ controller: UIActivityViewController, context: Context
+            ) {}
+
+            private static func configuration(
+                _ data: Data, name: String
+            ) -> UIActivityItemsConfiguration {
+                let configuration = UIActivityItemsConfiguration(
+                    itemProviders: [provider(data, name: name)])
+                configuration.metadataProvider = { $0 == .title ? name : nil }
+                return configuration
+            }
+
+            /// Hands the photo over from memory, without a file of ours.
+            private static func provider(_ data: Data, name: String) -> NSItemProvider {
+                let provider = NSItemProvider()
+                provider.suggestedName = name
+                provider.registerDataRepresentation(
+                    for: data.starts(with: [0x89]) ? .png : .jpeg, visibility: .all
+                ) { completion in
+                    completion(data, nil)
+                    return nil
+                }
+                return provider
+            }
+        }
+
         /// The system's viewer as a child of our sheet, so the privacy cover stays above it.
         private struct FilePreview: UIViewControllerRepresentable {
             let file: URL

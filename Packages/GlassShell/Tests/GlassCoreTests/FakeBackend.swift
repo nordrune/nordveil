@@ -57,6 +57,11 @@ actor FakeBackend: ChatBackend {
     private var accepted: Conversation?
     private var updated: ChatEntry?
     private(set) var approvals: [Bool] = []
+    private var results: [String: MessagePage] = [:]
+    fileprivate(set) var options = PrivacyOptions()
+    fileprivate var labels: [ChatTag] = []
+    fileprivate var isMissingFiles = false
+    fileprivate var channelRelays: [ChannelRelay] = []
 
     init(
         conversations: [Conversation] = [],
@@ -83,6 +88,11 @@ actor FakeBackend: ChatBackend {
     func set(accepted: Conversation) { self.accepted = accepted }
     func add(profile: ChatProfile) { users.append(profile) }
     func set(contact: ContactDetails) { details = contact }
+    func set(results: MessagePage, for text: String) { self.results[text] = results }
+    func set(options: PrivacyOptions) { self.options = options }
+    func set(tags: [ChatTag]) { labels = tags }
+    func loseFiles() { isMissingFiles = true }
+    func set(relays: [ChannelRelay]) { channelRelays = relays }
 
     private func record(_ call: Call) async throws {
         calls.append(call)
@@ -119,7 +129,17 @@ actor FakeBackend: ChatBackend {
         return snapshot
     }
 
-    func page(of ref: ConversationRef, before cursor: Int64?) async throws -> MessagePage {
+    func page(
+        of ref: ConversationRef, before cursor: Int64?, matching text: String?
+    ) async throws -> MessagePage {
+        if let text {
+            let found = results[text]
+            try await record(.change("search \(ref.id) \(text)"))
+            return found
+                ?? MessagePage(
+                    conversation: Conversation(ref: ref, name: ""), messages: [], cursor: nil,
+                    hasOlder: false)
+        }
         try await record(.page(ref.id, cursor))
         return pages[cursor]
             ?? MessagePage(
@@ -128,8 +148,9 @@ actor FakeBackend: ChatBackend {
     }
 
     func send(
-        _ text: String, file: StagedFile?, to ref: ConversationRef, quoting: Int64?
+        _ text: String, file: StagedFile?, to ref: ConversationRef, asGroup: Bool, quoting: Int64?
     ) async throws -> [ChatEntry] {
+        if asGroup { calls.append(.change("as group")) }
         try await record(.send(text, ref.id, quoting))
         return sent
     }
@@ -144,8 +165,9 @@ actor FakeBackend: ChatBackend {
         return updated
     }
     func forward(
-        _ ids: [Int64], from source: ConversationRef, to target: ConversationRef
+        _ ids: [Int64], from source: ConversationRef, to target: ConversationRef, asGroup: Bool
     ) async throws -> [ChatEntry] {
+        if asGroup { calls.append(.change("as group")) }
         try await record(.change("forward \(ids) \(source.id) \(target.id)"))
         return sent
     }
@@ -186,13 +208,22 @@ actor FakeBackend: ChatBackend {
     }
     func removeExport(_ file: URL) async { try? await record(.removeExport) }
     func removeExports() async {}
+    func hasFiles(_ sources: [FileSource]) async throws -> Bool { !isMissingFiles }
+    func fileUsage() async throws -> FileUsage {
+        isMissingFiles ? FileUsage(count: 0, bytes: 0) : FileUsage(count: 2, bytes: 2_000)
+    }
+    func removeAllFiles() async throws {
+        try await record(.change("remove files"))
+        isMissingFiles = true
+    }
 
     func delete(
         _ ids: [Int64], in ref: ConversationRef, forEveryone: Bool
     ) async throws
         -> [MessageRemoval]
     {
-        ids.map { .gone(ref, id: $0) }
+        calls.append(.change("delete \(ids) \(forEveryone)"))
+        return ids.map { .gone(ref, id: $0) }
     }
 
     func markRead(_ ref: ConversationRef) async throws { try await record(.markRead(ref.id)) }
@@ -270,6 +301,18 @@ extension FakeBackend {
         try await record(.change("\(option) \(isOn)"))
     }
 
+    func profileImage(from data: Data) async throws -> ProfileImage {
+        try await read("image")
+        return ProfileImage("data:image/jpg;base64,\(data.base64EncodedString())")!
+    }
+    func set(_ image: ProfileImage?) async throws {
+        try await record(.change("image \(image == nil ? "none" : "new")"))
+        users = users.map {
+            $0.userID == activeID
+                ? ChatProfile(userID: $0.userID, displayName: $0.displayName, image: image) : $0
+        }
+    }
+
     private static let address = ContactAddress(
         link: InviteLink(full: "f", short: "s"), settings: AddressSettings(), allowsIncognito: false
     )
@@ -340,6 +383,20 @@ extension FakeBackend {
         Conversation(ref: .group(group), name: names.displayName)
     }
     func set(_ preferences: GroupPreferences, group: Int64) async throws {}
+    func set(_ image: ProfileImage?, group: Int64) async throws -> Conversation {
+        try await record(.change("group image \(image == nil ? "none" : "new")"))
+        return Conversation(ref: .group(group), name: "Crew", image: image)
+    }
+    func createChannel(name: String) async throws -> NewChannel {
+        try await record(.change("channel \(name)"))
+        return NewChannel(
+            conversation: Conversation(ref: .group(8), name: name), link: Self.link(.observer),
+            relays: [ChannelRelay(id: 1, name: "R", state: .connecting)])
+    }
+    func relays(of channel: Int64) async throws -> [ChannelRelay] {
+        try await read("relays")
+        return channelRelays
+    }
 
     private static func link(_ role: GroupRole) -> GroupLink {
         GroupLink(link: InviteLink(full: "f", short: "s"), role: role)
@@ -372,6 +429,52 @@ extension FakeBackend {
     func servers() async throws -> ServerList { ServerList() }
     func set(_ servers: ServerList) async throws { try await record(.change("servers")) }
     func test(_ server: ServerAddress) async throws -> ServerTest { .passed }
+}
+
+extension FakeBackend {
+    func subscriptions() async throws -> Subscriptions {
+        try await read("subscriptions")
+        return Subscriptions(active: 3, pending: 1, hasSession: true)
+    }
+    func serverStats() async throws -> ServerStats { throw ChatFailure.unreadableReply }
+    func resetServerStats() async throws { try await record(.change("reset stats")) }
+
+    func privacy() async throws -> PrivacyOptions {
+        try await read("privacy")
+        return options
+    }
+    func set(_ privacy: PrivacyOptions) async throws {
+        try await record(.change("privacy"))
+        options = privacy
+    }
+    func retention() async throws -> Int { 0 }
+    func setRetention(_ seconds: Int) async throws {
+        try await record(.change("retention \(seconds)"))
+    }
+    func setRetention(_ seconds: Int?, for ref: ConversationRef) async throws {
+        try await record(.change("retention \(ref.id) \(seconds.map(String.init) ?? "default")"))
+    }
+
+    func tags() async throws -> [ChatTag] {
+        try await read("tags")
+        return labels
+    }
+    func createTag(_ draft: ChatTag.Draft) async throws -> [ChatTag] {
+        try await record(.change("create tag \(draft.text)"))
+        labels.append(ChatTag(id: 9, emoji: draft.emoji, text: draft.text))
+        return labels
+    }
+    func updateTag(_ id: ChatTag.ID, _ draft: ChatTag.Draft) async throws {
+        try await record(.change("update tag \(id) \(draft.text)"))
+    }
+    func deleteTag(_ id: ChatTag.ID) async throws { try await record(.change("delete tag \(id)")) }
+    func reorderTags(_ ids: [ChatTag.ID]) async throws {
+        try await record(.change("reorder \(ids)"))
+    }
+    func setTags(_ ids: [ChatTag.ID], for ref: ConversationRef) async throws -> [ChatTag.ID] {
+        try await record(.change("tags \(ref.id) \(ids)"))
+        return ids
+    }
 }
 
 extension ShellModel {

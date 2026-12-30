@@ -51,7 +51,7 @@
                 if let offer = model.content.offer {
                     OfferCard(model: model, offer: offer)
                 } else {
-                    TextField("Paste a link", text: $text, axis: .vertical)
+                    TextField("Search contacts or paste a link", text: $text, axis: .vertical)
                         .lineLimit(1...4)
                         .textFieldStyle(.plain)
                         .verbatimInput()
@@ -91,8 +91,56 @@
                             .accessibilityIdentifier("connect.scan")
                         }
                     #endif
+                    ContactBook(model: model, contacts: model.contacts(matching: text))
                 }
             }
+        }
+    }
+
+    /// People the user already knows, one tap away from their chat.
+    private struct ContactBook: View {
+        let model: ShellModel
+        let contacts: [Conversation]
+
+        var body: some View {
+            if !contacts.isEmpty {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    Text("Your contacts")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, Space.sm)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(contacts) { row($0) }
+                }
+                .privacySensitive()
+            }
+        }
+
+        private func row(_ contact: Conversation) -> some View {
+            Button {
+                model.sheet = nil
+                model.select(contact.id)
+            } label: {
+                HStack(spacing: Space.md) {
+                    Avatar(model: model, conversation: contact)
+                    Text(contact.name).lineLimit(1)
+                    Spacer(minLength: Space.sm)
+                    if contact.isIncognito {
+                        Image(systemName: Symbols.incognito)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Incognito")
+                    }
+                    if contact.isVerified {
+                        Image(systemName: "checkmark.shield")
+                            .foregroundStyle(.tint)
+                            .accessibilityLabel("Verified")
+                    }
+                }
+                .padding(.vertical, Space.sm)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("connect.contact.\(contact.id)")
         }
     }
 

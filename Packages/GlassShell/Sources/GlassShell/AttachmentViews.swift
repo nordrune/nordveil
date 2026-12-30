@@ -27,10 +27,12 @@
         }
 
         private var label: String {
-            [attachment.label, message.file?.detail].compactMap(\.self).joined(separator: ", ")
+            [attachment.label, model.isBlurred(message) ? "blurred" : nil, message.file?.detail]
+                .compactMap(\.self).joined(separator: ", ")
         }
 
         private var hint: String {
+            if model.isBlurred(message) { return "Uncovers it" }
             guard let file = message.file else { return "" }
             return file.source != nil
                 ? "Opens it" : file.canReceive ? "Downloads it" : file.canCancel ? "Cancels it" : ""
@@ -48,10 +50,13 @@
                 .frame(maxWidth: PhotoSize.bubbleWidth, maxHeight: PhotoSize.bubbleHeight)
                 .overlay {
                     if let picture = model.picture(for: message.id) {
-                        PictureImage(picture: picture).scaledToFill()
+                        PictureImage(picture: picture)
+                            .scaledToFill()
+                            .blur(radius: isBlurred ? CGFloat(model.privacy.blurRadius) : 0)
                     }
                 }
                 .clipShape(.rect(cornerRadius: Radius.field))
+                .animation(.easeOut, value: isBlurred)
                 .overlay { badge }
                 .overlay(alignment: .bottomLeading) {
                     if let file = message.file, file.transfer != .done {
@@ -66,6 +71,8 @@
                 .contentShape(.rect)
         }
 
+        private var isBlurred: Bool { model.isBlurred(message) }
+
         /// Dark enough to read white symbols on any photo.
         private static let scrim = 0.6
 
@@ -75,7 +82,11 @@
 
         @ViewBuilder
         private var badge: some View {
-            if let file = message.file, file.source == nil {
+            if isBlurred {
+                Image(systemName: "eye")
+                    .frame(width: Space.control, height: Space.control)
+                    .background(.black.opacity(Self.scrim), in: .circle)
+            } else if let file = message.file, file.source == nil {
                 TransferSymbol(file: file, idle: attachment.symbol)
                     .background(.black.opacity(Self.scrim), in: .circle)
             } else if attachment == .video {

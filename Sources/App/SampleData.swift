@@ -22,20 +22,29 @@ actor SampleBackend: ChatBackend {
     private var groupLink: GroupLink?
     private var networkConfig = NetworkConfig()
     private var serverList = SampleBackend.sampleServers
+    private var options = PrivacyOptions()
+    private var keptSeconds = Retention.never
+    private var labels = [
+        ChatTag(id: 1, emoji: "🏔", text: "Trips"), ChatTag(id: 2, text: "Work"),
+    ]
 
     func start() async throws -> ChatProfile? { users.first { $0.userID == activeID } }
 
     func version() async throws -> String { throw Self.unavailable }
     func conversations() async throws -> [Conversation] { chats }
 
-    func page(of ref: ConversationRef, before cursor: Int64?) async throws -> MessagePage {
+    func page(
+        of ref: ConversationRef, before cursor: Int64?, matching text: String?
+    ) async throws -> MessagePage {
         guard let chat = chats.first(where: { $0.ref == ref }) else { throw ChatFailure.notFound }
-        return MessagePage(
-            conversation: chat, messages: Self.messages, cursor: nil, hasOlder: false)
+        let messages = Self.messages.filter {
+            text.map($0.summary.localizedCaseInsensitiveContains) ?? true
+        }
+        return MessagePage(conversation: chat, messages: messages, cursor: nil, hasOlder: false)
     }
 
     func send(
-        _ text: String, file: StagedFile?, to ref: ConversationRef, quoting: Int64?
+        _ text: String, file: StagedFile?, to ref: ConversationRef, asGroup: Bool, quoting: Int64?
     ) async throws -> [ChatEntry] {
         guard let chat = chats.first(where: { $0.ref == ref }) else { throw ChatFailure.notFound }
         nextID += 1
@@ -61,7 +70,7 @@ actor SampleBackend: ChatBackend {
         _ emoji: String, _ isOn: Bool, to id: Int64, in ref: ConversationRef
     ) async throws -> ChatEntry? { throw Self.unavailable }
     func forward(
-        _ ids: [Int64], from source: ConversationRef, to target: ConversationRef
+        _ ids: [Int64], from source: ConversationRef, to target: ConversationRef, asGroup: Bool
     ) async throws -> [ChatEntry] { throw Self.unavailable }
     func info(of id: Int64, in ref: ConversationRef) async throws -> MessageInfo {
         guard let message = Self.messages.first(where: { $0.id == id }) else {
@@ -150,6 +159,45 @@ extension SampleBackend {
     func export(_ source: FileSource, name: String) async throws -> URL { throw Self.unavailable }
     func removeExport(_ file: URL) async {}
     func removeExports() async {}
+    func hasFiles(_ sources: [FileSource]) async throws -> Bool { false }
+    func fileUsage() async throws -> FileUsage { FileUsage(count: 0, bytes: 0) }
+    func removeAllFiles() async throws {}
+}
+
+// MARK: Settings and tags
+
+extension SampleBackend {
+    func privacy() async throws -> PrivacyOptions { options }
+    func set(_ privacy: PrivacyOptions) async throws { options = privacy }
+    func retention() async throws -> Int { keptSeconds }
+    func setRetention(_ seconds: Int) async throws { keptSeconds = seconds }
+    func setRetention(_ seconds: Int?, for ref: ConversationRef) async throws {
+        throw Self.unavailable
+    }
+
+    func tags() async throws -> [ChatTag] { labels }
+    func createTag(_ draft: ChatTag.Draft) async throws -> [ChatTag] {
+        nextID += 1
+        labels.append(ChatTag(id: nextID, emoji: draft.emoji, text: draft.text))
+        return labels
+    }
+    func updateTag(_ id: ChatTag.ID, _ draft: ChatTag.Draft) async throws {
+        labels = labels.map {
+            $0.id == id ? ChatTag(id: id, emoji: draft.emoji, text: draft.text) : $0
+        }
+    }
+    func deleteTag(_ id: ChatTag.ID) async throws { labels.removeAll { $0.id == id } }
+    func reorderTags(_ ids: [ChatTag.ID]) async throws {
+        labels = ids.compactMap { id in labels.first { $0.id == id } }
+    }
+    func setTags(_ ids: [ChatTag.ID], for ref: ConversationRef) async throws -> [ChatTag.ID] {
+        chats = chats.map { chat in
+            var chat = chat
+            if chat.ref == ref { chat.tags = ids }
+            return chat
+        }
+        return ids
+    }
 }
 
 // MARK: Profiles
@@ -183,6 +231,8 @@ extension SampleBackend {
     func set(_ preferences: ChatPreferences) async throws {
         editActive { user($0, preferences: preferences) }
     }
+    func profileImage(from data: Data) async throws -> ProfileImage { throw Self.unavailable }
+    func set(_ image: ProfileImage?) async throws { throw Self.unavailable }
     func set(_ option: ChatProfile.Option, _ isOn: Bool) async throws {
         editActive {
             user($0, options: isOn ? $0.options.union([option]) : $0.options.subtracting([option]))
@@ -284,6 +334,11 @@ extension SampleBackend {
     func rename(group: Int64, _ names: ProfileNames) async throws -> Conversation {
         throw Self.unavailable
     }
+    func set(_ image: ProfileImage?, group: Int64) async throws -> Conversation {
+        throw Self.unavailable
+    }
+    func createChannel(name: String) async throws -> NewChannel { throw Self.unavailable }
+    func relays(of channel: Int64) async throws -> [ChannelRelay] { [] }
     func set(_ preferences: GroupPreferences, group: Int64) async throws {
         groupPreferences = preferences
     }
@@ -330,4 +385,9 @@ extension SampleBackend {
     func servers() async throws -> ServerList { serverList }
     func set(_ servers: ServerList) async throws { serverList = servers }
     func test(_ server: ServerAddress) async throws -> ServerTest { throw Self.unavailable }
+    func subscriptions() async throws -> Subscriptions {
+        Subscriptions(active: 3, pending: 1, hasSession: true)
+    }
+    func serverStats() async throws -> ServerStats { throw Self.unavailable }
+    func resetServerStats() async throws {}
 }

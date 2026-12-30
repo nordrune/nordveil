@@ -30,6 +30,8 @@ public struct MessageActions: Equatable, Sendable {
     public let canReply: Bool
     public let canEdit: Bool
     public let canForward: Bool
+    /// The file, or else the text.
+    public let canShareFile: Bool
     public let canDeleteForEveryone: Bool
     /// What a tap adds, or removes when it is there. Empty where reactions are off.
     public let reactions: [String]
@@ -43,6 +45,7 @@ public struct MessageActions: Equatable, Sendable {
         canEdit = isWritten && message.isEditable && chat.canSend
         // Without its file, the core forwards only the caption and does not say so.
         canForward = isWritten && (message.attachment == nil || message.file?.source != nil)
+        canShareFile = isWritten && message.file?.source != nil
         canDeleteForEveryone =
             isWritten && !isNote && message.isOutgoing && message.canDeleteForEveryone
         reactions =

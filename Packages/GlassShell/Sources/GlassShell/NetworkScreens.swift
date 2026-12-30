@@ -70,9 +70,37 @@
                             Text("Files")
                         }
                     }
+                    if let group = model.content.servers?.groups.first(where: {
+                        $0.id == operatorID
+                    }) {
+                        presets(
+                            "Message servers",
+                            group.servers(.smp).map { ($0.id, $0.name, $0.isEnabled) })
+                        presets(
+                            "File servers",
+                            group.servers(.xftp).map { ($0.id, $0.name, $0.isEnabled) })
+                        presets(
+                            "Channel relays",
+                            group.relays.map { ($0.id, "\($0.name)\n\($0.host)", $0.isEnabled) })
+                    }
                 }
             }
             .disabled(model.isWorking)
+        }
+
+        @ViewBuilder
+        private func presets(
+            _ title: String, _ servers: [(id: String, name: String, isOn: Bool)]
+        ) -> some View {
+            if !servers.isEmpty {
+                Section {
+                    ForEach(servers, id: \.id) {
+                        LabeledContent($0.name, value: $0.isOn ? "On" : "Off")
+                    }
+                } header: {
+                    Text(title)
+                }
+            }
         }
 
         private var current: ServerOperator? {
@@ -392,12 +420,22 @@
                     Text("Never").tag(NetworkConfig.RoutingFallback.prohibit)
                 }
                 .disabled(network.privateRouting == .never)
+                Toggle(
+                    "Show message status",
+                    isOn: Binding {
+                        model.showsRouting
+                    } set: { isOn in
+                        model.showsRouting = isOn
+                    }
+                )
+                .accessibilityIdentifier("network.showRouting")
             } header: {
                 Text("Private message routing")
             } footer: {
                 Text(
                     "Your own servers pass messages on, so the servers of your contacts never see "
-                        + "your IP address.")
+                        + "your IP address. Message status marks those messages with an arrow, until "
+                        + "the app ends.")
             }
         }
 

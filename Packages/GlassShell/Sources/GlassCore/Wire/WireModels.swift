@@ -19,6 +19,7 @@ struct WireProfile: Decodable {
     let shortDescr: String?
     let localAlias: String?
     let contactLink: String?
+    let image: String?
 
     var name: String {
         if let localAlias, !localAlias.isEmpty { localAlias } else { displayName }
@@ -52,7 +53,8 @@ struct WireUser: Decodable {
             isMuted: try !fields.value("showNtfs", as: Bool.self),
             preferences: ChatPreferences(raw: try fields.value("fullPreferences")),
             options: Set(
-                try options.filter { try fields.value($0.1, as: Bool.self) }.map(\.0)))
+                try options.filter { try fields.value($0.1, as: Bool.self) }.map(\.0)),
+            image: ProfileImage(names.image))
     }
 }
 
@@ -66,6 +68,8 @@ struct WireConnection: Decodable {
     let isDisabled: Bool
     let isIncognito: Bool
     let isVerified: Bool
+    /// Both directions use keys that a quantum computer cannot break.
+    let isQuantumResistant: Bool
 
     init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: WireKey.self)
@@ -77,6 +81,9 @@ struct WireConnection: Decodable {
         isDisabled = authErrors >= Self.authErrorLimit
         isIncognito = fields.has("customUserProfileId")
         isVerified = fields.has("connectionCode")
+        isQuantumResistant =
+            try fields.optional("pqSndEnabled") == true
+            && fields.optional("pqRcvEnabled") == true
     }
 
     var ref: ConversationRef { .pending(id) }
@@ -88,6 +95,7 @@ struct WireContact: Decodable {
     let profile: WireProfile
     let settings: ChatSettings
     let preferences: ChatPreferences
+    let retention: Int?
     /// False for people we only share a group with, deleted chats, and preset contact cards.
     let isListed: Bool
 
@@ -141,6 +149,7 @@ struct WireContact: Decodable {
         self.profile = profile
         settings = ChatSettings(raw: try fields.value("chatSettings"))
         preferences = ChatPreferences(raw: try fields.value("userPreferences"))
+        retention = try fields.optional("chatItemTTL")
         let merged: JSONValue? = try fields.optional("mergedPreferences")
         func allows(_ feature: ChatFeature) -> Bool {
             merged?[feature.rawValue]?["enabled"]?["forUser"]?.bool ?? true
@@ -150,7 +159,9 @@ struct WireContact: Decodable {
             lastActivity: fields.has("chatTs")
                 ? try fields.date("chatTs") : try fields.date("updatedAt"),
             isIncognito: connection?.isIncognito ?? false, settings: settings,
-            canReact: allows(.reactions), canSendFiles: allows(.files))
+            canReact: allows(.reactions), canSendFiles: allows(.files),
+            image: ProfileImage(profile.image), tags: try fields.optional("chatTags") ?? [],
+            isVerified: connection?.isVerified ?? false)
     }
 }
 
@@ -175,7 +186,8 @@ struct WireMember: Decodable {
         GroupMember(
             id: groupMemberId, name: memberProfile.name, role: role,
             contactID: memberContactId, isCurrent: Self.current.contains(memberStatus),
-            isInvited: memberStatus == "invited", isBlocked: blockedByAdmin)
+            isInvited: memberStatus == "invited", isBlocked: blockedByAdmin,
+            image: ProfileImage(memberProfile.image))
     }
 
     /// A role newer than this app gets no rights here.
@@ -191,6 +203,7 @@ struct WireGroup: Decodable {
     let membership: WireMember
     let settings: ChatSettings
     let preferences: GroupPreferences
+    let retention: Int?
     /// `groupProfile` as it came, because an edit sends the whole record back.
     let record: JSONValue
 
@@ -233,11 +246,14 @@ struct WireGroup: Decodable {
             isIncognito: membership.isIncognito, usesRelays: useRelays,
             mustLeaveBeforeDelete: membership.role != .owner
                 && WireMember.current.union(WireMember.pending).contains(memberStatus),
-            memberCount: try summary.value("currentMembers"))
+            // The relays of a channel are members too, and only the other count leaves them out.
+            memberCount: try summary.optional("publicMemberCount")
+                ?? summary.value("currentMembers"))
         self.membership = membership
         settings = ChatSettings(raw: try fields.value("chatSettings"))
         preferences = GroupPreferences(raw: try fields.value("fullGroupPreferences"))
         record = try fields.value("groupProfile")
+        retention = try fields.optional("chatItemTTL")
         conversation = Conversation(
             ref: .group(id),
             name: alias.isEmpty ? profile.displayName : alias,
@@ -247,7 +263,8 @@ struct WireGroup: Decodable {
                 ? try fields.date("chatTs") : try fields.date("updatedAt"),
             group: access, isIncognito: access.isIncognito, settings: settings,
             canReact: preferences.allows(.reactions, for: access.role),
-            canSendFiles: preferences.allows(.files, for: access.role))
+            canSendFiles: preferences.allows(.files, for: access.role),
+            image: ProfileImage(profile.image), tags: try fields.optional("chatTags") ?? [])
     }
 }
 
@@ -286,7 +303,8 @@ struct WireContactRequest: Decodable {
         let profile: WireProfile = try fields.value("profile")
         conversation = Conversation(
             ref: .request(id), name: profile.name, detail: profile.detail,
-            status: .request(.contact(id)), lastActivity: try fields.date("updatedAt"))
+            status: .request(.contact(id)), lastActivity: try fields.date("updatedAt"),
+            image: ProfileImage(profile.image))
     }
 }
 
@@ -378,8 +396,14 @@ struct WireItem: Decodable {
             isShared: meta.has("itemSharedMsgId"),
             reactions: reactions?.elements.map(\.reaction) ?? [],
             file: file,
-            preview: written?.image.flatMap(DataURI.contents)
+            preview: written?.image.flatMap(DataURI.contents),
+            timer: try meta.optional("itemTimed", as: Timed.self)?.ttl,
+            isPrivatelyRouted: try meta.optional("sentViaProxy")
         )
+    }
+
+    private struct Timed: Decodable {
+        let ttl: Int
     }
 
     private static func delivery(_ status: String) -> Message.Delivery? {

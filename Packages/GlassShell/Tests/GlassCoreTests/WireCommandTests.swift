@@ -145,9 +145,13 @@ private let server = ServerAddress("smp://key=@relay.example.org")!
     (.network, "/network"),
     (.setNetwork(.object(["smpPingCount": .integer(3)])), #"/_network {"smpPingCount":3}"#),
     (
-        .networkSettings(default: .object([:])), #"/_get app settings {"networkConfig":{}}"#
+        .appSettings(default: .object(["networkConfig": .object([:])])),
+        #"/_get app settings {"networkConfig":{}}"#
     ),
-    (.saveNetworkSettings(.object([:])), #"/_save app settings {"networkConfig":{}}"#),
+    (
+        .saveAppSettings(.object(["oneHandUI": .bool(true)])),
+        #"/_save app settings {"oneHandUI":true}"#
+    ),
     (.reconnectServers, "/reconnect"),
     (.operators, "/_operators"),
     (.setOperators(.array([])), "/_operators []"),
@@ -158,6 +162,46 @@ private let server = ServerAddress("smp://key=@relay.example.org")!
 ])
 func settingsCommandsFollowTheCoreGrammar(command: WireCommand, text: String) {
     #expect(command.text == text)
+}
+
+@Test(arguments: [
+    (
+        WireCommand.chat(.group(7), before: 40, count: 60, matching: "a b"),
+        "/_get chat #7 before=40 count=60 search=a b"
+    ),
+    (.chat(.notes(1), before: nil, count: 60, matching: "x"), "/_get chat *1 count=60 search=x"),
+    (
+        .forward(to: .group(2), from: .contact(3), ids: [4, 5], asGroup: true),
+        "/_forward #2 as_group=on @3 4,5 ttl=default"
+    ),
+    (.retention(user: 1), "/_ttl 1"),
+    (.setRetention(user: 1, 0), "/_ttl 1 0"),
+    (.setChatRetention(user: 1, .contact(3), 86_400), "/_ttl 1 @3 86400"),
+    (.setChatRetention(user: 1, .group(7), nil), "/_ttl 1 #7 default"),
+    (.tags(user: 1), "/_get tags 1"),
+    (.createTag(.init(emoji: "🏔", text: "A")), #"/_create tag {"emoji":"🏔","text":"A"}"#),
+    (.updateTag(2, .init(text: "B")), #"/_update tag 2 {"text":"B"}"#),
+    (.deleteTag(2), "/_delete tag 2"),
+    (.reorderTags([2, 1]), "/_reorder tags 2,1"),
+    (.setTags(.contact(3), [1, 2]), "/_tags @3 1,2"),
+    (.setTags(.contact(3), []), "/_tags @3"),
+    (
+        .createChannel(user: 1, name: "News", relays: [1, 2]),
+        #"/_public group 1 incognito=off 1,2 {"displayName":"News","fullName":"","#
+            + #""groupPreferences":{"history":{"enable":"on"},"support":{"enable":"off"}}}"#
+    ),
+    (.relays(group: 7), "/_get relays #7"),
+    (.subscriptions(user: 1), "/get subs total 1"),
+    (.serverStats(user: 1), "/get servers summary 1"),
+    (.resetServerStats, "/reset servers stats"),
+])
+func parityCommandsFollowTheCoreGrammar(command: WireCommand, text: String) {
+    #expect(command.text == text)
+}
+
+@Test func channelPostsAreSentAsTheGroup() {
+    let post = WireCommand.send(.group(7), text: "a", quoting: nil, asGroup: true).text
+    #expect(post.hasPrefix("/_send #7(as_group=on) live=off "))
 }
 
 @Test func profileNamesAreJSONEncoded() {

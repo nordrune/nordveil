@@ -13,11 +13,13 @@
                     if let profile = model.profile {
                         Section {
                             NavigationLink {
-                                NamesForm(title: "Edit profile", original: profile.names) {
-                                    try await model.rename($0)
-                                }
+                                NamesForm(
+                                    title: "Edit profile",
+                                    picture: PictureEditor(model: model, subject: .profile),
+                                    original: profile.names
+                                ) { try await model.rename($0) }
                             } label: {
-                                ProfileCard(profile: profile)
+                                ProfileCard(model: model, profile: profile)
                             }
                             .accessibilityIdentifier("settings.editProfile")
                             NavigationLink("Profiles") { ProfilesScreen(model: model) }
@@ -34,6 +36,8 @@
                             .accessibilityIdentifier("settings.preferences")
                             NavigationLink("Privacy and security") { PrivacyScreen(model: model) }
                                 .accessibilityIdentifier("settings.privacy")
+                            NavigationLink("Chat data") { ChatDataScreen(model: model) }
+                                .accessibilityIdentifier("settings.data")
                             NavigationLink("Network and servers") { NetworkScreen(model: model) }
                                 .accessibilityIdentifier("settings.network")
                         }
@@ -66,13 +70,17 @@
     }
 
     private struct ProfileCard: View {
+        let model: ShellModel
         let profile: ChatProfile
 
         var body: some View {
-            VStack(alignment: .leading, spacing: Space.xxs) {
-                Text(profile.displayName).font(.headline)
-                if !detail.isEmpty {
-                    Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            HStack(spacing: Space.md) {
+                Avatar(model: model, name: profile.displayName, image: profile.image)
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    Text(profile.displayName).font(.headline)
+                    if !detail.isEmpty {
+                        Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    }
                 }
             }
             .privacySensitive()
@@ -120,7 +128,7 @@
                     Task { await model.switchProfile(to: profile.userID) }
                 } label: {
                     HStack(spacing: Space.md) {
-                        ProfileCard(profile: profile)
+                        ProfileCard(model: model, profile: profile)
                         if profile.isMuted {
                             Image(systemName: "bell.slash")
                                 .foregroundStyle(.secondary)

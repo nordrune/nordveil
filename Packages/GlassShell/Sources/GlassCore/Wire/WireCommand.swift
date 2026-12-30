@@ -26,12 +26,16 @@ public enum WireCommand: Equatable, Sendable {
     case deleteUser(Int64)
 
     case chats(user: Int64)
-    case chat(ConversationRef, before: Int64?, count: Int)
-    case send(ConversationRef, text: String, quoting: Int64?, file: StagedFile? = nil)
+    /// `matching` is the rest of the command, whatever it contains.
+    case chat(ConversationRef, before: Int64?, count: Int, matching: String? = nil)
+    /// `asGroup` is how an owner writes in a channel. In any other chat the core refuses it.
+    case send(
+        ConversationRef, text: String, quoting: Int64?, file: StagedFile? = nil,
+        asGroup: Bool = false)
     case updateMessage(ConversationRef, id: Int64, text: String)
     case react(ConversationRef, id: Int64, emoji: String, Bool)
     case reactionMembers(user: Int64, group: Int64, id: Int64, emoji: String)
-    case forward(to: ConversationRef, from: ConversationRef, ids: [Int64])
+    case forward(to: ConversationRef, from: ConversationRef, ids: [Int64], asGroup: Bool = false)
     case messageInfo(ConversationRef, id: Int64)
     case receiveFile(Int64, approvesServers: Bool)
     case cancelFile(Int64)
@@ -41,6 +45,18 @@ public enum WireCommand: Equatable, Sendable {
     case deleteChat(ConversationRef)
     case clearChat(ConversationRef)
     case setChatSettings(ConversationRef, JSONValue)
+    case retention(user: Int64)
+    /// Seconds, or zero to keep everything.
+    case setRetention(user: Int64, Int)
+    /// Nil follows the profile.
+    case setChatRetention(user: Int64, ConversationRef, Int?)
+
+    case tags(user: Int64)
+    case createTag(ChatTag.Draft)
+    case updateTag(Int64, ChatTag.Draft)
+    case deleteTag(Int64)
+    case reorderTags([Int64])
+    case setTags(ConversationRef, [Int64])
 
     case acceptContact(request: Int64, incognito: Bool)
     case rejectContact(request: Int64)
@@ -69,6 +85,8 @@ public enum WireCommand: Equatable, Sendable {
     case syncContact(Int64, force: Bool)
 
     case createGroup(user: Int64, name: String, incognito: Bool)
+    case createChannel(user: Int64, name: String, relays: [Int64])
+    case relays(group: Int64)
     case groupInfo(Int64)
     case updateGroup(Int64, JSONValue)
     case groupLink(Int64)
@@ -88,8 +106,12 @@ public enum WireCommand: Equatable, Sendable {
     case network
     case setNetwork(JSONValue)
     /// The saved settings, or these where nothing was saved.
-    case networkSettings(default: JSONValue)
-    case saveNetworkSettings(JSONValue)
+    case appSettings(default: JSONValue)
+    /// Replaces the whole record, so it has to start from the saved one.
+    case saveAppSettings(JSONValue)
+    case subscriptions(user: Int64)
+    case serverStats(user: Int64)
+    case resetServerStats
     case reconnectServers
     case operators
     case setOperators(JSONValue)
@@ -130,13 +152,14 @@ public enum WireCommand: Equatable, Sendable {
         case .deleteUser(let user): "/_delete user \(user) del_smp=on"
 
         case .chats(let user): "/_get chats \(user) pcc=on"
-        case .chat(let ref, nil, let count): "/_get chat \(ref.id) count=\(count)"
-        case .chat(let ref, let before?, let count):
-            "/_get chat \(ref.id) before=\(before) count=\(count)"
-        case .send(let ref, let text, let quoting, let file):
+        case .chat(let ref, let before, let count, let text):
+            "/_get chat \(ref.id) " + (before.map { "before=\($0) " } ?? "") + "count=\(count)"
+                + (text.map { " search=\($0)" } ?? "")
+        case .send(let ref, let text, let quoting, let file, let asGroup):
             (ref.isNotes
                 ? "/_create \(ref.id) json "
-                : "/_send \(ref.id) live=off ttl=default sign=off json ")
+                : "/_send \(ref.id)\(asGroup ? "(as_group=on)" : "") "
+                    + "live=off ttl=default sign=off json ")
                 + Self.json([ComposedMessage(text: text, quoting: quoting, file: file)])
         case .updateMessage(let ref, let id, let text):
             "/_update item \(ref.id) \(id) live=off json "
@@ -145,8 +168,9 @@ public enum WireCommand: Equatable, Sendable {
             "/_reaction \(ref.id) \(id) \(Self.onOff(on)) \(Self.json(EmojiReaction(emoji: emoji)))"
         case .reactionMembers(let user, let group, let id, let emoji):
             "/_reaction members \(user) #\(group) \(id) \(Self.json(EmojiReaction(emoji: emoji)))"
-        case .forward(let target, let source, let ids):
-            "/_forward \(target.id) \(source.id) \(Self.list(ids)) ttl=default"
+        case .forward(let target, let source, let ids, let asGroup):
+            "/_forward \(target.id)\(asGroup ? " as_group=on" : "") \(source.id) "
+                + "\(Self.list(ids)) ttl=default"
         case .messageInfo(let ref, let id): "/_get item info \(ref.id) \(id)"
         case .receiveFile(let id, let approves):
             "/freceive \(id) approved_relays=\(Self.onOff(approves)) encrypt=on"
@@ -160,6 +184,18 @@ public enum WireCommand: Equatable, Sendable {
         case .clearChat(let ref): "/_clear chat \(ref.id)"
         case .setChatSettings(let ref, let settings):
             "/_settings \(ref.id) \(Self.json(settings))"
+        case .retention(let user): "/_ttl \(user)"
+        case .setRetention(let user, let seconds): "/_ttl \(user) \(seconds)"
+        case .setChatRetention(let user, let ref, let seconds):
+            "/_ttl \(user) \(ref.id) \(seconds.map(String.init) ?? "default")"
+
+        case .tags(let user): "/_get tags \(user)"
+        case .createTag(let draft): "/_create tag \(Self.json(draft))"
+        case .updateTag(let id, let draft): "/_update tag \(id) \(Self.json(draft))"
+        case .deleteTag(let id): "/_delete tag \(id)"
+        case .reorderTags(let ids): "/_reorder tags \(Self.list(ids))"
+        case .setTags(let ref, let ids):
+            ids.isEmpty ? "/_tags \(ref.id)" : "/_tags \(ref.id) \(Self.list(ids))"
 
         case .acceptContact(let request, let incognito):
             "/_accept \(Self.incognito(incognito)) \(request)"
@@ -205,6 +241,10 @@ public enum WireCommand: Equatable, Sendable {
         case .createGroup(let user, let name, let incognito):
             "/_group \(user) \(Self.incognito(incognito)) "
                 + Self.json(GroupProfile(displayName: name))
+        case .createChannel(let user, let name, let relays):
+            "/_public group \(user) \(Self.incognito(false)) \(Self.list(relays)) "
+                + Self.json(ChannelProfile(displayName: name))
+        case .relays(let group): "/_get relays #\(group)"
         case .groupInfo(let id): "/_info #\(id)"
         case .updateGroup(let id, let profile): "/_group_profile #\(id) \(Self.json(profile))"
         case .groupLink(let id): "/_get link #\(id)"
@@ -226,10 +266,11 @@ public enum WireCommand: Equatable, Sendable {
 
         case .network: "/network"
         case .setNetwork(let config): "/_network \(Self.json(config))"
-        case .networkSettings(let config):
-            "/_get app settings \(Self.json(JSONValue.object(["networkConfig": config])))"
-        case .saveNetworkSettings(let config):
-            "/_save app settings \(Self.json(JSONValue.object(["networkConfig": config])))"
+        case .appSettings(let defaults): "/_get app settings \(Self.json(defaults))"
+        case .saveAppSettings(let settings): "/_save app settings \(Self.json(settings))"
+        case .subscriptions(let user): "/get subs total \(user)"
+        case .serverStats(let user): "/get servers summary \(user)"
+        case .resetServerStats: "/reset servers stats"
         case .reconnectServers: "/reconnect"
         case .operators: "/_operators"
         case .setOperators(let operators): "/_operators \(Self.json(operators))"
@@ -320,6 +361,18 @@ private struct GroupProfile: Encodable {
     let fullName = ""
     /// Upstream's app also turns history on, so new members see recent messages.
     let groupPreferences = Preferences(history: .init(enable: "on"))
+}
+
+/// Like upstream's app: new subscribers see recent posts, and there is no chat with the admins.
+private struct ChannelProfile: Encodable {
+    struct Preferences: Encodable {
+        let history = ["enable": "on"]
+        let support = ["enable": "off"]
+    }
+
+    let displayName: String
+    let fullName = ""
+    let groupPreferences = Preferences()
 }
 
 private struct MessageContent: Encodable {

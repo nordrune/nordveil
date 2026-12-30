@@ -152,7 +152,8 @@ private func events(_ lines: [Fixture.Line], _ tag: String, who: String) -> [Cha
         let nothing = Data(#"{"result":{"newChatItems":{"chatItems":[]}}}"#.utf8)
         let client = ChatClient(link: ScriptedLink([("/_forward", nothing)]))
         await #expect(throws: ChatFailure.notPossibleNow) {
-            try await client.forward([1], from: .contact(3), to: .notes(1))
+            try await client.forward(
+                [1], from: .contact(3), to: .notes(1), asGroup: false)
         }
     }
 }

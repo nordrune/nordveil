@@ -18,11 +18,15 @@ public struct ChatThread: Equatable, Sendable {
     }
 
     mutating func upsert(_ message: Message) {
-        if let index = messages.lastIndex(where: { $0.id == message.id }) {
-            messages[index] = message.replacing(messages[index])
-        } else {
-            messages.append(message)
-        }
+        if !replace(message) { messages.append(message) }
+    }
+
+    /// False when the message is not here.
+    @discardableResult
+    mutating func replace(_ message: Message) -> Bool {
+        guard let index = messages.lastIndex(where: { $0.id == message.id }) else { return false }
+        messages[index] = message.replacing(messages[index])
+        return true
     }
 }
 
@@ -46,6 +50,12 @@ public struct SheetContent: Equatable, Sendable {
     public internal(set) var network: NetworkConfig?
     public internal(set) var operators: [ServerOperator] = []
     public internal(set) var servers: ServerList?
+    public internal(set) var channel: NewChannel?
+    public internal(set) var relays: [ChannelRelay] = []
+    public internal(set) var stats: ServerStats?
+    /// Seconds for the active profile, or zero to keep everything.
+    public internal(set) var retention: Int?
+    public internal(set) var usage: FileUsage?
     public internal(set) var archive: ArchiveExport?
     public internal(set) var message: MessageInfo?
     public internal(set) var photo: OpenPhoto?
@@ -72,8 +82,13 @@ public final class ShellModel {
         case settings
         case contact(Int64)
         case group(Int64)
+        case newChannel
+        /// Edits the tags, or picks the ones of a chat.
+        case tags(Conversation.ID?)
+        case servers
         case message(Message.ID)
-        case forward(Message.ID)
+        case forward([Message.ID])
+        case share(Message.ID)
         case photo(Message.ID)
         case file(Message.ID)
 
@@ -86,7 +101,23 @@ public final class ShellModel {
         didSet { filterList() }
     }
     public private(set) var sections = ChatList.Sections(requests: [], chats: [])
+    /// Tags of the active profile, in the user's order.
+    public internal(set) var tags: [ChatTag] = []
     public internal(set) var thread: ChatThread?
+    /// The search in the open chat. Nil while there is none.
+    public internal(set) var search: ThreadSearch?
+    /// Messages marked for one action. Nil while nothing is being picked.
+    public internal(set) var picked: Set<Message.ID>?
+    /// Blurred photos of the open chat that the user uncovered.
+    public internal(set) var revealed: Set<Message.ID> = []
+    public internal(set) var privacy = PrivacyOptions() {
+        didSet { if privacy.showsPreviews != oldValue.showsPreviews { filterList() } }
+    }
+    /// Nil until the core has answered.
+    public internal(set) var subscriptions: Subscriptions?
+    /// Shows on own messages whether they went through private routing. The core has no place to keep
+    /// this choice, so it lasts until the app ends.
+    public var showsRouting = false
     public internal(set) var selection: Conversation.ID?
     public private(set) var busy: Set<Conversation.ID> = []
     public internal(set) var gate: PrivacyGate
@@ -111,6 +142,9 @@ public final class ShellModel {
     /// A download that waits for the user's word.
     public var approval: FileApproval?
     var shelf = PictureShelf()
+    var avatars = AvatarShelf()
+    /// Photos that were asked for without a tap, so a repeated event does not ask again.
+    @ObservationIgnored private var acceptedPhotos: Set<MessageFile.ID> = []
 
     public internal(set) var content = SheetContent()
     public private(set) var isWorking = false
@@ -165,8 +199,12 @@ public final class ShellModel {
         self.waitForCore = waitForCore
     }
 
+    /// A connection link in the search field.
+    public var queriedLink: ConnectLink? { ConnectLink(searching: query) }
+
     public var gap: ChatList.Gap? {
-        ChatList.gap(in: conversations, showing: sections, query: query, filter: filter)
+        guard queriedLink == nil else { return nil }
+        return ChatList.gap(in: conversations, showing: sections, query: query, filter: filter)
     }
 
     public var selected: Conversation? {
@@ -227,6 +265,10 @@ public final class ShellModel {
         mustReadAgain = false
         isMarkingRead = false
         conversations = []
+        tags = []
+        avatars = AvatarShelf()
+        subscriptions = nil
+        acceptedPhotos = []
         query = ""
         filter = .all
         clearThread()
@@ -237,6 +279,9 @@ public final class ShellModel {
     /// Everything that belongs to the open chat.
     private func clearThread() {
         thread = nil
+        search = nil
+        picked = nil
+        revealed = []
         replyTarget = nil
         editTarget = nil
         approval = nil
@@ -265,6 +310,8 @@ public final class ShellModel {
             // A purge while waiting means the core is stopping again, so it must not be started.
             try await current { await self.waitForCore() }
             let profile = try await current { try await self.backend.start() }
+            // Before any chat is shown, because this says what of it may be seen.
+            privacy = try await current { try await self.backend.privacy() }
             listen()
             guard let profile else {
                 stage = .needsProfile
@@ -314,6 +361,8 @@ public final class ShellModel {
                 mustReadAgain = false
                 conversations = ChatList.sorted(
                     try await current { try await self.backend.conversations() })
+                // A list without its tags is still useful.
+                tags = try await current { try? await self.backend.tags() } ?? tags
             } while mustReadAgain
         } catch is CancellationError {
             throw CancellationError()
@@ -366,7 +415,10 @@ public final class ShellModel {
     private func apply(_ event: ChatEvent) {
         switch event {
         case .newMessages(let entries):
-            entries.forEach { apply($0) }
+            for entry in entries {
+                apply(entry)
+                if let message = entry.message { acceptPhoto(message) }
+            }
         case .updatedMessages(let entries):
             entries.forEach { apply($0) }
         case .removedMessages(let removals):
@@ -378,6 +430,21 @@ public final class ShellModel {
             Task { await refresh() }
         case .suspended, .other:
             break
+        }
+    }
+
+    /// Never approves servers, so a photo that would show the IP address waits for a tap.
+    private func acceptPhoto(_ message: Message) {
+        guard privacy.accepts(message), let file = message.file,
+            acceptedPhotos.insert(file.id).inserted
+        else { return }
+        Task {
+            await perform(nil) {
+                self.apply(
+                    try await self.current {
+                        try await self.backend.receive(file.id, approvesServers: false)
+                    })
+            }
         }
     }
 
@@ -400,6 +467,7 @@ public final class ShellModel {
             {
                 thread?.upsert(message)
             }
+            if search?.results.id == chat.id { search?.results.replace(message) }
         }
         store(chat)
         if isReading { markOpenThreadRead() }
@@ -412,7 +480,11 @@ public final class ShellModel {
             case .marked(let entry):
                 apply(entry)
             case .gone(let ref, let id):
-                if thread?.id == ref.id { thread?.messages.removeAll { $0.id == id } }
+                if thread?.id == ref.id {
+                    thread?.messages.removeAll { $0.id == id }
+                    search?.results.messages.removeAll { $0.id == id }
+                    picked?.remove(id)
+                }
                 if conversations.contains(where: { $0.id == ref.id && $0.preview?.id == id }) {
                     previewIsGone = true
                 }
@@ -446,13 +518,16 @@ public final class ShellModel {
     }
 
     private func filterList() {
-        sections = ChatList.sections(conversations, matching: query, filter: filter)
+        sections = ChatList.sections(
+            conversations, matching: query, filter: filter,
+            searchesMessages: privacy.showsPreviews)
     }
 
     // MARK: Thread
 
     public func select(_ id: Conversation.ID?) {
         guard id != selection else { return }
+        if !privacy.keepsDrafts, let selection { drafts[selection] = nil }
         selection = id
         clearThread()
         if let id { openThread(id) }
@@ -468,7 +543,7 @@ public final class ShellModel {
         Task {
             await perform("Could not open the chat") {
                 let page = try await self.current {
-                    try await self.backend.page(of: chat.ref, before: nil)
+                    try await self.backend.page(of: chat.ref, before: nil, matching: nil)
                 }
                 guard self.thread?.id == id else { return }
                 let known = Set(page.messages.map(\.id))
@@ -500,7 +575,7 @@ public final class ShellModel {
         return Task {
             await perform("Could not load older messages") {
                 let page = try await self.current {
-                    try await self.backend.page(of: chat.ref, before: cursor)
+                    try await self.backend.page(of: chat.ref, before: cursor, matching: nil)
                 }
                 guard self.thread?.id == chat.id, self.thread?.cursor == cursor else { return }
                 self.thread?.messages.insert(contentsOf: page.messages, at: 0)
@@ -541,7 +616,7 @@ public final class ShellModel {
 
     /// Returns false when the message was not sent, so the composer keeps its text.
     public func send(_ text: String) async -> Bool {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = privacy.outgoing(text.trimmingCharacters(in: .whitespacesAndNewlines))
         guard let chat = selected, chat.canSend, !isStaging else { return false }
         if let editTarget { return await save(text, as: editTarget, in: chat) }
         let file = attachment
@@ -552,7 +627,7 @@ public final class ShellModel {
         let succeeded = await perform("Message not sent") {
             let entries = try await self.current {
                 let entries = try await self.backend.send(
-                    text, file: file, to: chat.ref, quoting: quoted)
+                    text, file: file, to: chat.ref, asGroup: chat.sendsAsGroup, quoting: quoted)
                 isAccepted = true
                 return entries
             }
@@ -586,13 +661,12 @@ public final class ShellModel {
     }
 
     @discardableResult
-    public func delete(_ message: Message, forEveryone: Bool) -> Task<Void, Never>? {
-        guard let chat = selected else { return nil }
+    public func delete(_ ids: [Message.ID], forEveryone: Bool) -> Task<Void, Never>? {
+        guard let chat = selected, !ids.isEmpty else { return nil }
         return Task {
-            await perform("Message not deleted") {
+            await perform(ids.count == 1 ? "Message not deleted" : "Messages not deleted") {
                 let removals = try await self.current {
-                    try await self.backend.delete(
-                        [message.id], in: chat.ref, forEveryone: forEveryone)
+                    try await self.backend.delete(ids, in: chat.ref, forEveryone: forEveryone)
                 }
                 self.apply(removals)
             }

@@ -43,6 +43,20 @@ extension ShellModel {
         }
     }
 
+    /// Opens the link from the search field, so one tap leads to the choice of a name.
+    public func openQueriedLink() async {
+        guard let link = queriedLink else { return }
+        query = ""
+        sheet = .connect
+        await lookUp(link.value)
+    }
+
+    /// The people in the connect sheet. A pasted link hides them.
+    public func contacts(matching text: String) -> [Conversation] {
+        ConnectLink(searching: text) == nil
+            ? ChatList.contacts(conversations, matching: text) : []
+    }
+
     public func discardOffer() { content.offer = nil }
 
     /// Connects and opens the chat. A failed start can leave a prepared chat to retry from.

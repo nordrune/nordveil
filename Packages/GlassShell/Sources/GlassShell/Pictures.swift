@@ -54,10 +54,34 @@
             if data.starts(with: [0xFF, 0xD8]) || data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
                 return data
             }
+            guard let image = ImagePicture.thumbnail(data, pixels: ShellModel.screenPixels) else {
+                throw ChatFailure.unreadableFile
+            }
+            return try encoded(image, as: .jpeg)
+        }
+
+        /// The middle of a picked photo for a profile. Other apps stretch what is not square.
+        static func readSquare(_ item: PhotosPickerItem) async throws -> Data {
+            guard let data = try await item.loadTransferable(type: Data.self),
+                let image = ImagePicture.thumbnail(data, pixels: squareSource)
+            else { throw ChatFailure.unreadableFile }
+            let side = min(image.width, image.height)
+            let middle = CGRect(
+                x: (image.width - side) / 2, y: (image.height - side) / 2, width: side, height: side
+            )
+            guard let square = image.cropping(to: middle) else { throw ChatFailure.unreadableFile }
+            let isOpaque = [.none, .noneSkipFirst, .noneSkipLast].contains(square.alphaInfo)
+            return try encoded(square, as: isOpaque ? .jpeg : .png)
+        }
+
+        /// The core shrinks it further, to what fits into a profile.
+        private static let squareSource = 1_024
+
+        private static func encoded(_ image: CGImage, as type: UTType) throws -> Data {
             let result = NSMutableData()
-            guard let image = ImagePicture.thumbnail(data, pixels: ShellModel.screenPixels),
+            guard
                 let target = CGImageDestinationCreateWithData(
-                    result, UTType.jpeg.identifier as CFString, 1, nil)
+                    result, type.identifier as CFString, 1, nil)
             else { throw ChatFailure.unreadableFile }
             CGImageDestinationAddImage(target, image, nil)
             guard CGImageDestinationFinalize(target) else { throw ChatFailure.unreadableFile }

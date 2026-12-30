@@ -3,7 +3,7 @@ import Foundation
 
 /// Everything the shell asks of a chat engine.
 public protocol ChatBackend: MessageBackend, FileBackend, ProfileBackend, ContactBackend,
-    GroupBackend, NetworkBackend
+    GroupBackend, NetworkBackend, SettingsBackend, TagBackend
 {
     /// Changes the engine reports on its own, for every profile. One consumer.
     var events: AsyncStream<CoreEvent> { get }
@@ -29,16 +29,21 @@ public protocol ChatBackend: MessageBackend, FileBackend, ProfileBackend, Contac
 }
 
 public protocol MessageBackend: Sendable {
-    func page(of ref: ConversationRef, before cursor: Int64?) async throws -> MessagePage
+    /// With `text`, only the messages that contain it.
+    func page(
+        of ref: ConversationRef, before cursor: Int64?, matching text: String?
+    ) async throws -> MessagePage
+    /// `asGroup` writes in the name of a channel.
     func send(
-        _ text: String, file: StagedFile?, to ref: ConversationRef, quoting: Int64?
+        _ text: String, file: StagedFile?, to ref: ConversationRef, asGroup: Bool, quoting: Int64?
     ) async throws -> [ChatEntry]
     func update(_ id: Int64, in ref: ConversationRef, text: String) async throws -> ChatEntry?
     func react(
         _ emoji: String, _ isOn: Bool, to id: Int64, in ref: ConversationRef
     ) async throws -> ChatEntry?
+    /// Can return fewer messages than asked for, and throws when there are none.
     func forward(
-        _ ids: [Int64], from source: ConversationRef, to target: ConversationRef
+        _ ids: [Int64], from source: ConversationRef, to target: ConversationRef, asGroup: Bool
     ) async throws -> [ChatEntry]
     func info(of id: Int64, in ref: ConversationRef) async throws -> MessageInfo
     func delete(
@@ -65,6 +70,36 @@ public protocol FileBackend: Sendable {
     func export(_ source: FileSource, name: String) async throws -> URL
     func removeExport(_ file: URL) async
     func removeExports() async
+
+    /// False when one of them was deleted from this device, which the messages do not say.
+    func hasFiles(_ sources: [FileSource]) async throws -> Bool
+    /// The attachments of all profiles.
+    func fileUsage() async throws -> FileUsage
+    func removeAllFiles() async throws
+}
+
+/// The core's app settings, and how long messages stay on this device.
+public protocol SettingsBackend: Sendable {
+    /// Works without a profile.
+    func privacy() async throws -> PrivacyOptions
+    func set(_ privacy: PrivacyOptions) async throws
+
+    /// Seconds for the active profile, or zero to keep everything.
+    func retention() async throws -> Int
+    func setRetention(_ seconds: Int) async throws
+    /// Nil follows the profile.
+    func setRetention(_ seconds: Int?, for ref: ConversationRef) async throws
+}
+
+/// Tags of the active profile, in the user's order.
+public protocol TagBackend: Sendable {
+    func tags() async throws -> [ChatTag]
+    func createTag(_ draft: ChatTag.Draft) async throws -> [ChatTag]
+    func updateTag(_ id: ChatTag.ID, _ draft: ChatTag.Draft) async throws
+    func deleteTag(_ id: ChatTag.ID) async throws
+    func reorderTags(_ ids: [ChatTag.ID]) async throws
+    /// Returns the tags the chat has now.
+    func setTags(_ ids: [ChatTag.ID], for ref: ConversationRef) async throws -> [ChatTag.ID]
 }
 
 /// The user's own profiles, and the address of the active one.
@@ -77,6 +112,10 @@ public protocol ProfileBackend: Sendable {
     func deleteProfile(_ id: Int64) async throws
     func muteProfile(_ id: Int64, _ isMuted: Bool) async throws
     func rename(_ names: ProfileNames) async throws
+    /// Shrinks a picked picture to what a profile can hold.
+    func profileImage(from data: Data) async throws -> ProfileImage
+    /// Contacts get the new picture, or lose the old one.
+    func set(_ image: ProfileImage?) async throws
     /// Also tells every contact whose permissions change.
     func set(_ preferences: ChatPreferences) async throws
     func set(_ option: ChatProfile.Option, _ isOn: Bool) async throws
@@ -106,11 +145,15 @@ public protocol ContactBackend: Sendable {
 
 public protocol GroupBackend: Sendable {
     func createGroup(name: String, incognito: Bool) async throws -> Conversation
+    /// Returns before the relays are ready, so `relays` has to be read again.
+    func createChannel(name: String) async throws -> NewChannel
+    func relays(of channel: Int64) async throws -> [ChannelRelay]
     func group(_ id: Int64) async throws -> GroupDetails
     func members(of group: Int64) async throws -> [GroupMember]
     func invite(contact: Int64, to group: Int64) async throws
     func leave(group: Int64) async throws
     func rename(group: Int64, _ names: ProfileNames) async throws -> Conversation
+    func set(_ image: ProfileImage?, group: Int64) async throws -> Conversation
     func set(_ preferences: GroupPreferences, group: Int64) async throws
 
     func link(of group: Int64) async throws -> GroupLink?
@@ -133,4 +176,8 @@ public protocol NetworkBackend: Sendable {
     func servers() async throws -> ServerList
     func set(_ servers: ServerList) async throws
     func test(_ server: ServerAddress) async throws -> ServerTest
+
+    func subscriptions() async throws -> Subscriptions
+    func serverStats() async throws -> ServerStats
+    func resetServerStats() async throws
 }

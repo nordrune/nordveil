@@ -194,7 +194,8 @@ private struct Rig {
         #expect(await rig.model.settle { rig.model.stage == .ready })
         #expect(
             await rig.verbs(after: before + 2) == [
-                ScriptedLink.reopen, "/_app activate", "/u", "/_start main=on", "/_get chats",
+                ScriptedLink.reopen, "/_app activate", "/u", "/_start main=on", "/_get app",
+                "/_get chats", "/_get tags",
             ])
     }
 
@@ -245,7 +246,7 @@ private struct Rig {
         #expect(
             await rig.verbs(after: before) == [
                 "/_app suspend", ScriptedLink.reopen, "/_app activate", "/u", "/_start main=on",
-                "/_get chats",
+                "/_get app", "/_get chats", "/_get tags",
             ])
         #expect(rig.model.stage == .ready)
     }
@@ -274,7 +275,7 @@ private struct Rig {
         #expect(
             await rig.verbs(after: before) == [
                 "/_app suspend", ScriptedLink.close, ScriptedLink.reopen, "/_app activate", "/u",
-                "/_start main=on", "/_get chats",
+                "/_start main=on", "/_get app", "/_get chats", "/_get tags",
             ])
         #expect(rig.model.stage == .ready)
     }

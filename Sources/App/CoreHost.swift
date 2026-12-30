@@ -156,6 +156,18 @@ actor CoreHost: CoreLink {
         try? FileManager.default.removeItem(at: file)
     }
 
+    func hasFiles(_ sources: [FileSource]) throws -> Bool {
+        let storage = try CoreStorage.prepare()
+        return sources.allSatisfy { storage.file(named: $0.filePath).map(Self.exists) ?? false }
+    }
+
+    func fileUsage() throws -> FileUsage { try CoreStorage.prepare().files.usage() }
+    func removeAllFiles() throws { try CoreStorage.prepare().files.removeAll() }
+
+    private static func exists(_ file: URL) -> Bool {
+        FileManager.default.fileExists(atPath: file.path(percentEncoded: false))
+    }
+
     func readFile(_ source: FileSource) async throws -> Data {
         try await session.readFile(at: path(of: source), key: FileKey(source))
     }
@@ -183,6 +195,7 @@ actor CoreHost: CoreLink {
         guard let file = try CoreStorage.prepare().file(named: source.filePath) else {
             throw ChatFailure.unreadableFile
         }
+        guard Self.exists(file) else { throw ChatFailure.fileRemoved }
         return file.path(percentEncoded: false)
     }
 
