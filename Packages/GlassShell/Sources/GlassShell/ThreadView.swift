@@ -157,6 +157,7 @@
                             }
                         }
                     }
+                    ForEach(model.shownOutgoing) { OutgoingRow(model: model, message: $0) }
                 }
                 .frame(maxWidth: metrics.readableWidth)
                 .frame(maxWidth: .infinity)
@@ -179,6 +180,11 @@
             }
             .onChange(of: footerHeight) { keepEnd() }
             .onChange(of: model.shownThread?.rows.last?.id) { keepEnd() }
+            // Whoever sends something wants to see it.
+            .onChange(of: model.shownOutgoing.last?.id) { _, id in
+                if id != nil { followsEnd = true }
+                keepEnd()
+            }
             .onChange(of: model.shownThread?.isLoading) { keepEnd() }
             .overlay {
                 if let search = model.search, !search.text.isEmpty, !search.results.isLoading,

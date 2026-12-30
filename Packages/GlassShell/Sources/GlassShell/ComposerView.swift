@@ -151,7 +151,7 @@
         let model: ShellModel
         let conversation: Conversation
         @State private var text: String
-        @State private var isSending = false
+        @State private var isSaving = false
         @State private var isPickingPhoto = false
         @State private var isPickingFile = false
         @State private var picked: PhotosPickerItem?
@@ -216,6 +216,7 @@
                             guard
                                 let movie = try await item.loadTransferable(type: PickedMovie.self)
                             else { throw ChatFailure.unreadableFile }
+                            defer { Captures.remove(movie.file) }
                             return try await VideoReader.convert(movie.file, into: file)
                         }
                     } else {
@@ -269,7 +270,7 @@
             .controlSize(.large)
             .shellGlassButton(prominent: true)
             .disabled(
-                isEmpty || isSending || model.isStaging || model.recording == .starting
+                isEmpty || isSaving || model.recording == .starting
             )
             .keyboardShortcut(.return, modifiers: .command)
             .accessibilityIdentifier("composer.send")
@@ -277,7 +278,7 @@
 
         /// In the place of the send button, like in upstream's apps, while there is nothing to send.
         private var offersMicrophone: Bool {
-            isEmpty && model.recording == nil && model.editTarget == nil && !model.isStaging
+            isEmpty && model.recording == nil && model.editTarget == nil
         }
 
         private var microphone: some View {
@@ -290,7 +291,7 @@
             .buttonBorderShape(.circle)
             .controlSize(.large)
             .shellGlassButton()
-            .disabled(!conversation.canSendVoice || isSending)
+            .disabled(!conversation.canSendVoice)
             .accessibilityHint(
                 conversation.canSendVoice ? "" : "The settings of this chat do not allow it"
             )
@@ -317,7 +318,7 @@
             .buttonBorderShape(.circle)
             .controlSize(.large)
             .shellGlassButton()
-            .disabled(isSending || model.isStaging)
+            .disabled(model.isStaging)
             .accessibilityIdentifier("composer.attach")
         }
 
@@ -344,7 +345,6 @@
                 }
                 Spacer(minLength: Space.sm)
                 CancelButton(title: "Remove attachment") { model.discardAttachment() }
-                    .disabled(isSending)
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("composer.attachment")
@@ -368,18 +368,21 @@
             guard text.allSatisfy(\.isWhitespace), model.recording == nil else { return false }
             // A caption can be taken away, and a message cannot.
             if let target = model.editTarget { return target.attachment == nil }
-            return model.attachment == nil
+            return model.attachment == nil && !model.isStaging
         }
 
+        /// A message leaves at once, and `OutgoingRow` shows how far it is. An edit stays until the
+        /// core has taken it, and its end brings the draft back.
         private func send() {
-            let sending = text
-            let isEdit = model.editTarget != nil
-            isSending = true
+            guard model.editTarget != nil else {
+                if model.submit(text) != nil { text = "" }
+                return
+            }
+            let edited = text
+            isSaving = true
             Task {
-                if model.recording != nil { await model.finishRecording() }
-                // Ending an edit brings the draft back, so only a new message empties the field.
-                if await model.send(sending), !isEdit, text == sending { text = "" }
-                isSending = false
+                _ = await model.saveEdit(edited)
+                isSaving = false
             }
         }
     }

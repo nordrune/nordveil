@@ -209,8 +209,9 @@ actor CoreHost: CoreLink {
     }
 
     func removeExport(_ file: URL) async { await exports.remove(file) }
-    func removeExports() async {
+    func removeExports(keepsCaptures: Bool) async {
         await exports.removeAll()
+        guard !keepsCaptures else { return }
         await captures.removeAll()
         CoreStorage.removeTemporaryFiles(keepsOwn: true)
     }

@@ -13,6 +13,7 @@ extension ShellModel {
                 let isConfirmed = try await self.current { await self.authenticate() }
                 guard isConfirmed else { throw NotConfirmed() }
             }
+            try await self.current { await self.drainOutgoing() }
             self.discardAttachment()
             self.stopPlayback()
             self.isImporting = true

@@ -67,6 +67,16 @@ private final class Stops: Sendable {
     }
 }
 
+/// Messages that the user has sent and that have to reach the core before it stops.
+@MainActor
+public protocol OutgoingQueue: AnyObject {
+    var hasPendingSends: Bool { get }
+    /// Returns when the core has taken or refused all of them, or when its task is cancelled.
+    func drainOutgoing() async
+    /// The core stops without waiting. What is left goes on with the next load.
+    func pauseOutgoing()
+}
+
 /// Stops the core and closes its database for the background, and undoes both on return, in the
 /// order the app asked for them.
 @MainActor
@@ -76,15 +86,33 @@ public final class CoreActivity {
     private var lastCommand: Task<Int?, Never>?
     private var resumeCount = 0
     private let stops = Stops()
+    private var draining: Task<Void, Never>?
+    /// Set once, by whoever makes both.
+    public weak var outgoing: (any OutgoingQueue)?
 
     public init(client: ChatClient, latch: SuspensionLatch) {
         self.client = client
         self.latch = latch
     }
 
-    /// Lets sends finish. The task ends when the database is closed, or when the app is back.
+    /// Lets sends reach the core and leave this device. The task ends when the database is closed, or
+    /// when the app is back.
     @discardableResult
     public func suspend() -> Task<Void, Never> {
+        guard let outgoing, outgoing.hasPendingSends else { return suspendCore() }
+        let (resumes, stopCount) = (resumeCount, stops.count)
+        // Not in the queue of commands, because a resume must not wait for it.
+        let drain = Task { await outgoing.drainOutgoing() }
+        draining = drain
+        return Task {
+            await drain.value
+            guard resumes == resumeCount else { return }
+            guard stopCount == stops.count else { return await settled() }
+            await suspendCore().value
+        }
+    }
+
+    private func suspendCore() -> Task<Void, Never> {
         let resumes = resumeCount
         let command = enqueue { [client, latch] in
             let generation = await latch.willSuspend()
@@ -108,11 +136,15 @@ public final class CoreActivity {
     /// that is already under way is shared.
     @discardableResult
     public func stopNow() -> Task<Void, Never> {
+        outgoing?.pauseOutgoing()
         let stop = stops.begin { [client] in await client.stopNow() }
         enqueue {
             await stop.value
             return nil
         }
+        // After the stop has its place, so the task of `suspend` never ends before the database is
+        // closed.
+        draining?.cancel()
         return stop
     }
 
@@ -131,6 +163,7 @@ public final class CoreActivity {
 
     public func resume() {
         resumeCount += 1
+        draining?.cancel()
         enqueue { [client, latch, stops, count = stops.count] in
             await latch.willResume()
             try? await client.resume { stops.count == count }
@@ -142,6 +175,7 @@ public final class CoreActivity {
     /// receive for, or it failed.
     func wake() async -> Bool {
         resumeCount += 1
+        draining?.cancel()
         let isRunning = Mutex(false)
         _ = await enqueue { [client, latch, stops, count = stops.count] in
             await latch.willResume()

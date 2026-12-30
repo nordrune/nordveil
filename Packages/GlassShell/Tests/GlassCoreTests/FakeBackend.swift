@@ -10,7 +10,11 @@ final class Hold: Sendable {
     private let arrival = AsyncStream<Void>.makeStream()
     private let departure = AsyncStream<Void>.makeStream()
 
-    func reached() async { for await _ in arrival.stream { return } }
+    /// Goes on after a while when nothing arrives, so the test fails instead of hanging.
+    func reached() async {
+        arrival.continuation.finishAtDeadline()
+        for await _ in arrival.stream { return }
+    }
     func release() { departure.continuation.finish() }
 
     func pass() async {
@@ -57,6 +61,9 @@ actor FakeBackend: ChatBackend {
     private var accepted: Conversation?
     private var updated: ChatEntry?
     private(set) var approvals: [Bool] = []
+    enum Sweep { case exports, everything }
+    /// What purges deleted.
+    private(set) var sweeps: [Sweep] = []
     private var results: [String: MessagePage] = [:]
     fileprivate(set) var options = PrivacyOptions()
     fileprivate var labels: [ChatTag] = []
@@ -77,6 +84,14 @@ actor FakeBackend: ChatBackend {
         let hold = Hold()
         holds[call] = hold
         return hold
+    }
+
+    /// Waits for a call that the model makes on its own. False when it never comes.
+    func logged(_ call: Call) async -> Bool {
+        for _ in 0..<5_000 where !calls.contains(call) {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        return calls.contains(call)
     }
 
     func fail(_ call: Call, with failure: ChatFailure?) { failures[call] = failure }
@@ -227,7 +242,9 @@ actor FakeBackend: ChatBackend {
         return URL(filePath: "/tmp/\(name)")
     }
     func removeExport(_ file: URL) async { try? await record(.removeExport) }
-    func removeExports() async {}
+    func removeExports(keepsCaptures: Bool) async {
+        sweeps.append(keepsCaptures ? .exports : .everything)
+    }
     func hasFiles(_ sources: [FileSource]) async throws -> Bool { !isMissingFiles }
     func fileUsage() async throws -> FileUsage {
         isMissingFiles ? FileUsage(count: 0, bytes: 0) : FileUsage(count: 2, bytes: 2_000)
@@ -512,6 +529,14 @@ extension ShellModel {
             isCoreLinked: true, requiresAuthentication: requiresAuthentication, voice: voice,
             backend: backend, authenticate: authenticate, decode: decode,
             askForAlerts: askForAlerts)
+    }
+
+    /// The composer's button, and the answer of the core. A test that holds the answer uses `submit`.
+    func send(_ text: String) async -> Bool {
+        if editTarget != nil { return await saveEdit(text) }
+        guard let id = submit(text) else { return false }
+        _ = await settle { !outgoing.contains { $0.id == id && $0.failure == nil } }
+        return !outgoing.contains { $0.id == id }
     }
 
     /// Waits for work the model started on its own, and fails the test instead of hanging. Checks

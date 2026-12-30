@@ -59,6 +59,8 @@ struct NordveilApp: App {
             askForAlerts: notifications.requestPermission,
             waitForCore: { [activity] in await activity?.settled() }
         )
+        // What the user has sent reaches the core before it stops.
+        activity?.outgoing = model
         _model = State(initialValue: model)
         refreshTask =
             if let lifecycle, let refresh {

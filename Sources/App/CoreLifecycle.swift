@@ -3,8 +3,8 @@ import GlassCore
 import SwiftUI
 import UIKit
 
-/// Lets the core finish its sends and close its database when the app leaves the screen, and wakes
-/// it on return.
+/// Lets what the user has sent reach the core and leave this device, closes the database when the app
+/// leaves the screen, and wakes the core on return. `CoreActivity` has the order of the steps.
 @MainActor
 final class CoreLifecycle {
     private let activity: CoreActivity

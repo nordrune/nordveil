@@ -109,7 +109,7 @@ actor ScriptedLink: CoreLink {
         URL(filePath: "/tmp/\(name)")
     }
     func removeExport(_ file: URL) async {}
-    func removeExports() async {}
+    func removeExports(keepsCaptures: Bool) async {}
     func hasFiles(_ sources: [FileSource]) async throws -> Bool { true }
     func fileUsage() async throws -> FileUsage { FileUsage(count: 0, bytes: 0) }
     func removeAllFiles() async throws { await log("remove files") }

@@ -142,7 +142,9 @@ extension ChatClient {
     }
 
     public func removeExport(_ file: URL) async { await link.removeExport(file) }
-    public func removeExports() async { await link.removeExports() }
+    public func removeExports(keepsCaptures: Bool) async {
+        await link.removeExports(keepsCaptures: keepsCaptures)
+    }
 
     public func hasFiles(_ sources: [FileSource]) async throws -> Bool {
         try await link.hasFiles(sources)

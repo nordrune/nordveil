@@ -10,7 +10,7 @@ private let refusal = Data(
 
 /// Fails a wait that never ends instead of hanging the run.
 @MainActor
-private func finishes(_ work: Task<Void, Never>) async -> Bool {
+func finishes(_ work: Task<Void, Never>) async -> Bool {
     let (done, finish) = AsyncStream<Void>.makeStream()
     finish.finishAtDeadline()
     var isDone = false

@@ -10,6 +10,7 @@ extension ShellModel {
 
     /// Throws `ChatFailure`, which the form shows beside the field.
     public func createProfile(displayName: String, fullName: String) async throws {
+        try await current { await self.drainOutgoing() }
         let created = try await current {
             try await self.backend.createProfile(displayName: displayName, fullName: fullName)
         }
@@ -44,6 +45,8 @@ extension ShellModel {
         guard id != profile?.userID else { return }
         var next: ChatProfile?
         await work("Could not switch the profile") { _ in
+            // The core sends as the active profile.
+            try await self.current { await self.drainOutgoing() }
             next = try await self.current { try await self.backend.switchProfile(to: id) }
         }
         guard let next else { return }
@@ -56,6 +59,7 @@ extension ShellModel {
     public func deleteProfile(_ id: Int64) async {
         await work("Could not delete the profile") { generation in
             if id == self.profile?.userID {
+                try await self.current { await self.drainOutgoing() }
                 let others = try await self.current { try await self.backend.profiles() }
                     .filter { $0.userID != id }
                 guard let next = others.first else {
@@ -128,6 +132,8 @@ extension ShellModel {
             let isConfirmed = await self.authenticate()
             try self.requireArchive(request)
             guard isConfirmed else { throw NotConfirmed() }
+            // The core takes no messages meanwhile.
+            await self.drainOutgoing()
             try await self.startExport(for: request).value
         }
     }

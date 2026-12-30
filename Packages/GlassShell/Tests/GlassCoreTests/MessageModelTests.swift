@@ -166,18 +166,22 @@ private func opened(
         #expect(await !model.send(""), "Nothing is left to send")
     }
 
-    @Test func refusedFileStaysAndIsDeletedWhenDropped() async {
+    @Test func refusedFileStaysAndIsDeletedWhenDropped() async throws {
         let backend = FakeBackend()
         let model = await opened(backend)
         await model.attachFile(at: URL(filePath: "/tmp/a.pdf"))
         await backend.fail(.send("", "@1", nil), with: .featureNotAllowed)
         #expect(await !model.send(""))
-        #expect(model.attachment != nil)
-        let hold = await backend.hold(.discard("a.pdf"))
+        #expect(model.attachment == nil && model.alert?.title == "Message not sent")
         model.select("@2")
-        #expect(model.attachment == nil)
-        await hold.reached()
-        hold.release()
+        #expect(model.shownOutgoing.isEmpty)
+        model.select("@1")
+        let refused = try #require(model.shownOutgoing.first)
+        #expect(refused.failure == ChatFailure.featureNotAllowed.message && refused.canRetry)
+        #expect(await !backend.calls.contains(.discard("a.pdf")))
+        model.removeOutgoing(refused.id)
+        #expect(model.outgoing.isEmpty)
+        #expect(await backend.logged(.discard("a.pdf")))
     }
 
     @Test func photoThatIsReadyAfterAPurgeIsDeleted() async {
@@ -193,22 +197,6 @@ private func opened(
         await attach.value
         #expect(model.attachment == nil && model.alert == nil)
         #expect(await backend.calls.contains(.discard("IMG.jpg")))
-    }
-
-    @Test(arguments: [false, true])
-    func purgeWhileSendingDeletesOnlyARefusedFile(isRefused: Bool) async {
-        let backend = FakeBackend()
-        let model = await opened(backend)
-        await model.attachFile(at: URL(filePath: "/tmp/a.pdf"))
-        if isRefused { await backend.fail(.send("", "@1", nil), with: .network) }
-        let hold = await backend.hold(.send("", "@1", nil))
-        let send = Task { await model.send("") }
-        await hold.reached()
-        model.send(.phase(.background, at: now))
-        #expect(model.attachment == nil)
-        hold.release()
-        _ = await send.value
-        #expect(await backend.calls.contains(.discard("a.pdf")) == isRefused)
     }
 
     @Test func unknownServersNeedTheUsersWord() async {

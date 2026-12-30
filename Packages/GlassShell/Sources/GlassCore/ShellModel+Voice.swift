@@ -5,7 +5,7 @@ import Foundation
 
 extension ShellModel {
     /// Keeps the screen on, because leaving the app would end what is going on.
-    public var keepsScreenOn: Bool { isImporting || recording != nil }
+    public var keepsScreenOn: Bool { isImporting || isFilming || recording != nil }
 
     // MARK: Recording
 
@@ -42,16 +42,28 @@ extension ShellModel {
     /// Encrypts the recording and keeps it in the composer, where it can be played before it is
     /// sent.
     public func finishRecording() async {
-        guard let voice, let file = capture, case .active = recording else { return }
+        guard let sound = stopRecorder() else { return }
+        guard let job = voiceJob(sound) else { return await backend.removeCapture(sound.file) }
+        await stage(job, isVoice: true)
+    }
+
+    /// Nil when nothing is being recorded yet.
+    func stopRecorder() -> (file: URL, seconds: Double)? {
+        guard let voice, let file = capture, case .active = recording else { return nil }
         let seconds = voice.recorder.finish()
         (recording, capture) = (nil, nil)
-        guard seconds >= VoiceRecording.minimum, selected?.canSend == true, !isStaging else {
-            await backend.removeCapture(file)
-            return
-        }
-        await stage(isVoice: true) {
-            try await self.backend.stageVoice(at: file, seconds: max(1, Int(seconds.rounded())))
-        }
+        return (file, seconds)
+    }
+
+    /// Nil when it is not worth a message, or the chat takes none any more.
+    func voiceJob(_ sound: (file: URL, seconds: Double)) -> StagingJob? {
+        guard sound.seconds >= VoiceRecording.minimum, selected?.canSend == true, !isStaging
+        else { return nil }
+        let seconds = max(1, Int(sound.seconds.rounded()))
+        return StagingJob(
+            .voice(seconds: seconds), canRepeat: false,
+            cleanUp: { [backend] in await backend.removeCapture(sound.file) },
+            work: { _ in try await self.backend.stageVoice(at: sound.file, seconds: seconds) })
     }
 
     public func cancelRecording() {

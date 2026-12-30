@@ -65,12 +65,13 @@ Found by running v7.1.10. Check these again when the pin moves.
 
 The core encrypts every attachment with its own key, and this app only passes names, keys, and bytes. Those functions are not commands but C functions, so they go through `CoreTransport` like the rest.
 
-- **Send a photo:** the picker's bytes stay in memory. `chat_resize_image` makes a JPEG or PNG of at most 255 KB and `chat_resize_image_uri` the preview inside the message. Both start from the pixels, so location and camera data are gone. `chat_write_file` encrypts the photo into the core's `files` folder.
+- **Send a photo:** the bytes of the picker or the camera stay in memory and go to the core as they are. `chat_resize_image` turns them upright (Exif) and makes a JPEG or PNG of at most 255 KB and `chat_resize_image_uri` the preview inside the message. Both start from the pixels, so location and camera data are gone. `chat_write_file` encrypts the photo into the core's `files` folder.
 - **Send a file:** `chat_encrypt_file` reads the picked file and writes the encrypted one. The limit is 1 GB.
 - **Send a voice message:** `AVAudioRecorder` writes AAC in an `.m4a` (16 kHz, mono, 32 kbit/s, at most 5 minutes, like upstream) into a capture folder. `chat_encrypt_file` encrypts it as soon as the recording stops, and the raw file is deleted whether that worked or not. A phone call ends the recording and keeps it.
-- **Send a video:** the picked or recorded movie is copied into a capture folder and exported as a 640x480 MP4 without location and camera data (`AVMetadataItemFilter.forSharing`). Its first picture becomes the preview, like that of a photo. Both raw files are deleted after encryption.
-- **Capture folders** are `TemporaryExports` in `tmp/capture` with complete protection. A purge and the next launch empty them, together with everything the system's camera and pickers left in `tmp`.
-- **Before sending**, `ShellModel.attachment` holds the encrypted file. Removing it, leaving the chat, or a purge deletes that file, unless the core has accepted it.
+- **Send a video:** the picked movie is copied into a capture folder, and the camera writes there itself. It is exported as a 640x480 MP4 without location and camera data (`AVMetadataItemFilter.forSharing`). Its first picture becomes the preview, like that of a photo. Both raw files are deleted after encryption. A recorded one stays while its message can still be tried again.
+- **Capture folders** are in `tmp/capture` with complete protection. A purge and the next launch empty them, together with everything the system's pickers left in `tmp`. A purge leaves them while a submitted message still needs its original, and they go right after it.
+- **Camera:** `CaptureModel` runs our own `AVCaptureSession`. A photo closes the camera as soon as it is exposed, and a video when the recording stops. There is no question afterwards, because both wait in the composer. For a photo the audio session is not touched, so music plays on. Only the video mode takes the microphone. Leaving the app throws a recording away.
+- **Before sending**, `ShellModel.staging` is the job that encrypts, and then `ShellModel.attachment` holds the encrypted file. Removing it, leaving the chat, or a purge ends the job and deletes the file. Sending hands either of them to `outgoing`.
 - **Receive:** nothing is downloaded on its own, unless the user turns that on. Then small photos and voice messages (up to 510 KB) and videos (up to 1 MB) do, which are upstream's limits. That never approves a server: a file on unknown servers waits for a tap. The preview shows first, a tap sends `/freceive`, and another one `/fcancel`. When the file is on servers the user never chose and nothing hides the IP address, the core refuses with `fileNotApproved` and the app asks.
 - **Delete all files:** empties the core's `files` folder for all profiles and never touches the database. The folder itself stays.
 - **Profile pictures:** cropped to a square, and made again by the core from the pixels like a photo (`chat_resize_image_uri`, 12,500 characters). `ShellModel` keeps at most 120 decoded ones.
@@ -79,6 +80,16 @@ The core encrypts every attachment with its own key, and this app only passes na
 - **Play a video:** the viewer plays a copy from `TemporaryExports`, like an opened file. References to other files or servers inside the movie are never followed, and there is no picture in picture.
 - **Files of other apps:** a restored backup can hold files that were never encrypted (`fileSource` without `cryptoArgs`). They are read as they are.
 - **Open or share a file:** `chat_decrypt_file` writes a copy for the viewer and other apps. `TemporaryExports` gives each a folder in `tmp/export` with complete protection, and deletes it when the sheet closes, on a purge, and at launch. One that is still being written is deleted as soon as it is done. The viewer shows only kinds that cannot load anything from a server (`FileName.hasSafePreview`). The others can be shared.
+
+### Sending
+
+`ShellModel.submit` moves the text, the reply, and the attachment into `ShellModel.outgoing` and empties the composer at once, also while the attachment is still being encrypted. `OutgoingRow` shows the message until the core has taken it.
+
+- Each chat sends in order, and chats do not wait for each other. A message that failed lets the next one pass.
+- A failed message stays with its reason, and can be tried again or removed. Removing it deletes its file. Locking by hand, deleting the chat, and changing the profile remove failed messages too.
+- Closing the chat or a purge does not touch submitted messages. Their text stays in memory until the core has them, and the decoded picture goes.
+- Work that fails while the app is away (iOS can stop the encoder, and locks protected files with the phone) starts again after the next load. A `/_send` that failed never repeats on its own, because it could arrive twice.
+- The core sends as the active profile, so changing the profile, an export, and an import first wait for what is on its way.
 
 ### App settings
 
@@ -99,8 +110,8 @@ The core keeps one `AppSettings` record for all profiles in its encrypted databa
    - Until the user saves other settings, these are the defaults of upstream's app (`NetworkConfig.reset`): private routing always, sending directly only when the IP address is hidden, and public hosts.
    - The settings are saved in the core's encrypted database (`/_save app settings`), because they can hold proxy credentials.
    - If they cannot be applied, the core does not start. Connecting without the user's proxy would show their IP address.
-5. In the background, `/_app suspend` gives sends 15 seconds to finish, and then `chat_close_store` closes both databases. Without a profile there is nothing to suspend, but an open store is still closed.
-6. If iOS ends the background time first, grants none, or terminates the app, `/_app suspend 0` stops the core at once and the store closes right after.
+5. In the background, `CoreActivity.suspend` first waits until the core has taken every submitted message (`OutgoingQueue.drainOutgoing`). Then `/_app suspend` gives sends 15 seconds to finish, and then `chat_close_store` closes both databases. Without a profile there is nothing to suspend, but an open store is still closed.
+6. If iOS ends the background time first, grants none, or terminates the app, `/_app suspend 0` stops the core at once and the store closes right after. Nothing waits for messages then. The ones the core does not have yet go out after the next load.
 7. On return, `chat_reopen_store` runs before `/_app activate`, and the reload (`/u`, `/_start`, the chat list) waits for both. If the store does not reopen, the shell shows the error, and its retry repeats both steps.
 
 ### Storage
@@ -254,7 +265,7 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 - `PrivacyGate` covers content as soon as the scene is not active, and drops decrypted content from memory in the background.
 - With the lock on, returning after the chosen delay (30 seconds by default) needs Face ID or the passcode. A failed scan never prompts again on its own.
 - `UserDefaults` holds six settings and nothing else: the lock, its delay in seconds, incognito by default, whether messages show their status, whether notifications are on, and what they show.
-- Switching or deleting a profile drops its chats and every late answer, like a purge. It also drops unsent drafts, which a purge keeps.
+- Switching or deleting a profile drops its chats and every late answer, like a purge. It also drops unsent drafts and failed messages, which a purge keeps.
 - Closing or changing a sheet outdates what it was still reading (`sheetGeneration`). A change it already sent still reaches the chat list.
 - A backup needs Face ID or the passcode each time. The core writes it to the temporary folder, encrypted with the database passphrase from the Keychain, which the shell shows beside it. The file is deleted when the screen closes, on a purge, and at launch. Leaving while the prompt or the export is still running abandons it, and the finished file is deleted at once.
 - A load that finishes after a purge is discarded. Events that arrive while content is purged are dropped, because the core has them on disk.
@@ -263,7 +274,7 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 - With drafts off, unsent text goes when the user opens another chat.
 - Trackers are removed from web links (`LinkCleaner`) in text that is sent, copied, or shared. The part after `#` never changes, because it holds the keys of connection links.
 - Decoded pictures, profile pictures, search results, tags, the open photo, message info, and a waiting attachment go with a purge too. The photo is shared from memory.
-- Unsent drafts are the exception: `ShellModel` keeps them in memory through a purge, so switching apps does not lose text. An explicit **Lock now** discards them.
+- Unsent drafts and [submitted messages](#sending) are the exception: `ShellModel` keeps them in memory through a purge, so switching apps does not lose text. An explicit **Lock now** discards drafts and failed messages, and lets the others go out.
 - `AlertContent` limits what message text reaches the system's notification store, outside the app's own memory. By default a notification says only that there is something new, not even from how many chats. With messages hidden in the chat list, notifications never show them either. Disappearing messages and hidden text never show. Opening the app removes all notifications.
 - There are no link previews. Making one means asking a stranger's server from this device, past the proxy and private routing of the core, and showing it the IP address. Received previews are not shown either. This stays so unless the core can fetch them through its own proxy.
 - A backup is copied and unpacked with complete protection, and its passphrase stays in memory.

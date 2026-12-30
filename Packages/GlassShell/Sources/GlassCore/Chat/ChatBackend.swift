@@ -78,7 +78,8 @@ public protocol FileBackend: Sendable {
     /// Decrypts into a temporary file for the viewer and the share sheet.
     func export(_ source: FileSource, name: String) async throws -> URL
     func removeExport(_ file: URL) async
-    func removeExports() async
+    /// Without `keepsCaptures`, everything the microphone, the camera, and the pickers left as well.
+    func removeExports(keepsCaptures: Bool) async
 
     /// False when one of them was deleted from this device, which the messages do not say.
     func hasFiles(_ sources: [FileSource]) async throws -> Bool

@@ -48,7 +48,9 @@ extension ShellModel {
     /// The messages stay. Pictures that are already decoded go as well.
     public func removeAllFiles() async {
         await work("Could not delete all files") { generation in
+            try await self.current { await self.drainOutgoing() }
             self.discardAttachment()
+            self.removeOutgoing { $0.attachment != nil }
             var failure: (any Error)?
             do {
                 try await self.current { try await self.backend.removeAllFiles() }

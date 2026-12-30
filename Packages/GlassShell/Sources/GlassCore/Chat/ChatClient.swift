@@ -32,8 +32,8 @@ public protocol CoreLink: ImportLink {
     /// Decrypts into a protected temporary file.
     func exportFile(_ source: FileSource, name: String) async throws -> URL
     func removeExport(_ file: URL) async
-    /// Captures as well.
-    func removeExports() async
+    /// Without `keepsCaptures`, the captures and what the system's pickers left as well.
+    func removeExports(keepsCaptures: Bool) async
     func hasFiles(_ sources: [FileSource]) async throws -> Bool
     func fileUsage() async throws -> FileUsage
     func removeAllFiles() async throws

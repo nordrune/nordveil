@@ -139,13 +139,19 @@ public final class ShellModel {
     /// Encrypted and ready to send. A purge deletes it, because it carries a readable preview.
     public internal(set) var attachment: StagedFile?
     public internal(set) var attachmentPicture: (any DecodedPicture)?
-    public internal(set) var isStaging = false
+    /// What encrypts the next attachment. Nil once `attachment` is there.
+    var staging: StagingJob?
+    public var isStaging: Bool { staging != nil }
+    /// What the user has sent and the core has not taken yet. See `ShellModel+Outgoing`.
+    public internal(set) var outgoing: [OutgoingMessage] = []
     public internal(set) var recording: VoiceRecording?
     public internal(set) var playback: VoicePlayback?
     /// How new messages are reported while the app is closed.
     public internal(set) var alerts: AlertOptions
     /// A backup is taking the place of the chats. Leaving the app gives up.
     public internal(set) var isImporting = false
+    /// The camera records a video.
+    public var isFilming = false
     /// A download that waits for the user's word.
     public var approval: FileApproval?
     var shelf = PictureShelf()
@@ -166,7 +172,14 @@ public final class ShellModel {
 
     /// What the microphone writes. Nil until it does.
     @ObservationIgnored var capture: URL?
-    @ObservationIgnored var staging: Task<StagedFile, any Error>?
+    @ObservationIgnored var lastOutgoingID = 0
+    /// The last delivery of each chat, which the next one waits for.
+    @ObservationIgnored var deliveries: [Conversation.ID: Task<Void, Never>] = [:]
+    @ObservationIgnored var outgoingWaiters: [AsyncStream<Void>.Continuation] = []
+    /// The core has stopped, and takes nothing before the next load.
+    @ObservationIgnored var isCoreStopped = false
+    /// A purge left files that a submitted message still needed.
+    @ObservationIgnored var mustRemoveLeftovers = false
     /// Changes when another sound is wanted, or none.
     @ObservationIgnored var playbackGeneration = 0
 
@@ -180,17 +193,15 @@ public final class ShellModel {
     private var contentGeneration = 0
     /// Changes when the sheet does. Outdates what the sheet was reading, but not a change it made.
     private(set) var sheetGeneration = 0
-    /// Changes when nobody waits for an attachment any more.
+    /// Changes when nobody waits for a recording any more.
     var attachmentGeneration = 0
-    /// The core has this one, or is about to refuse it.
-    var sendingAttachment: StagedFile?
     /// Changes when nobody waits for a backup any more.
     var archiveGeneration = 0
     /// Holds no result, because that would keep the passphrase in memory.
     var lastExport: Task<Void, any Error>?
     /// Events that arrive while the list is being read. Nil when they can be applied at once.
     private var backlog: [ChatEvent]?
-    private var isLoaded = false
+    private(set) var isLoaded = false
     private var mustReadAgain = false
     private var isMarkingRead = false
     private var listener: Task<Void, Never>?
@@ -258,7 +269,10 @@ public final class ShellModel {
     public func send(_ event: PrivacyGate.Event) -> Task<Void, Never>? {
         let effects = gate.reduce(event)
         if effects.contains(.purgePlaintext) { purge() }
-        if effects.contains(.discardDrafts) { drafts = [:] }
+        if effects.contains(.discardDrafts) {
+            drafts = [:]
+            removeOutgoing { $0.failure != nil }
+        }
         if effects.contains(.authenticate) {
             return Task { await send(.authenticated(authenticate()))?.value }
         }
@@ -269,14 +283,19 @@ public final class ShellModel {
         return nil
     }
 
-    /// Drops everything decrypted. `selection` is only a row ID, so the same chat reopens later.
+    /// Drops everything decrypted, except for drafts and messages that are on their way to the core.
+    /// `selection` is only a row ID, so the same chat reopens later.
     private func purge() {
         forgetChats()
         profile = nil
         sheet = nil
         alert = nil
         clearSheetContent()
-        Task { [backend] in await backend.removeExports() }
+        for index in outgoing.indices { outgoing[index].picture = nil }
+        mustRemoveLeftovers = outgoing.contains { $0.job != nil }
+        Task { [backend, keepsCaptures = mustRemoveLeftovers] in
+            await backend.removeExports(keepsCaptures: keepsCaptures)
+        }
     }
 
     /// Drops the chats of the current profile, and every answer about them that is still on its way.
@@ -334,6 +353,7 @@ public final class ShellModel {
             // A purge while waiting means the core is stopping again, so it must not be started.
             try await current { await self.waitForCore() }
             let profile = try await current { try await self.backend.start() }
+            isCoreStopped = false
             // Before any chat is shown, because this says what of it may be seen.
             privacy = try await current { try await self.backend.privacy() }
             listen()
@@ -354,6 +374,7 @@ public final class ShellModel {
         forgetChats()
         selection = nil
         drafts = [:]
+        removeOutgoing { _ in true }
         profile = next
         guard next != nil else {
             stage = .needsProfile
@@ -375,6 +396,7 @@ public final class ShellModel {
         forgetChats()
         selection = nil
         drafts = [:]
+        removeOutgoing { _ in true }
         profile = nil
         if isShown { await load() }
     }
@@ -416,6 +438,8 @@ public final class ShellModel {
                 openThread(selection)
             }
         }
+        mustRemoveLeftovers = false
+        resumeOutgoing()
     }
 
     private func replayBacklog() {
@@ -652,38 +676,10 @@ public final class ShellModel {
         }
     }
 
-    /// Returns false when the message was not sent, so the composer keeps its text.
-    public func send(_ text: String) async -> Bool {
+    /// Returns false when the message was not changed, so the composer keeps its text.
+    public func saveEdit(_ text: String) async -> Bool {
+        guard let chat = selected, chat.canSend, let message = editTarget else { return false }
         let text = privacy.outgoing(text.trimmingCharacters(in: .whitespacesAndNewlines))
-        guard let chat = selected, chat.canSend, !isStaging, recording == nil else { return false }
-        if let editTarget { return await save(text, as: editTarget, in: chat) }
-        let file = attachment
-        guard !text.isEmpty || file != nil, sendingAttachment == nil else { return false }
-        let quoted = replyTarget?.id
-        sendingAttachment = file
-        var isAccepted = false
-        let succeeded = await perform("Message not sent") {
-            let entries = try await self.current {
-                let entries = try await self.backend.send(
-                    text, file: file, to: chat.ref, asGroup: chat.sendsAsGroup, quoting: quoted)
-                isAccepted = true
-                return entries
-            }
-            if self.replyTarget?.id == quoted { self.replyTarget = nil }
-            entries.forEach { self.apply($0) }
-        }
-        sendingAttachment = nil
-        if let file {
-            if attachment == file {
-                if isAccepted { (attachment, attachmentPicture) = (nil, nil) }
-            } else if !isAccepted {
-                await backend.discard(file)
-            }
-        }
-        return succeeded
-    }
-
-    private func save(_ text: String, as message: Message, in chat: Conversation) async -> Bool {
         // Only a caption can go away.
         guard !text.isEmpty || message.attachment != nil else { return false }
         guard text != message.editText else {
@@ -732,6 +728,7 @@ public final class ShellModel {
             try await self.current { try await self.backend.remove(chat) }
             self.conversations.removeAll { $0.id == chat.id }
             self.drafts[chat.id] = nil
+            self.removeOutgoing { $0.chat == chat.id }
             if self.selection == chat.id { self.select(nil) }
         }
     }

@@ -53,71 +53,100 @@ extension ShellModel {
 
     // MARK: Composer
 
-    /// Encrypts a picked photo and keeps it in the composer. `read` gets the bytes from the picker.
+    /// Encrypts a photo and keeps it in the composer. `read` gets the bytes from the picker or the
+    /// camera, and the picture shows as soon as they are there.
     public func attachPhoto(_ read: @escaping @Sendable () async throws -> Data) async {
-        await stage { try await self.backend.stagePhoto(read()) }
+        await stage(
+            StagingJob(.photo) { job in
+                let data = try await read()
+                Task { await self.show(data, for: job) }
+                return try await self.backend.stagePhoto(data)
+            })
     }
 
     public func attachFile(at url: URL) async {
-        await stage { try await self.backend.stageFile(at: url) }
+        await stage(
+            StagingJob(.file(name: url.lastPathComponent)) { _ in
+                try await self.backend.stageFile(at: url)
+            })
     }
 
-    /// `convert` writes a video without location and camera data into the file it gets.
+    /// `convert` writes a video without location and camera data into the file it gets. It can be
+    /// asked again after a failure, so only `cleanUp` deletes the original.
     public func attachVideo(
-        _ convert: @escaping @Sendable (URL) async throws -> VideoClip
+        _ convert: @escaping @Sendable (URL) async throws -> VideoClip,
+        cleanUp: @escaping @Sendable () async -> Void = {}
     ) async {
-        await stage {
-            let file = try await self.backend.reserveCapture(name: "video.mp4")
-            let clip: VideoClip
-            do {
-                clip = try await convert(file)
-            } catch {
-                await self.backend.removeCapture(file)
-                throw error
-            }
-            return try await self.backend.stageVideo(at: file, clip)
-        }
+        await stage(
+            StagingJob(.video(seconds: 0), cleanUp: cleanUp) { job in
+                let file = try await self.backend.reserveCapture(name: "video.mp4")
+                let clip: VideoClip
+                do {
+                    clip = try await convert(file)
+                } catch {
+                    await self.backend.removeCapture(file)
+                    throw error
+                }
+                Task { await self.show(clip.frame, for: job) }
+                return try await self.backend.stageVideo(at: file, clip)
+            })
     }
 
     /// Voice messages have a permission of their own, whatever the chat says about files.
-    func stage(
-        isVoice: Bool = false, _ work: @escaping () async throws -> StagedFile
-    ) async {
+    func stage(_ job: StagingJob, isVoice: Bool = false) async {
         guard selected?.canSend == true, isVoice || selected?.canSendFiles == true, !isStaging
-        else { return }
+        else {
+            job.dispose(in: backend)
+            return await job.disposed()
+        }
         discardAttachment()
         editTarget = nil
-        isStaging = true
-        let generation = attachmentGeneration
+        staging = job
         await perform("Could not attach this") {
-            let job = Task { try await work() }
-            self.staging = job
-            let result = await job.result
-            var picture: (any DecodedPicture)?
-            if let preview = try? result.get().preview {
-                picture = await self.decoded(preview, Self.bubblePixels)
+            let result = await job.result()
+            if self.staging === job, self.attachmentPicture == nil,
+                let preview = try? result.get().preview
+            {
+                await self.show(preview, for: job)
             }
-            guard generation == self.attachmentGeneration else {
-                if case .success(let late) = result { await self.backend.discard(late) }
+            // The composer gave it up, or a submitted message has it now.
+            guard self.staging === job else {
+                await job.disposed()
                 throw CancellationError()
             }
-            (self.isStaging, self.staging) = (false, nil)
-            self.attachment = try result.get()
-            self.attachmentPicture = picture
+            self.staging = nil
+            do {
+                self.attachment = try result.get()
+            } catch {
+                self.attachmentPicture = nil
+                job.dispose(in: self.backend)
+                await job.disposed()
+                throw error
+            }
         }
     }
 
-    /// Also outdates one that is still being encrypted. The core owns a file that is being sent.
+    /// Shows a picture beside the attachment it belongs to, wherever that is by now.
+    private func show(_ data: Data, for job: StagingJob) async {
+        let picture = await decoded(data, Self.bubblePixels)
+        guard isLoaded else { return }
+        if staging === job {
+            attachmentPicture = attachmentPicture ?? picture
+        } else if let index = outgoing.firstIndex(where: { $0.job === job }) {
+            outgoing[index].picture = outgoing[index].picture ?? picture
+        }
+    }
+
+    /// Also gives up one that is still being encrypted. A submitted message keeps its own.
     public func discardAttachment() {
         cancelRecording()
         attachmentGeneration += 1
-        staging?.cancel()
-        (isStaging, staging) = (false, nil)
-        if let attachment, isCurrent(attachment.source) { stopPlayback() }
-        if let attachment, attachment != sendingAttachment {
+        staging?.dispose(in: backend)
+        if let attachment {
+            if isCurrent(attachment.source) { stopPlayback() }
             Task { [backend] in await backend.discard(attachment) }
         }
-        (attachment, attachmentPicture) = (nil, nil)
+        (staging, attachment, attachmentPicture) = (nil, nil, nil)
     }
 
     // MARK: Transfers
@@ -218,7 +247,7 @@ extension ShellModel {
         }
     }
 
-    private func decoded(_ data: Data, _ pixels: Int) async -> (any DecodedPicture)? {
+    func decoded(_ data: Data, _ pixels: Int) async -> (any DecodedPicture)? {
         await Task.detached(priority: .userInitiated) { [decode] in decode(data, pixels) }.value
     }
 

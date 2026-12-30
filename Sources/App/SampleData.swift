@@ -168,7 +168,7 @@ extension SampleBackend {
     func contents(of source: FileSource) async throws -> Data { throw Self.unavailable }
     func export(_ source: FileSource, name: String) async throws -> URL { throw Self.unavailable }
     func removeExport(_ file: URL) async {}
-    func removeExports() async {}
+    func removeExports(keepsCaptures: Bool) async {}
     func hasFiles(_ sources: [FileSource]) async throws -> Bool { false }
     func fileUsage() async throws -> FileUsage { FileUsage(count: 0, bytes: 0) }
     func removeAllFiles() async throws {}
