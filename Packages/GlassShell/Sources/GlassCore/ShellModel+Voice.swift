@@ -25,7 +25,8 @@ extension ShellModel {
                     Task { await self?.finishRecording() }
                 }
                 guard generation == self.attachmentGeneration else {
-                    voice.recorder.cancel()
+                    // The recorder belongs to a newer recording if there is one.
+                    if self.recording == nil { voice.recorder.cancel() }
                     throw CancellationError()
                 }
             } catch {
@@ -55,12 +56,12 @@ extension ShellModel {
 
     public func cancelRecording() {
         guard recording != nil else { return }
-        // One that is still starting is stopped by whoever started it.
         attachmentGeneration += 1
         recording = nil
+        voice?.recorder.cancel()
+        // One that is still starting deletes its own file.
         guard let file = capture else { return }
         capture = nil
-        voice?.recorder.cancel()
         Task { [backend] in await backend.removeCapture(file) }
     }
 

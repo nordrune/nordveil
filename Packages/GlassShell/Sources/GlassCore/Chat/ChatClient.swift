@@ -8,7 +8,8 @@ public protocol CoreLink: ImportLink {
     func open() async throws -> CorePaths
     /// Releases the database files until `reopenStore`, whatever state the core is in.
     func closeStore() async throws
-    func reopenStore() async throws
+    /// Throws and leaves the store alone when `isWanted` says no right before the opening.
+    func reopenStore(if isWanted: @Sendable () -> Bool) async throws
     func exchange(_ command: String) async throws -> Data
 
     /// An empty place for one backup, with every folder the core reads for it.
@@ -260,6 +261,7 @@ public actor ChatClient: ChatBackend {
                 if isNewSession { mustActivate = true }
                 try? await resume()
                 if isNewSession { _ = try? await start() }
+                if isLeaving { await closeStore() }
             }
             throw error
         }
@@ -313,12 +315,13 @@ public actor ChatClient: ChatBackend {
     }
 
     /// Opens the database, then wakes the core. After a failure, `start` tries both again.
-    /// `isWanted` is asked in here, where no `stopNow` can come between the answer and the opening.
+    /// `isWanted` is asked again at every step, because a `stopNow` can overtake each of them.
     public func resume(if isWanted: @Sendable () -> Bool = { true }) async throws {
         guard isWanted() else { throw CancellationError() }
         isLeaving = false
         if isRunning { mustActivate = true }
-        try await link.reopenStore()
+        try await link.reopenStore(if: isWanted)
+        guard isWanted() else { throw CancellationError() }
         try await activateIfNeeded()
     }
 

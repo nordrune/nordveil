@@ -221,8 +221,9 @@
                 // A floating picture would stay on the screen after the chat is covered.
                 controller.allowsPictureInPicturePlayback = false
                 Task { [weak controller] in
-                    try? await AudioSession.use(.playback, mode: .moviePlayback, options: [])
                     // There is no player any more when the screen was closed meanwhile.
+                    guard controller?.player != nil else { return }
+                    try? await AudioSession.use(.playback, mode: .moviePlayback, options: [])
                     controller?.player?.play()
                 }
                 return controller

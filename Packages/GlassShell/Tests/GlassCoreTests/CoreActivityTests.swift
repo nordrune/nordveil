@@ -140,6 +140,61 @@ private struct Rig {
             ])
     }
 
+    /// The resume was wanted when it set out, and reaches the store after the stop has returned.
+    @Test(arguments: [ScriptedLink.reopenRequest, ScriptedLink.reopen], [true, false])
+    func stopWinsOverAResumeUnderWay(step: String, isRefresh: Bool) async throws {
+        let rig = Rig()
+        _ = try await rig.client.start()
+        rig.activity.stopAndWait()
+        let before = await rig.link.sent.count
+        let hold = await rig.link.hold(step)
+        let wake = Task { isRefresh ? await rig.activity.wake() : false }
+        if !isRefresh { rig.activity.resume() }
+        await hold.reached()
+        #expect(rig.activity.stopAndWait())
+        hold.release()
+        #expect(await !wake.value)
+        await rig.activity.settled()
+        let sent = await Array(rig.link.sent.dropFirst(before))
+        #expect(sent.contains(ScriptedLink.reopen) == (step == ScriptedLink.reopen))
+        #expect(sent.last == ScriptedLink.close, "Neither activated nor started")
+        await #expect(throws: (any Error).self) { try await rig.link.exchange("/u") }
+    }
+
+    @Test func stopDuringTheActivationPreventsTheStart() async throws {
+        let rig = Rig()
+        _ = try await rig.client.start()
+        rig.activity.stopAndWait()
+        let hold = await rig.link.hold("/_app activate")
+        let wake = Task { await rig.activity.wake() }
+        await hold.reached()
+        #expect(rig.activity.stopAndWait())
+        hold.release()
+        #expect(await !wake.value)
+        #expect(await rig.link.sent.last == ScriptedLink.close)
+    }
+
+    @Test func overlappingStopsShareOneAndALaterOneStopsAgain() async throws {
+        let rig = Rig()
+        _ = try await rig.client.start()
+        let before = await rig.link.sent.count
+        let hold = await rig.link.hold(ScriptedLink.close)
+        let first = rig.activity.stopNow()
+        await hold.reached()
+        rig.activity.resume()
+        let second = rig.activity.stopNow()
+        hold.release()
+        #expect(await finishes(first))
+        #expect(await finishes(second))
+        await rig.activity.settled()
+        let stop = ["/_app suspend", ScriptedLink.close]
+        #expect(await rig.verbs(after: before) == stop, "The resume in between is dropped")
+        rig.activity.resume()
+        await rig.activity.settled()
+        #expect(rig.activity.stopAndWait())
+        #expect(await rig.verbs(after: before + 4) == stop)
+    }
+
     @Test func leavingDuringTheStartLetsItFinish() async throws {
         let rig = Rig()
         let hold = await rig.link.hold("/_start")

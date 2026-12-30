@@ -100,6 +100,9 @@ private final class FakeVoice: VoiceRecorder, VoicePlayer {
     var seconds = 2.4
     var permission: Hold?
     var refusal: VoiceFailure?
+    /// Off for a recorder that starts although it was cancelled meanwhile.
+    var noticesCancel = true
+    private var order = 0
     var ended: (@MainActor () -> Void)?
     var paused: (@MainActor (Bool) -> Void)?
     var duration = 5.0
@@ -110,16 +113,23 @@ private final class FakeVoice: VoiceRecorder, VoicePlayer {
     func start(
         into file: URL, limit: Int, ended: @escaping @MainActor () -> Void
     ) async throws {
+        order += 1
+        let order = order
         await permission?.pass()
+        if noticesCancel, order != self.order { throw CancellationError() }
         if let refusal { throw refusal }
         self.ended = ended
         log.append("record")
     }
     func finish() -> Double {
+        order += 1
         log.append("finish")
         return seconds
     }
-    func cancel() { log.append("cancel") }
+    func cancel() {
+        order += 1
+        log.append("cancel")
+    }
 
     func open(_ sound: Data, paused: @escaping @MainActor (Bool) -> Void) throws {
         self.paused = paused
@@ -178,8 +188,10 @@ private func opened(
     }
 
     /// The permission can be granted long after the chat was closed.
-    @Test func lateMicrophoneIsTurnedOffAgain() async {
+    @Test(arguments: [true, false])
+    func lateMicrophoneIsTurnedOffAgain(noticesCancel: Bool) async {
         let model = await opened(backend, voice)
+        voice.noticesCancel = noticesCancel
         let hold = Hold()
         voice.permission = hold
         let start = Task { await model.startRecording() }
@@ -187,9 +199,33 @@ private func opened(
         model.select("@2")
         hold.release()
         await start.value
-        #expect(voice.log == ["record", "cancel"])
+        #expect(voice.log == (noticesCancel ? ["cancel"] : ["cancel", "record", "cancel"]))
         #expect(await backend.calls.contains(removal))
         #expect(model.recording == nil && model.alert == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func outdatedStartLeavesTheNewRecordingAlone(noticesCancel: Bool) async {
+        let model = await opened(backend, voice)
+        voice.noticesCancel = noticesCancel
+        let hold = Hold()
+        voice.permission = hold
+        let outdated = Task { await model.startRecording() }
+        await hold.reached()
+        model.cancelRecording()
+        #expect(voice.log == ["cancel"], "At once, not when the start is through")
+        voice.permission = nil
+        await model.startRecording()
+        hold.release()
+        await outdated.value
+        #expect(voice.log.filter { $0 == "cancel" }.count == 1)
+        #expect(await backend.calls.filter { $0 == removal }.count == 1)
+        guard case .active = model.recording else {
+            Issue.record("Expected a recording, got \(String(describing: model.recording))")
+            return
+        }
+        await model.finishRecording()
+        #expect(model.attachment?.kind == .voice(seconds: 2) && model.alert == nil)
     }
 
     @Test func refusedMicrophoneLeavesNothing() async {

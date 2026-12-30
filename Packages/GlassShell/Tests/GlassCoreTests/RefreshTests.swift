@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import Foundation
+import Synchronization
 import Testing
 
 @testable import GlassCore
@@ -172,10 +173,20 @@ private final class Rig {
         let hold = await rig.link.hold(ScriptedLink.close)
         let run = Task { await rig.refresh.run(everything) }
         await hold.reached()
-        rig.refresh.expire()
-        #expect(await rig.link.sent.filter { $0 == ScriptedLink.close }.count == 2)
-        hold.release()
+        let isReleased = Atomic(false)
+        await withTaskGroup { group in
+            group.addTask {
+                try? await Task.sleep(for: .milliseconds(200))
+                isReleased.store(true, ordering: .sequentiallyConsistent)
+                hold.release()
+            }
+            rig.refresh.expire()
+            let hasWaited = isReleased.load(ordering: .sequentiallyConsistent)
+            #expect(hasWaited, "It blocks until the close is through")
+        }
         _ = await run.value
+        await rig.activity.settled()
+        #expect(await rig.link.sent.filter { $0 == ScriptedLink.close }.count == 1)
         #expect(rig.posted.count == 1, "Reported once")
     }
 

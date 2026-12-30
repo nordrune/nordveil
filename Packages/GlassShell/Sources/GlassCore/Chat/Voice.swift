@@ -23,6 +23,7 @@ public protocol VoiceRecorder: AnyObject {
     ) async throws
     /// Returns the length in seconds.
     func finish() -> Double
+    /// Also ends a `start` that still waits, which then throws `CancellationError`.
     func cancel()
 }
 

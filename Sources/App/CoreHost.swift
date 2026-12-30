@@ -52,8 +52,8 @@ actor CoreHost: CoreLink {
         }
     }
 
-    func reopenStore() async throws {
-        try await session.reopenStore()
+    func reopenStore(if isWanted: @Sendable () -> Bool) async throws {
+        try await session.reopenStore(if: isWanted)
         await sendNetwork()
     }
 

@@ -18,6 +18,10 @@ public actor CoreSession {
     private var state = State.closed
     /// Set from `closeStore` until `reopenStore`, so nothing opens the files in between.
     private var isPaused = false
+    /// Changes with every `closeStore`, so a reopen that waited for its turn knows of a newer one.
+    private var closeCount = 0
+    /// True from the first attempt to open the files until they are closed for certain.
+    private var holdsFiles = false
     private var isStoreBusy = false
     private var storeWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -47,6 +51,7 @@ public actor CoreSession {
             state = .closed
             throw error
         }
+        holdsFiles = true
         do {
             try setUp()
         } catch {
@@ -108,16 +113,26 @@ public actor CoreSession {
     /// Releases the database files until `reopenStore`. Waits for an open that is still running.
     public func closeStore() async throws {
         isPaused = true
+        closeCount += 1
         await lockStore()
         defer { unlockStore() }
-        guard isPaused, state != .closed else { return }
+        guard state != .closed else { return }
         state = .storeClosed
+        guard holdsFiles else { return }
         try await transport.closeStore()
+        holdsFiles = false
     }
 
-    public func reopenStore() async throws {
+    /// `isWanted` is asked once it is this call's turn. A stop that has closed the store by then,
+    /// or is about to, keeps it closed.
+    public func reopenStore(if isWanted: @Sendable () -> Bool = { true }) async throws {
+        let closes = closeCount
+        await lockStore()
+        defer { unlockStore() }
+        guard isWanted() else { throw CancellationError() }
+        guard closes == closeCount else { throw CoreError.notOpen }
         isPaused = false
-        try await ensureStoreIsOpen()
+        try await reopenFiles()
     }
 
     /// Repeats a reopen that failed. Throws while the store is meant to stay closed.
@@ -125,7 +140,12 @@ public actor CoreSession {
         await lockStore()
         defer { unlockStore() }
         guard !isPaused else { throw CoreError.notOpen }
+        try await reopenFiles()
+    }
+
+    private func reopenFiles() async throws {
         guard state == .storeClosed else { return }
+        holdsFiles = true
         try await transport.reopenStore()
         if !isPaused { state = .open }
     }
@@ -141,6 +161,7 @@ public actor CoreSession {
         guard state == .open || state == .storeClosed else { return }
         try await transport.close()
         state = .closed
+        holdsFiles = false
     }
 
     /// The core does not guard against two store calls at once, so they take turns in order.

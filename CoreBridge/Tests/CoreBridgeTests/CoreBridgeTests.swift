@@ -165,6 +165,52 @@ func resultKeepsTagAndBytes(json: String, tag: String) {
     await #expect(throws: CoreError.notOpen) { try await session.send("/_start") }
 }
 
+@Test func unwantedReopenLeavesTheStoreClosed() async throws {
+    let transport = ScriptedTransport()
+    let session = CoreSession(transport: transport)
+    try await session.open(store)
+    try await session.closeStore()
+    await #expect(throws: CancellationError.self) { try await session.reopenStore { false } }
+    await #expect(throws: CoreError.notOpen) { try await session.ensureStoreIsOpen() }
+    #expect(await transport.storeCalls == ["open", "closeStore"])
+}
+
+@Test func closedStoreIsNotClosedAgain() async throws {
+    let transport = ScriptedTransport()
+    let session = CoreSession(transport: transport)
+    try await session.open(store)
+    async let first: Void = session.closeStore()
+    async let second: Void = session.closeStore()
+    _ = try await (first, second)
+    #expect(await transport.storeCalls == ["open", "closeStore"])
+}
+
+/// The files are open again by the time it is the turn of the close.
+@Test func closingDuringTheReopenClosesRightAfter() async throws {
+    let transport = ScriptedTransport()
+    let session = CoreSession(transport: transport)
+    try await session.open(store)
+    try await session.closeStore()
+    let reopening = Task { try await session.reopenStore() }
+    while await transport.storeCalls.count < 3 { await Task.yield() }
+    try await session.closeStore()
+    try await reopening.value
+    #expect(await transport.storeCalls == ["open", "closeStore", "reopenStore", "closeStore"])
+    await #expect(throws: CoreError.notOpen) { try await session.send("/u") }
+}
+
+/// A reopen that failed may have opened some of the files.
+@Test func failedReopenIsStillClosed() async throws {
+    let transport = ScriptedTransport()
+    let session = CoreSession(transport: transport)
+    try await session.open(store)
+    try await session.closeStore()
+    await transport.failNextReopen()
+    await #expect(throws: CoreError.reopenFailed("no key")) { try await session.reopenStore() }
+    try await session.closeStore()
+    #expect(await transport.storeCalls.last == "closeStore")
+}
+
 @Test func storeCallsNeverOverlap() async throws {
     let transport = ScriptedTransport()
     let session = CoreSession(transport: transport)

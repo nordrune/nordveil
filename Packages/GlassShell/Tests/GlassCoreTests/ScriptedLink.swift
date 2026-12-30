@@ -9,6 +9,8 @@ actor ScriptedLink: CoreLink {
     struct StoreError: Error {}
     static let close = "store close"
     static let reopen = "store reopen"
+    /// A reopen on its way to the store. Only for `hold`.
+    static let reopenRequest = "store request"
     /// Commands to the staged store have this in front.
     static let staged = "staged "
 
@@ -18,6 +20,8 @@ actor ScriptedLink: CoreLink {
     private var holds: [(prefix: String, hold: Hold)] = []
 
     private var isClosed = false
+    /// Like the real store, which only `reopenStore` brings back.
+    private var isPaused = false
     private var failingReopens = 0
     private var importFailures: [String: ChatFailure] = [:]
 
@@ -40,22 +44,31 @@ actor ScriptedLink: CoreLink {
     }
 
     func open() async throws -> CorePaths {
-        if isClosed { try await reopenStore() }
+        if isPaused { throw StoreError() }
+        if isClosed { try await reopenFiles() }
         return CorePaths(files: "/f", temporary: "/t", assets: "/w")
     }
 
     func closeStore() async throws {
+        isPaused = true
         await log(Self.close)
         isClosed = true
     }
 
-    func reopenStore() async throws {
+    func reopenStore(if isWanted: @Sendable () -> Bool) async throws {
+        await pause(at: Self.reopenRequest)
+        guard isWanted() else { throw CancellationError() }
+        isPaused = false
+        try await reopenFiles()
+    }
+
+    private func reopenFiles() async throws {
         await log(Self.reopen)
         if failingReopens > 0 {
             failingReopens -= 1
             throw StoreError()
         }
-        isClosed = false
+        isClosed = isPaused
     }
 
     func failReopens(_ count: Int) { failingReopens = count }
@@ -145,12 +158,16 @@ actor ScriptedLink: CoreLink {
     func closeImport() async { await log("import close") }
     func commitImport() async throws {
         try await importStep("import commit")
-        isClosed = false
+        (isClosed, isPaused) = (false, false)
     }
     func discardImport() async { await log("import discard") }
 
     private func log(_ command: String) async {
         sent.append(command)
+        await pause(at: command)
+    }
+
+    private func pause(at command: String) async {
         if let index = holds.firstIndex(where: { command.hasPrefix($0.prefix) }) {
             await holds.remove(at: index).hold.pass()
         }

@@ -41,12 +41,30 @@ public actor SuspensionLatch {
     }
 }
 
-/// Counts the stops that do not wait for earlier commands.
-private final class StopCount: Sendable {
-    private let count = Mutex(0)
+/// Counts the stops that do not wait for earlier commands, and lets those that overlap share one.
+private final class Stops: Sendable {
+    private struct State {
+        var count = 0
+        var running: Task<Void, Never>?
+    }
+    private let state = Mutex(State())
 
-    var current: Int { count.withLock { $0 } }
-    func add() { count.withLock { $0 += 1 } }
+    var count: Int { state.withLock { $0.count } }
+
+    /// The task forgets itself before it ends, so whoever waits for it can open the store again
+    /// without a later stop taking this one for its own.
+    func begin(_ stop: @escaping @Sendable () async -> Void) -> Task<Void, Never> {
+        state.withLock { state in
+            state.count += 1
+            if let running = state.running { return running }
+            let task = Task.detached(priority: .userInitiated) {
+                await stop()
+                self.state.withLock { $0.running = nil }
+            }
+            state.running = task
+            return task
+        }
+    }
 }
 
 /// Stops the core and closes its database for the background, and undoes both on return, in the
@@ -57,7 +75,7 @@ public final class CoreActivity {
     private let latch: SuspensionLatch
     private var lastCommand: Task<Int?, Never>?
     private var resumeCount = 0
-    private let stops = StopCount()
+    private let stops = Stops()
 
     public init(client: ChatClient, latch: SuspensionLatch) {
         self.client = client
@@ -86,11 +104,11 @@ public final class CoreActivity {
     }
 
     /// Stops the core and closes the database without waiting for sends or earlier commands.
-    /// Resumes that were asked for before are dropped, and a later one still waits for this.
+    /// Resumes that were asked for before are dropped, and a later one still waits for this. A stop
+    /// that is already under way is shared.
     @discardableResult
     public func stopNow() -> Task<Void, Never> {
-        stops.add()
-        let stop = Task.detached(priority: .userInitiated) { [client] in await client.stopNow() }
+        let stop = stops.begin { [client] in await client.stopNow() }
         enqueue {
             await stop.value
             return nil
@@ -113,9 +131,9 @@ public final class CoreActivity {
 
     public func resume() {
         resumeCount += 1
-        enqueue { [client, latch, stops, stop = stops.current] in
+        enqueue { [client, latch, stops, count = stops.count] in
             await latch.willResume()
-            try? await client.resume { stops.current == stop }
+            try? await client.resume { stops.count == count }
             return nil
         }
     }
@@ -125,10 +143,10 @@ public final class CoreActivity {
     func wake() async -> Bool {
         resumeCount += 1
         let isRunning = Mutex(false)
-        _ = await enqueue { [client, latch, stops, stop = stops.current] in
+        _ = await enqueue { [client, latch, stops, count = stops.count] in
             await latch.willResume()
-            guard (try? await client.resume { stops.current == stop }) != nil,
-                (try? await client.start()) != nil
+            guard (try? await client.resume { stops.count == count }) != nil,
+                stops.count == count, (try? await client.start()) != nil
             else { return nil }
             isRunning.withLock { $0 = true }
             return nil

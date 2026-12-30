@@ -22,6 +22,9 @@ public enum SystemVoice {
     enum AudioSession {
         private static let queue = DispatchQueue(label: "audio.session", qos: .userInitiated)
 
+        /// On the main actor like its callers, so it takes its place in the queue when it is called
+        /// and a later `release` stays behind it.
+        @MainActor
         static func use(
             _ category: AVAudioSession.Category, mode: AVAudioSession.Mode,
             options: AVAudioSession.CategoryOptions
@@ -86,6 +89,10 @@ public enum SystemVoice {
     @MainActor
     private final class SystemRecorder: NSObject, VoiceRecorder, AVAudioRecorderDelegate {
         private var recorder: AVAudioRecorder?
+        /// Changes with every order, so a start that waited knows that it is outdated.
+        private var order = 0
+        /// A start has asked for the session and has no recorder yet.
+        private var isStarting = false
         private var ended: (@MainActor () -> Void)?
         private var started = ContinuousClock.now
         /// Seconds. Nil while it records.
@@ -104,21 +111,28 @@ public enum SystemVoice {
         func start(
             into file: URL, limit: Int, ended: @escaping @MainActor () -> Void
         ) async throws {
-            guard await AVAudioApplication.requestRecordPermission() else {
-                throw VoiceFailure.microphoneOff
-            }
+            cancel()
+            let order = order
+            let isAllowed = await AVAudioApplication.requestRecordPermission()
+            guard order == self.order else { throw CancellationError() }
+            guard isAllowed else { throw VoiceFailure.microphoneOff }
+            isStarting = true
             do {
                 try await AudioSession.use(
                     .playAndRecord, mode: .default,
                     options: [.defaultToSpeaker, .allowBluetoothHFP])
+                // Whoever came in between has released the session, or uses it now.
+                guard order == self.order else { throw CancellationError() }
                 let recorder = try AVAudioRecorder(url: file, settings: Self.settings)
                 recorder.delegate = self
                 guard recorder.record(forDuration: TimeInterval(limit)) else {
                     throw VoiceFailure.notAvailable
                 }
                 self.recorder = recorder
+                isStarting = false
             } catch {
-                AudioSession.release()
+                guard order == self.order else { throw CancellationError() }
+                close()
                 throw VoiceFailure.notAvailable
             }
             self.ended = ended
@@ -138,19 +152,21 @@ public enum SystemVoice {
         }
 
         func finish() -> Double {
+            order += 1
             stop()
             close()
             return recorded ?? 0
         }
 
         func cancel() {
+            order += 1
             recorder?.stop()
             close()
         }
 
         private func close() {
-            guard recorder != nil else { return }
-            (recorder, ended) = (nil, nil)
+            guard recorder != nil || isStarting else { return }
+            (recorder, ended, isStarting) = (nil, nil, false)
             breaks.end()
             AudioSession.release()
         }
