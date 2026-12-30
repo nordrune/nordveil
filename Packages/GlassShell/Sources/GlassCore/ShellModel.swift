@@ -72,6 +72,7 @@ public struct SheetContent: Equatable, Sendable {
     public internal(set) var groupLink: GroupLink?
     public internal(set) var members: [GroupMember] = []
     public internal(set) var network: NetworkConfig?
+    public internal(set) var callSettings: CallSettings?
     public internal(set) var operators: [ServerOperator] = []
     public internal(set) var servers: ServerList?
     public internal(set) var channel: NewChannel?
@@ -268,6 +269,8 @@ public final class ShellModel {
     public internal(set) var voiceSpeed = VoiceSpeed.normal
 
     let voice: VoiceTools?
+    /// Nil where the app has no WebRTC.
+    public let calls: CallCenter?
     let askForAlerts: @Sendable () async -> Bool
     let backend: any ChatBackend
     let authenticate: Authenticate
@@ -306,6 +309,7 @@ public final class ShellModel {
         split: SplitState = SplitState(),
         drafts: (any DraftStore)? = nil,
         voice: VoiceTools? = nil,
+        calls: CallCenter? = nil,
         backend: any ChatBackend,
         authenticate: @escaping Authenticate,
         decode: @escaping DecodePicture = { _, _ in nil },
@@ -324,6 +328,7 @@ public final class ShellModel {
         self.split = split
         draftKeeper = drafts.map(DraftKeeper.init)
         self.voice = voice
+        self.calls = calls
         self.askForAlerts = askForAlerts
         gate = PrivacyGate(requiresAuthentication: requiresAuthentication, lockDelay: lockDelay)
         self.backend = backend
@@ -333,6 +338,7 @@ public final class ShellModel {
         self.mover = mover
         self.forgetDevice = forgetDevice
         self.waitForCore = waitForCore
+        calls?.shell = self
     }
 
     /// A connection link in the search field.
@@ -480,6 +486,7 @@ public final class ShellModel {
             try await loadDrafts(of: profile.userID)
             self.profile = profile
             try await readList()
+            await calls?.refresh()
         } catch is CancellationError {
         } catch ChatFailure.moveUnconfirmed {
             _ = moveOut.reduce(.foundUnconfirmed)
@@ -515,6 +522,7 @@ public final class ShellModel {
     /// Everything here is about chats that are gone. If the app was left meanwhile, the next load
     /// reads the new ones.
     func showRestoredStore() async {
+        calls?.abandon()
         let isShown = gate.showsContent
         sheet = nil
         forgetDrafts()
@@ -528,6 +536,7 @@ public final class ShellModel {
 
     /// The chats of all profiles are deleted. The open sheet stays, because it says so.
     func showErasedStore() {
+        calls?.abandon()
         forgetDrafts()
         draftOwner = nil
         forgetChats()
@@ -612,6 +621,10 @@ public final class ShellModel {
 
     /// The core reports on all profiles. The others keep their news until someone switches to them.
     func receive(_ update: CoreEvent) {
+        if case .call(let event) = update.event {
+            calls?.receive(event, isSilenced: update.isSilenced)
+            return
+        }
         if let owner = update.userID, owner != profile?.userID { return }
         receive(update.event)
     }

@@ -7,13 +7,14 @@ extension ShellModel {
     /// Keeps the screen on, because leaving the app would end what is going on.
     public var keepsScreenOn: Bool {
         isImporting || isFilming || recording != nil || moveOut.isActive || moveIn.isActive
+            || calls?.active?.showsVideo == true
     }
 
     // MARK: Recording
 
     public func startRecording() async {
         guard let voice, let chat = selected, chat.canSend, chat.canSendVoice, recording == nil,
-            attachment == nil, !isStaging
+            attachment == nil, !isStaging, calls?.isInCall != true
         else { return }
         stopPlayback()
         recording = .starting
@@ -94,7 +95,7 @@ extension ShellModel {
 
     /// Plays, pauses, or goes on. Starting one voice message stops the one before.
     public func togglePlayback(of source: FileSource) async {
-        guard let voice, recording == nil else { return }
+        guard let voice, recording == nil, calls?.isInCall != true else { return }
         pendingVoicePlay = nil
         if isCurrent(source) {
             if playback?.isPlaying == true {

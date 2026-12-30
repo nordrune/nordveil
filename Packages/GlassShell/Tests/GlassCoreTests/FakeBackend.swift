@@ -621,12 +621,13 @@ extension ShellModel {
         decode: @escaping DecodePicture = { _, _ in nil },
         images: any ImageCleaner = FakeImages(), voice: VoiceTools? = nil,
         drafts: (any DraftStore)? = nil,
+        calls: CallCenter? = nil,
         mover: (any MoveTransport)? = nil, forgetDevice: @escaping @MainActor () -> Void = {},
         askForAlerts: @escaping @Sendable () async -> Bool = { true }
     ) {
         self.init(
             isCoreLinked: true, requiresAuthentication: requiresAuthentication, drafts: drafts,
-            voice: voice,
+            voice: voice, calls: calls,
             backend: backend, authenticate: authenticate, decode: decode, images: images,
             mover: mover, forgetDevice: forgetDevice, askForAlerts: askForAlerts)
     }
