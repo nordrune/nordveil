@@ -48,6 +48,7 @@
                             + "another chat. Link tracking is removed from what you send, copy, and "
                             + "share.")
                 }
+                .disabled(model.isWorking)
                 Section {
                     Toggle("Download photos automatically", isOn: option(\.acceptsPhotos))
                         .accessibilityIdentifier("privacy.photos")
@@ -67,6 +68,7 @@
                         "Only small photos download on their own, and never from servers you do not "
                             + "use. A tap uncovers a blurred photo until you leave the chat.")
                 }
+                .disabled(model.isWorking)
             }
         }
 

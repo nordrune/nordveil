@@ -19,6 +19,32 @@ private let work = ChatProfile(userID: 2, displayName: "work", isActive: false)
 
 @MainActor
 @Suite struct SettingsShellTests {
+    /// The core sends no event for this, and the badge must never outlive the verification.
+    @Test(arguments: [false, true])
+    func verificationReachesTheChatList(closesSheet: Bool) async {
+        let backend = FakeBackend(conversations: [conversation(1)])
+        let model = ShellModel(backend: backend)
+        await model.send(.phase(.active, at: .now))?.value
+        func isVerified() -> Bool? { model.conversations.first?.isVerified }
+        model.sheet = .contact(1)
+        await backend.set(
+            contact: ContactDetails(name: "Ann", identity: .profile("me"), isVerified: true))
+        await model.loadSecurityCode(1)
+        #expect(isVerified() == true)
+        await backend.set(contact: FakeBackend.friend)
+        await model.loadSecurityCode(1)
+        #expect(isVerified() == false, "The code changed, so the core forgot it")
+        let hold = await backend.hold(.change("verify 11 22"))
+        await backend.set(
+            contact: ContactDetails(name: "Ann", identity: .profile("me"), isVerified: true))
+        async let verifying: Void = model.setVerified(true, contact: 1)
+        await hold.reached()
+        if closesSheet { model.sheet = nil }
+        hold.release()
+        await verifying
+        #expect(isVerified() == true)
+    }
+
     @Test func switchingLeavesNothingOfTheOldProfile() async {
         let backend = FakeBackend(conversations: [conversation(1)])
         await backend.add(profile: work)

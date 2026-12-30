@@ -188,6 +188,23 @@ private func changes(_ backend: FakeBackend) async -> [String] {
         #expect(model.search?.results.messages.map(\.id) == [2])
     }
 
+    @Test func resultsThatMayBeGoneAreNotKept() async {
+        let backend = FakeBackend()
+        let model = await opened(backend, [message(5)])
+        await backend.set(results: page([message(2)]), for: "a")
+        model.beginSearch()
+        await model.find("a")
+        model.receive(.stale(.contact(2)))
+        #expect(model.search != nil, "Another chat")
+        let hold = await backend.hold(.change("search @1 ab"))
+        async let late: Void = model.find("ab")
+        await hold.reached()
+        model.receive(.stale(.contact(1)))
+        hold.release()
+        await late
+        #expect(model.search == nil && model.shownThread?.messages.map(\.id) == [5])
+    }
+
     @Test func resultsArePurged() async {
         let backend = FakeBackend()
         let model = await opened(backend)
@@ -213,6 +230,22 @@ private func changes(_ backend: FakeBackend) async -> [String] {
         #expect(await changes(backend) == ["forward [4, 6] @1 @2"])
         #expect(model.alert?.message == "1 of 2 messages were sent.")
         #expect(model.picked == nil && model.selection == "@2")
+    }
+
+    @Test func copyingSeveralAlsoCleansTheirLinks() async {
+        var gone = message(6, "secret")
+        gone.isDeleted = true
+        let photo = attachment(7)
+        let model = await opened(
+            FakeBackend(),
+            [message(4, "one"), message(5, "https://a.example/?id=1&utm_source=x"), gone, photo],
+            options { $0.cleansLinks = true })
+        model.beginPicking(photo)
+        #expect(model.pickedActions?.canCopy == false)
+        model.togglePick(gone)
+        model.togglePick(message(5))
+        model.togglePick(message(4))
+        #expect(model.pickedActions?.copyText == "one\nhttps://a.example/?id=1")
     }
 
     @Test func oneMissingFileStopsTheForward() async {

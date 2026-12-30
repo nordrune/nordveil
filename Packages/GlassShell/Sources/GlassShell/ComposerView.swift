@@ -95,6 +95,12 @@
                     .minimumScaleFactor(0.5)
                     .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("selection.count")
+                button("Copy", "doc.on.doc", id: "selection.copy") {
+                    guard let text = actions.copyText else { return }
+                    Clipboard.copy(text)
+                    model.endPicking()
+                }
+                .disabled(!actions.canCopy)
                 button("Forward", "arrowshape.turn.up.right", id: "selection.forward") {
                     model.forwardPicked()
                 }
@@ -153,7 +159,9 @@
         init(model: ShellModel, conversation: Conversation) {
             self.model = model
             self.conversation = conversation
-            _text = State(initialValue: model.drafts[conversation.id] ?? "")
+            // A search hides the composer, so an edit that ends it is there before the composer is.
+            _text = State(
+                initialValue: model.editTarget?.copyText ?? model.drafts[conversation.id] ?? "")
         }
 
         var body: some View {
@@ -198,6 +206,9 @@
                         .accessibilityIdentifier("composer.send")
                     }
                 }
+            }
+            .onAppear {
+                if model.editTarget != nil || model.replyTarget != nil { isFocused = true }
             }
             // The draft waits while the field holds an old message.
             .onChange(of: text) { _, next in

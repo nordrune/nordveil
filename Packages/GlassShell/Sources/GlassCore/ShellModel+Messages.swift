@@ -12,11 +12,13 @@ extension ShellModel {
     }
 
     public func reply(to message: Message) {
+        endSearch()
         editTarget = nil
         replyTarget = message
     }
 
     public func beginEditing(_ message: Message) {
+        endSearch()
         replyTarget = nil
         discardAttachment()
         editTarget = message

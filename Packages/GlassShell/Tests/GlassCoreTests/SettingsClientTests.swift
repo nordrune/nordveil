@@ -106,6 +106,42 @@ private func reply(network: NetworkConfig) throws -> Data {
     #expect(sent.contains(#""timedMessages":{"allow":"yes","ttl":86400}"#))
 }
 
+/// Each edit sends the whole record back, so one that read too early would undo the other.
+@Test func editsOfOneRecordWaitForEachOther() async throws {
+    let (client, link) = try await started([
+        ("/users", Fixture.setting("/users", who: "L", last: true)),
+        ("/_profile", Fixture.setting("/_profile", who: "L")),
+        ("/_info #1", Fixture.setting("/_info #1", who: "L")),
+        ("/_group_profile", Fixture.setting("/_group_profile", who: "L")),
+    ])
+    let edits:
+        [(
+            write: String, one: @Sendable () async throws -> Void,
+            two: @Sendable () async throws -> Void
+        )] = [
+            (
+                "/_profile", { try await client.rename(ProfileNames(displayName: "ann")) },
+                { try await client.set(ProfileImage?.none) }
+            ),
+            (
+                "/_group_profile",
+                { _ = try await client.rename(group: 1, ProfileNames(displayName: "crew")) },
+                { _ = try await client.set(ProfileImage?.none, group: 1) }
+            ),
+        ]
+    for edit in edits {
+        let hold = await link.hold(edit.write)
+        async let first: Void = edit.one()
+        await hold.reached()
+        async let second: Void = edit.two()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(await link.sent.last?.hasPrefix(edit.write) == true, "The second has read nothing")
+        hold.release()
+        _ = try await (first, second)
+        #expect(await link.sent.filter { $0.hasPrefix(edit.write) }.count == 2)
+    }
+}
+
 @Test func commandsUseTheProfileThatIsActiveNow() async throws {
     let second = String(decoding: user.1, as: UTF8.self)
         .replacingOccurrences(of: #""userId":1"#, with: #""userId":2"#)

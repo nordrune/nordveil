@@ -10,6 +10,7 @@ struct NordveilApp: App {
     private static let requiresUnlockKey = "requiresUnlock"
     private static let lockDelayKey = "lockDelaySeconds"
     private static let incognitoKey = "incognitoByDefault"
+    private static let routingKey = "showsMessageStatus"
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: ShellModel
@@ -37,6 +38,7 @@ struct NordveilApp: App {
                 requiresAuthentication: defaults.bool(forKey: Self.requiresUnlockKey),
                 lockDelay: lockDelay ?? .standard,
                 incognitoByDefault: defaults.bool(forKey: Self.incognitoKey),
+                showsRouting: defaults.bool(forKey: Self.routingKey),
                 backend: backend,
                 authenticate: DeviceOwner.authenticate,
                 decode: ImagePicture.decode,
@@ -61,6 +63,9 @@ struct NordveilApp: App {
                 }
                 .onChange(of: model.incognitoByDefault) { _, isOn in
                     UserDefaults.standard.set(isOn, forKey: Self.incognitoKey)
+                }
+                .onChange(of: model.showsRouting) { _, isOn in
+                    UserDefaults.standard.set(isOn, forKey: Self.routingKey)
                 }
         }
     }

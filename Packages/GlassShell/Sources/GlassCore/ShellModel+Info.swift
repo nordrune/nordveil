@@ -27,7 +27,10 @@ extension ShellModel {
         try requireSheet(generation)
         switch ref {
         case .contact(let id):
-            content.contact = try await currentSheet { try await self.backend.contact(id) }
+            let details = try await currentSheet { try await self.backend.contact(id) }
+            content.contact = details
+            // The core sends no event when a verification changes.
+            edit(ref.id) { $0.isVerified = details.isVerified }
         case .group(let id):
             content.group = try await currentSheet { try await self.backend.group(id) }
         case .pending, .request, .notes: break
@@ -92,9 +95,10 @@ extension ShellModel {
     public func setVerified(_ isVerified: Bool, contact id: Int64) async {
         await work("Could not verify the code") { generation in
             let code = isVerified ? self.content.securityCode : nil
-            let accepted = try await self.currentSheet {
+            let accepted = try await self.current {
                 try await self.backend.verify(code, contact: id)
             }
+            self.edit(ConversationRef.contact(id).id) { $0.isVerified = accepted }
             try await self.readInfo(.contact(id), for: generation)
             if isVerified, !accepted {
                 let fresh = try? await self.currentSheet {

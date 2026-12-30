@@ -20,9 +20,14 @@ public struct PickedActions: Equatable, Sendable {
     public let count: Int
     public let canForward: Bool
     public let canDeleteForEveryone: Bool
+    /// What people wrote in them, one message after the other. Nil when that is nothing.
+    public let copyText: String?
 
-    init(_ actions: [MessageActions]) {
+    public var canCopy: Bool { copyText != nil }
+
+    init(_ actions: [MessageActions], texts: [String]) {
         count = actions.count
+        copyText = texts.isEmpty ? nil : texts.joined(separator: "\n")
         canForward = !actions.isEmpty && actions.allSatisfy(\.canForward)
         canDeleteForEveryone = !actions.isEmpty && actions.allSatisfy(\.canDeleteForEveryone)
     }
@@ -125,7 +130,10 @@ extension ShellModel {
 
     public var pickedActions: PickedActions? {
         guard picked != nil, let chat = selected else { return nil }
-        return PickedActions(pickedMessages.map { MessageActions(for: $0, in: chat) })
+        let messages = pickedMessages
+        return PickedActions(
+            messages.map { MessageActions(for: $0, in: chat) },
+            texts: messages.compactMap(sharedText))
     }
 
     public func forwardPicked() {

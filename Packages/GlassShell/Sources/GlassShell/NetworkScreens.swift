@@ -434,8 +434,7 @@
             } footer: {
                 Text(
                     "Your own servers pass messages on, so the servers of your contacts never see "
-                        + "your IP address. Message status marks those messages with an arrow, until "
-                        + "the app ends.")
+                        + "your IP address. Message status marks those messages with an arrow.")
             }
         }
 

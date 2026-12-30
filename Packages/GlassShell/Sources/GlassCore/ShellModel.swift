@@ -115,9 +115,8 @@ public final class ShellModel {
     }
     /// Nil until the core has answered.
     public internal(set) var subscriptions: Subscriptions?
-    /// Shows on own messages whether they went through private routing. The core has no place to keep
-    /// this choice, so it lasts until the app ends.
-    public var showsRouting = false
+    /// Shows on own messages whether they went through private routing.
+    public var showsRouting: Bool
     public internal(set) var selection: Conversation.ID?
     public private(set) var busy: Set<Conversation.ID> = []
     public internal(set) var gate: PrivacyGate
@@ -185,6 +184,7 @@ public final class ShellModel {
         requiresAuthentication: Bool,
         lockDelay: LockDelay = .standard,
         incognitoByDefault: Bool = false,
+        showsRouting: Bool = false,
         backend: any ChatBackend,
         authenticate: @escaping Authenticate,
         decode: @escaping DecodePicture = { _, _ in nil },
@@ -192,6 +192,7 @@ public final class ShellModel {
     ) {
         self.isCoreLinked = isCoreLinked
         self.incognitoByDefault = incognitoByDefault
+        self.showsRouting = showsRouting
         gate = PrivacyGate(requiresAuthentication: requiresAuthentication, lockDelay: lockDelay)
         self.backend = backend
         self.authenticate = authenticate
@@ -427,6 +428,8 @@ public final class ShellModel {
             upsert(info, replacing: replaced)
         case .stale(let ref):
             if thread?.id == ref.id { openThread(ref.id) }
+            // The results may be gone as well, and an answer on its way is already old.
+            if search?.results.id == ref.id, search?.text.isEmpty == false { endSearch() }
             Task { await refresh() }
         case .suspended, .other:
             break

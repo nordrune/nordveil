@@ -33,14 +33,18 @@ extension ChatClient {
     }
 
     /// Reads the record right before the change, so nothing in it is lost or out of date.
-    private func editProfile(_ change: (inout JSONValue) -> Void) async throws {
+    private func editProfile(
+        _ change: @escaping @Sendable (inout JSONValue) -> Void
+    ) async throws {
         let id = try user()
-        let users = try await ask(.users, UsersReply.self).users
-        guard var record = users.first(where: { $0.profile.userID == id })?.user.record else {
-            throw ChatFailure.noActiveUser
+        try await inTurn(.profile(id)) {
+            let users = try await self.ask(.users, UsersReply.self).users
+            guard var record = users.first(where: { $0.profile.userID == id })?.user.record else {
+                throw ChatFailure.noActiveUser
+            }
+            change(&record)
+            try await self.run(.updateProfile(user: id, record))
         }
-        change(&record)
-        try await run(.updateProfile(user: id, record))
     }
 
     public func set(_ option: ChatProfile.Option, _ isOn: Bool) async throws {
@@ -162,13 +166,16 @@ extension ChatClient {
 
     private func editGroup(
         _ id: Int64,
-        _ change: (inout (record: JSONValue, preferences: GroupPreferences)) -> Void
+        _ change:
+            @escaping @Sendable (inout (record: JSONValue, preferences: GroupPreferences)) -> Void
     ) async throws -> Conversation {
-        let group = try await ask(.groupInfo(id), GroupInfoReply.self).groupInfo
-        var edited = (record: group.record, preferences: group.preferences)
-        change(&edited)
-        return try await ask(.updateGroup(id, edited.record), GroupUpdatedReply.self)
-            .toGroup.conversation
+        try await inTurn(.group(id)) {
+            let group = try await self.ask(.groupInfo(id), GroupInfoReply.self).groupInfo
+            var edited = (record: group.record, preferences: group.preferences)
+            change(&edited)
+            return try await self.ask(.updateGroup(id, edited.record), GroupUpdatedReply.self)
+                .toGroup.conversation
+        }
     }
 
     public func link(of group: Int64) async throws -> GroupLink? {

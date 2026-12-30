@@ -211,7 +211,7 @@
 
         var body: some View {
             ScreenList(title: title) {
-                if let picture { picture }
+                if let picture { picture.disabled(isSaving) }
                 Section {
                     TextField(nameLabel, text: $names.displayName)
                         .accessibilityIdentifier("names.displayName")
@@ -239,7 +239,10 @@
                         ProgressView()
                     } else {
                         Button("Save", systemImage: "checkmark", action: submit)
-                            .disabled(!names.isValid || names.trimmed == original)
+                            .disabled(
+                                !names.isValid || names.trimmed == original
+                                    || picture?.model.isWorking == true
+                            )
                             .accessibilityIdentifier("screen.save")
                     }
                 }

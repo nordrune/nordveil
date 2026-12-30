@@ -51,7 +51,7 @@ public actor ChatClient: ChatBackend {
     private var isNetworkRestored = false
     /// What the core has to assume for the network until the user saves other settings.
     private var networkFallback: JSONValue?
-    private var lastSettingsEdit: Task<Void, any Error>?
+    private var lastEdits: [Record: Task<Void, Never>] = [:]
     /// The core is started. A stopped core must not be suspended, or it never starts again.
     private var isRunning = false
     private var starting: Task<Void, any Error>?
@@ -144,20 +144,36 @@ public actor ChatClient: ChatBackend {
             .appSettings
     }
 
-    /// Changes some fields and keeps the others. The core replaces the whole record, so two changes
-    /// never overlap. Without our network defaults, saving would fix the core's own ones, which
-    /// never route privately.
+    /// The records that the core replaces as a whole.
+    enum Record: Hashable {
+        case appSettings
+        case profile(Int64)
+        case group(Int64)
+    }
+
+    /// Runs an edit, which reads a record and sends it back, after the ones before it. Otherwise one
+    /// could undo the other.
+    func inTurn<Value: Sendable>(
+        _ record: Record, _ edit: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        let previous = lastEdits[record]
+        let next = Task {
+            await previous?.value
+            return try await edit()
+        }
+        lastEdits[record] = Task { _ = await next.result }
+        return try await next.value
+    }
+
+    /// Changes some fields and keeps the others. Without our network defaults, saving would fix the
+    /// core's own ones, which never route privately.
     func editAppSettings(_ change: @escaping @Sendable (inout JSONValue) -> Void) async throws {
         guard networkFallback != nil else { throw ChatFailure.noActiveUser }
-        let previous = lastSettingsEdit
-        let edit = Task {
-            _ = await previous?.result
-            var settings = try await appSettings()
+        try await inTurn(.appSettings) {
+            var settings = try await self.appSettings()
             change(&settings)
-            try await run(.saveAppSettings(settings))
+            try await self.run(.saveAppSettings(settings))
         }
-        lastSettingsEdit = edit
-        try await edit.value
     }
 
     public func privacy() async throws -> PrivacyOptions {

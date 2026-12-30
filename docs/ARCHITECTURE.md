@@ -71,11 +71,11 @@ The core encrypts every attachment with its own key, and this app only passes na
 
 The core keeps one `AppSettings` record for all profiles in its encrypted database. The network settings and the privacy options are both in it.
 
-- `ChatClient.editAppSettings` reads the record, changes the known fields, and saves all of it, one change at a time. Fields that only other apps use survive.
+- `ChatClient.editAppSettings` reads the record, changes the known fields, and saves all of it. Edits of one record wait for each other (`inTurn`), also for profiles and groups. Fields that only other apps use survive.
 - Every read passes our own network defaults. Without them, saving a privacy option would make the core's network defaults permanent, and those never route privately.
 - The options are read before the first chat is shown. If that fails, the shell shows the error and no chats.
 - Upstream's app downloads small photos by default, and this app does not.
-- Upstream keeps "Show message status" in `UserDefaults`, and `AppSettings` has no field for it. Here it lasts until the app ends.
+- Upstream keeps "Show message status" in `UserDefaults`, and `AppSettings` has no field for it, so this app does the same.
 
 ### Startup and background
 
@@ -210,7 +210,7 @@ Upstream's Info.plist sets `UIDesignRequiresCompatibility`, so its views are not
 
 - `PrivacyGate` covers content as soon as the scene is not active, and drops decrypted content from memory in the background.
 - With the lock on, returning after the chosen delay (30 seconds by default) needs Face ID or the passcode. A failed scan never prompts again on its own.
-- `UserDefaults` holds three settings and nothing else: the lock, its delay in seconds, and incognito by default.
+- `UserDefaults` holds four settings and nothing else: the lock, its delay in seconds, incognito by default, and whether messages show their status.
 - Switching or deleting a profile drops its chats and every late answer, like a purge. It also drops unsent drafts, which a purge keeps.
 - Closing or changing a sheet outdates what it was still reading (`sheetGeneration`). A change it already sent still reaches the chat list.
 - A backup needs Face ID or the passcode each time. The core writes it to the temporary folder, encrypted with the database passphrase from the Keychain, which the shell shows beside it. The file is deleted when the screen closes, on a purge, and at launch. Leaving while the prompt or the export is still running abandons it, and the finished file is deleted at once.
