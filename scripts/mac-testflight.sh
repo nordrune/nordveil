@@ -43,7 +43,10 @@ xcodebuild archive \
 
 app="$ARCHIVE_PATH/Products/Applications/$APP_NAME.app"
 info="$app/Info.plist"
-[ -z "$(plist_value "$info" OTA_META_URL)" ] || die "the archive names a private update page"
+for key in OTA_META_URL OTA_COMMIT; do
+  ! plist_value "$info" "$key" >/dev/null 2>&1 \
+    || die "the archive carries $key: the updater overlay must stay out of TestFlight builds"
+done
 ! grep -q itms-services "$app/$APP_NAME" || die "the archive contains the personal updater"
 
 echo "=== Uploading to App Store Connect ==="

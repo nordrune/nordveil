@@ -45,9 +45,20 @@ class SwiftRules(unittest.TestCase):
         self.assertTrue(
             preflight.check_swift("A.swift", HEADER + f"#if PERSONAL_OTA\n#endif\n{code}")
         )
+        spoof = HEADER + f"#if PERSONAL_OTA\n#endif\n{code}#if DEBUG\n#endif\n"
+        self.assertTrue(
+            preflight.check_swift("A.swift", spoof),
+            "a closing #endif must not satisfy the outer PERSONAL_OTA guard",
+        )
         self.assertEqual(
             preflight.check_swift("A.swift", HEADER + f"#if PERSONAL_OTA\n{code}#endif\n"), []
         )
+        nested = HEADER + f"#if PERSONAL_OTA\n#if DEBUG\n#endif\n{code}#endif\n"
+        self.assertEqual(preflight.check_swift("A.swift", nested), [])
+
+    def test_real_personal_update_passes_the_guard(self):
+        path = Path(__file__).resolve().parent.parent / "Sources/App/PersonalUpdate.swift"
+        self.assertEqual(preflight.check_swift("Sources/App/PersonalUpdate.swift", path.read_text()), [])
 
     def test_requires_license_header(self):
         self.assertTrue(preflight.check_swift("A.swift", "let a = 1"))

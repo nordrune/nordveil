@@ -96,6 +96,15 @@ extension Sequence {
         model.select("@1")
         #expect(!model.showsAvatar(of: theirs), "Never in a direct chat")
     }
+
+    @MainActor
+    @Test func erasingTheStoreResetsAppearance() {
+        let model = ShellModel(backend: FakeBackend())
+        model.appearance.showsGroupAvatars = true
+        model.appearance.fallback = .pixelFace
+        model.showErasedStore()
+        #expect(model.appearance == AppearanceOptions())
+    }
 }
 
 @Suite struct SenderTests {

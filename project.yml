@@ -3,6 +3,10 @@ include:
   # `make gen` sets WITH_CORE=YES once `make core` has built Vendor/UpstreamCore.xcframework.
   - path: project.core.yml
     enable: ${WITH_CORE}
+  # `scripts/mac-ota.sh` sets WITH_OTA=YES so personal builds carry the updater keys. Default,
+  # TestFlight, and App Store archives leave them out entirely.
+  - path: project.ota.yml
+    enable: ${WITH_OTA}
 
 options:
   deploymentTarget:
@@ -62,8 +66,6 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         AppGroupIdentifier: "$(APP_GROUP_IDENTIFIER)"
-        OTA_META_URL: "$(OTA_META_URL)"
-        OTA_COMMIT: "$(OTA_COMMIT)"
         # Same answer as upstream's app: published open source encryption, US EAR 742.15(b).
         ITSAppUsesNonExemptEncryption: false
         CADisableMinimumFrameDurationOnPhone: true

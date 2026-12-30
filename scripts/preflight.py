@@ -62,6 +62,26 @@ def strip_comments(text: str) -> str:
     return re.sub(r"(?<!:)//[^\n]*", "", text)
 
 
+def _only_personal_ota(code: str) -> bool:
+    """True when every non-blank line sits inside one outer `#if PERSONAL_OTA` ... `#endif`."""
+    lines = [line.strip() for line in code.splitlines()]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    if not lines or lines[0] != "#if PERSONAL_OTA":
+        return False
+    depth = 0
+    for index, line in enumerate(lines):
+        if line.startswith("#if"):
+            depth += 1
+        elif line == "#endif":
+            depth -= 1
+            if depth == 0 and index != len(lines) - 1:
+                return False
+    return depth == 0
+
+
 def check_swift(path: str, text: str) -> list[str]:
     problems = []
     if SPDX not in text:
@@ -69,7 +89,7 @@ def check_swift(path: str, text: str) -> list[str]:
     code = strip_comments(text)
     if match := CRYPTO.search(code):
         problems.append(f"{path}: custom crypto is banned: {match.group(0).strip()}")
-    if UPDATER.search(code) and not re.match(r"\s*#if PERSONAL_OTA\n.*#endif\s*\Z", code, re.S):
+    if UPDATER.search(code) and not _only_personal_ota(code):
         problems.append(f"{path}: the personal updater belongs in a file inside #if PERSONAL_OTA")
     if path != LIVE_ADAPTER and CORE_FFI.search(code):
         problems.append(f"{path}: only {LIVE_ADAPTER} may call the core")

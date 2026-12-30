@@ -1,0 +1,6 @@
+targets:
+  Nordveil:
+    info:
+      properties:
+        OTA_META_URL: "$(OTA_META_URL)"
+        OTA_COMMIT: "$(OTA_COMMIT)"

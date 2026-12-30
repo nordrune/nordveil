@@ -539,6 +539,7 @@ public final class ShellModel {
         alerts = AlertOptions()
         incognitoByDefault = false
         showsRouting = false
+        appearance = AppearanceOptions()
         showsDeveloperOptions = false
         stage = .needsProfile
         forgetDevice()

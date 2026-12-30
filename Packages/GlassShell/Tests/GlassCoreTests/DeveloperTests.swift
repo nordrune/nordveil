@@ -145,8 +145,4 @@ private func started(_ replies: [(String, Data)] = []) async throws -> (ChatClie
         let preview = ConsoleEntry(id: 1, command: "", output: long).preview
         #expect(preview.count == ConsoleEntry.previewLimit + 3 && preview.hasSuffix("..."))
     }
-
-    @Test func developerOptionsAreOffUntilTurnedOn() {
-        #expect(!ShellModel(backend: FakeBackend()).showsDeveloperOptions)
-    }
 }

@@ -53,7 +53,8 @@ else
   # The build must match a commit, because every recipient may ask for its source.
   [ -z "$(git status --porcelain)" ] || die "commit your changes first"
   load_asc_auth
-  make gen
+  # WITH_OTA includes project.ota.yml, which adds OTA_META_URL and OTA_COMMIT to Info.plist.
+  WITH_OTA=YES make gen
   rm -rf "$ARCHIVE_PATH" "$EXPORT_PATH"
 
   echo "=== Archiving $APP_NAME ==="
@@ -67,6 +68,12 @@ else
     COMPILER_INDEX_STORE_ENABLE=NO \
     ${ASC_AUTH_ARGS[@]+"${ASC_AUTH_ARGS[@]}"} 2>&1 | run_beautify
 
+  info="$ARCHIVE_PATH/Products/Applications/$APP_NAME.app/Info.plist"
+  [ -n "$(plist_value "$info" OTA_META_URL 2>/dev/null)" ] \
+    || die "the archive has no OTA_META_URL: set it in Config/Local.xcconfig"
+  [ -n "$(plist_value "$info" OTA_COMMIT 2>/dev/null)" ] \
+    || die "the archive has no OTA_COMMIT"
+
   echo "=== Exporting ==="
   xcodebuild -exportArchive \
     -archivePath "$ARCHIVE_PATH" -exportPath "$EXPORT_PATH" \
@@ -75,7 +82,6 @@ else
     ${ASC_AUTH_ARGS[@]+"${ASC_AUTH_ARGS[@]}"} 2>&1 | run_beautify
   [ -f "$ipa" ] || die "the export made no $ipa"
 
-  info="$ARCHIVE_PATH/Products/Applications/$APP_NAME.app/Info.plist"
   python3 - "$ipa" "$manifest" "$meta" "$OTA_BASE_URL/$APP_SLUG" "$APP_NAME" "$APP_SLUG" \
     "$(plist_value "$info" CFBundleIdentifier)" \
     "$(plist_value "$info" CFBundleShortVersionString)" \

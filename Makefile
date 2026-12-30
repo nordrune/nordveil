@@ -9,6 +9,7 @@ PYTHON       ?= python3
 OS           := $(shell uname -s)
 SWIFT_DIRS   := Sources CoreBridge Packages
 WITH_CORE    := $(if $(wildcard Vendor/UpstreamCore.xcframework/Info.plist),YES,NO)
+WITH_OTA     ?= NO
 # XcodeGen finds SettingPresets relative to its own path, so resolve a Nix profile symlink first.
 XCODEGEN     := $(shell p="$$(command -v xcodegen)"; [ -n "$$p" ] && readlink -f "$$p" || echo xcodegen)
 
@@ -68,7 +69,7 @@ verify-pin:
 	scripts/sync-upstream-core.sh verify-pin
 
 gen:
-	WITH_CORE=$(WITH_CORE) $(XCODEGEN) generate
+	WITH_CORE=$(WITH_CORE) WITH_OTA=$(WITH_OTA) $(XCODEGEN) generate
 
 build: gen
 	xcodebuild build -project $(PROJECT) -scheme $(SCHEME) \

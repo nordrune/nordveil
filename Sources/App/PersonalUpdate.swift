@@ -7,6 +7,8 @@
 
     /// `meta.json` of `scripts/mac-ota.sh`. Only builds that their owner signs and hosts have this.
     struct PersonalUpdate: Decodable, Equatable {
+        private static let session = URLSession(configuration: .ephemeral)
+
         let version: String
         let build: String
         let commit: String
@@ -44,8 +46,7 @@
             let request = URLRequest(
                 url: page, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
             guard
-                let (data, response) = try? await URLSession(configuration: .ephemeral)
-                    .data(for: request),
+                let (data, response) = try? await Self.session.data(for: request),
                 (response as? HTTPURLResponse)?.statusCode == 200,
                 let update = try? JSONDecoder().decode(PersonalUpdate.self, from: data),
                 update.isNewer(

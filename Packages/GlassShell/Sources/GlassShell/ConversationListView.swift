@@ -8,6 +8,7 @@
         @Bindable var model: ShellModel
         /// Only the ID, so no name outlives a purge.
         @State private var removalID: Conversation.ID?
+        @State private var ownedGroupDeletionID: Conversation.ID?
 
         var body: some View {
             List {
@@ -53,8 +54,15 @@
                     }
                 }
             }
+            .twoStepQuestion(ownedGroupDeletion, isPresented: isDeletingOwnedGroup, model: model) {
+                guard let chat = ownedGroupChat else { return }
+                model.remove(chat)
+            }
             .onChange(of: model.gate.showsContent) { _, shown in
-                if !shown { removalID = nil }
+                if !shown {
+                    removalID = nil
+                    ownedGroupDeletionID = nil
+                }
             }
             .task(id: model.gate.showsContent) {
                 while model.gate.showsContent, !Task.isCancelled {
@@ -159,7 +167,13 @@
         private func removeButton(_ chat: Conversation) -> some View {
             Button(
                 chat.ref.isNotes ? "Clear" : "Delete", systemImage: "trash", role: .destructive
-            ) { removalID = chat.id }
+            ) {
+                if chat.group?.deletesForEveryone == true {
+                    ownedGroupDeletionID = chat.id
+                } else {
+                    removalID = chat.id
+                }
+            }
         }
 
         /// Notes are always there, so they do not count. A filter in use keeps its way back.
@@ -246,10 +260,7 @@
         private var removalTitle: String {
             guard let removal else { return "" }
             return switch removal.ref {
-            case .group:
-                removal.group?.deletesForEveryone == true
-                    ? "Delete \(removal.name) and its messages for all members?"
-                    : "Delete \(removal.name) and its messages from this device?"
+            case .group: "Delete \(removal.name) and its messages from this device?"
             case .pending: "Delete this link? It stops working."
             case .contact, .request: "Delete \(removal.name) and all messages?"
             case .notes: "Delete all notes? There is no other copy."
@@ -258,6 +269,31 @@
 
         private var removalAction: String {
             removal?.group?.mustLeaveBeforeDelete == true ? "Leave and delete" : "Delete"
+        }
+
+        private var ownedGroupChat: Conversation? {
+            model.conversations.first { $0.id == ownedGroupDeletionID }
+        }
+
+        private var isDeletingOwnedGroup: Binding<Bool> {
+            Binding {
+                ownedGroupChat != nil && model.gate.showsContent
+            } set: { shown in
+                if !shown { ownedGroupDeletionID = nil }
+            }
+        }
+
+        private var ownedGroupDeletion: TwoStepQuestion {
+            let chat = ownedGroupChat
+            let kind = chat?.isChannel == true ? "channel" : "group"
+            let name = chat?.name ?? ""
+            return TwoStepQuestion(
+                warning:
+                    "The \(kind) and its messages are deleted from this device, and the "
+                    + "\(kind) ends for all members. That is so even if it has other owners.",
+                action: "Delete \(kind)",
+                confirmation: "Delete “\(name)” for everyone?",
+                finalAction: "Delete for everyone")
         }
     }
 
