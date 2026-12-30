@@ -48,7 +48,7 @@
                 .privacyShield(model)
         }
 
-        /// A photo gets the whole screen, and everything else a sheet.
+        /// A photo or a video gets the whole screen, and everything else a sheet.
         private func sheet(fullScreen: Bool) -> Binding<ShellModel.Sheet?> {
             Binding {
                 model.sheet.flatMap { isFullScreen($0) == fullScreen ? $0 : nil }
@@ -60,7 +60,7 @@
         private func isFullScreen(_ sheet: ShellModel.Sheet) -> Bool {
             #if os(iOS)
                 switch sheet {
-                case .photo, .video, .camera: true
+                case .photo, .video, .camera, .draft: true
                 default: false
                 }
             #else
@@ -82,13 +82,21 @@
             case .message(let id): MessageInfoSheet(model: model, messageID: id)
             case .forward(let ids): ForwardSheet(model: model, messageIDs: ids)
             case .share(let id): ShareScreen(model: model, messageID: id)
-            case .photo(let id): PhotoScreen(model: model, messageID: id)
-            case .file(let id): FileScreen(model: model, messageID: id)
+            case .photo(let id): PhotoScreen(model: model) { await model.loadPhoto(id) }
+            case .file(let id): FileScreen(model: model) { await model.loadFile(id) }
             case .video(let id):
                 #if os(iOS)
-                    VideoScreen(model: model, messageID: id)
+                    VideoScreen(model: model) { await model.loadFile(id) }
                 #else
-                    FileScreen(model: model, messageID: id)
+                    FileScreen(model: model) { await model.loadFile(id) }
+                #endif
+            case .draft(.photo):
+                PhotoScreen(model: model, isDraft: true) { await model.loadDraft() }
+            case .draft(.video):
+                #if os(iOS)
+                    VideoScreen(model: model, isDraft: true) { await model.loadDraft() }
+                #else
+                    FileScreen(model: model) { await model.loadDraft() }
                 #endif
             case .camera:
                 #if os(iOS)

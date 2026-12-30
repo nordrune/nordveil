@@ -155,8 +155,8 @@
 
         #if os(iOS)
             private var item: ActivityView.Item? {
-                if let photo = model.content.photo {
-                    .photo(photo.data, name: photo.name)
+                if let photo = model.content.photo, let data = photo.data {
+                    .photo(data, name: photo.name)
                 } else {
                     model.content.file.map(ActivityView.Item.file)
                 }
@@ -166,11 +166,16 @@
 
     struct PhotoScreen: View {
         let model: ShellModel
-        let messageID: Message.ID
+        var isDraft = false
+        let load: () async -> Void
         @State private var zoom: CGFloat = 1
         @State private var offset = CGSize.zero
         @GestureState private var pinch: CGFloat = 1
         @GestureState private var drag = CGSize.zero
+        @GestureState(resetTransaction: Transaction(animation: .snappy))
+        private var pull: CGFloat = 0
+        @State private var lastPinch = Date.distantPast
+        @Environment(\.dismiss) private var dismiss
         private static let maxZoom: CGFloat = 5
 
         var body: some View {
@@ -181,9 +186,16 @@
                         PictureImage(picture: photo.picture)
                             .scaledToFit()
                             .scaleEffect(zoom * pinch)
-                            .offset(x: offset.width + drag.width, y: offset.height + drag.height)
+                            .offset(
+                                x: offset.width + drag.width,
+                                y: offset.height + drag.height + pull
+                            )
+                            // The black around the photo takes the gestures as well.
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(.rect)
                             .gesture(magnify)
                             .simultaneousGesture(move, isEnabled: zoom > 1)
+                            .simultaneousGesture(pullDown, isEnabled: zoom == 1)
                             .onTapGesture(count: 2) {
                                 withAnimation { set(zoom: zoom > 1 ? 1 : 2) }
                             }
@@ -194,10 +206,11 @@
                 }
                 .toolbar {
                     SheetCloseButton()
-                    if let photo = model.content.photo {
+                    if isDraft { DraftRemoveButton(model: model) }
+                    if !isDraft, let photo = model.content.photo, let data = photo.data {
                         ToolbarItem(placement: .primaryAction) {
                             ShareLink(
-                                item: SharedPhoto(data: photo.data, name: photo.name),
+                                item: SharedPhoto(data: data, name: photo.name),
                                 preview: SharePreview(photo.name)
                             )
                             .accessibilityIdentifier("photo.share")
@@ -205,7 +218,7 @@
                     }
                 }
                 .loading("Could not open the photo", isReady: model.content.photo != nil) {
-                    await model.loadPhoto(messageID)
+                    await load()
                 }
                 .privacySensitive()
             }
@@ -214,7 +227,23 @@
         private var magnify: some Gesture {
             MagnifyGesture()
                 .updating($pinch) { value, state, _ in state = value.magnification }
-                .onEnded { set(zoom: zoom * $0.magnification) }
+                .onChanged { lastPinch = $0.time }
+                .onEnded {
+                    lastPinch = $0.time
+                    set(zoom: zoom * $0.magnification)
+                }
+        }
+
+        private var pullDown: some Gesture {
+            DragGesture()
+                .updating($pull) { value, state, _ in state = swipe(value).offset }
+                .onEnded { if swipe($0).closes { dismiss() } }
+        }
+
+        private func swipe(_ value: DragGesture.Value) -> PhotoSwipe {
+            PhotoSwipe(
+                translation: value.translation, predicted: value.predictedEndTranslation,
+                sincePinch: value.time.timeIntervalSince(lastPinch))
         }
 
         private var move: some Gesture {
@@ -235,7 +264,7 @@
     /// Shows a decrypted copy that lives as long as this sheet.
     struct FileScreen: View {
         let model: ShellModel
-        let messageID: Message.ID
+        let load: () async -> Void
 
         var body: some View {
             NavigationStack {
@@ -263,7 +292,7 @@
                     }
                 }
                 .loading("Could not open the file", isReady: model.content.file != nil) {
-                    await model.loadFile(messageID)
+                    await load()
                 }
                 .privacySensitive()
             }

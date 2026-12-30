@@ -9,15 +9,22 @@ public protocol DecodedPicture: AnyObject, Sendable {}
 /// actor.
 public typealias DecodePicture = @Sendable (Data, Int) -> (any DecodedPicture)?
 
-/// The photo on the full screen, with the bytes to share.
+/// The photo on the full screen.
 public struct OpenPhoto: Equatable, Sendable {
     public let picture: any DecodedPicture
-    public let data: Data
+    /// The bytes to share. Nil for a draft, whose original can still hold a place.
+    public let data: Data?
     public let name: String
 
     public static func == (left: OpenPhoto, right: OpenPhoto) -> Bool {
         left.picture === right.picture && left.name == right.name
     }
+}
+
+/// What a tap on the picture in the composer opens.
+public enum DraftPreview: Hashable, Sendable {
+    case photo
+    case video
 }
 
 /// A download that needs the user's word first.
@@ -169,6 +176,7 @@ extension ShellModel {
                     self.setFullSize(false)
                 } else {
                     (self.photoSource, self.attachmentPicture) = (nil, nil)
+                    self.closeDraft()
                 }
                 job.dispose(in: self.backend)
                 await job.disposed()
@@ -196,6 +204,40 @@ extension ShellModel {
         dropStaged()
         photoSource?.cancel()
         (photoSource, isFullSize, attachmentPicture) = (nil, false, nil)
+        closeDraft()
+    }
+
+    /// Nil while there is nothing to look at. A photo opens while it is still being encrypted, and a
+    /// video only afterwards, because its viewer plays the encrypted file.
+    public var draftPreview: DraftPreview? {
+        guard attachmentPicture != nil else { return nil }
+        if photoSource != nil { return .photo }
+        if case .video = attachment?.kind { return .video }
+        return nil
+    }
+
+    public func openDraft() {
+        guard sheet == nil, let draftPreview else { return }
+        stopPlayback()
+        sheet = .draft(draftPreview)
+    }
+
+    /// The viewer never outlives what it shows.
+    func closeDraft() {
+        if case .draft = sheet { sheet = nil }
+    }
+
+    public func loadDraft() async {
+        if let photoSource {
+            await loadPhoto {
+                let data = try await photoSource.data()
+                return await self.decoded(data, Self.screenPixels).map {
+                    OpenPhoto(picture: $0, data: nil, name: "Photo")
+                }
+            }
+        } else if let attachment {
+            await loadFile { (attachment.source, attachment.name) }
+        }
     }
 
     /// Deletes the encrypted file, or the one that is being made.
@@ -324,14 +366,18 @@ extension ShellModel {
     }
 
     public func loadPhoto(_ id: Message.ID) async {
-        await perform("Could not open the photo") {
+        await loadPhoto {
             let (file, source) = try self.openFile(id)
-            let photo = try await self.currentSheet {
-                let data = try await self.backend.contents(of: source)
-                return await self.decoded(data, Self.screenPixels).map {
-                    OpenPhoto(picture: $0, data: data, name: FileName.safe(file.name))
-                }
+            let data = try await self.backend.contents(of: source)
+            return await self.decoded(data, Self.screenPixels).map {
+                OpenPhoto(picture: $0, data: data, name: FileName.safe(file.name))
             }
+        }
+    }
+
+    private func loadPhoto(_ read: @escaping () async throws -> OpenPhoto?) async {
+        await perform("Could not open the photo") {
+            let photo = try await self.currentSheet(read)
             guard let photo else { throw ChatFailure.unreadableFile }
             self.content.photo = photo
         }
@@ -339,12 +385,19 @@ extension ShellModel {
 
     /// Decrypts a copy for other apps to read. It is deleted with the sheet.
     public func loadFile(_ id: Message.ID) async {
+        await loadFile {
+            let (file, source) = try self.openFile(id)
+            return (source, file.name)
+        }
+    }
+
+    private func loadFile(_ find: () throws -> (source: FileSource, name: String)) async {
         let generation = sheetGeneration
         await perform("Could not open the file") {
-            let (file, source) = try self.openFile(id)
+            let (source, name) = try find()
             let result: Result<URL, any Error>
             do {
-                result = .success(try await self.backend.export(source, name: file.name))
+                result = .success(try await self.backend.export(source, name: name))
             } catch {
                 result = .failure(error)
             }

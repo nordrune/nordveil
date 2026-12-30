@@ -116,6 +116,8 @@ public final class ShellModel {
         case video(Message.ID)
         case file(Message.ID)
         case camera
+        /// What waits in the composer.
+        case draft(DraftPreview)
 
         public var id: Self { self }
     }

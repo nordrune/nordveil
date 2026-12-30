@@ -501,6 +501,20 @@
         }
     }
 
+    /// Takes the place of the share button while the photo or video is still a draft.
+    struct DraftRemoveButton: ToolbarContent {
+        let model: ShellModel
+
+        var body: some ToolbarContent {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Remove attachment", systemImage: "trash", role: .destructive) {
+                    model.discardAttachment()
+                }
+                .accessibilityIdentifier("draft.remove")
+            }
+        }
+    }
+
     /// Checklist of contacts, shared by the new group and invite screens.
     struct ContactPicker: View {
         let model: ShellModel

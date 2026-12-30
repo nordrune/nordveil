@@ -325,10 +325,27 @@
         private var staged: some View {
             HStack(spacing: Space.sm) {
                 if let picture = model.attachmentPicture {
-                    PictureImage(picture: picture)
-                        .scaledToFill()
-                        .frame(width: PhotoSize.staged, height: PhotoSize.staged)
-                        .clipShape(.rect(cornerRadius: Radius.field))
+                    if let preview = model.draftPreview {
+                        Button {
+                            model.openDraft()
+                        } label: {
+                            thumbnail(picture).overlay {
+                                if preview == .video {
+                                    Image(systemName: "play.fill")
+                                        .font(.caption)
+                                        .padding(Space.sm)
+                                        .background(
+                                            .black.opacity(CameraSize.scrim), in: .circle)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(preview == .photo ? "Photo" : "Video")
+                        .accessibilityHint("Opens it")
+                        .accessibilityIdentifier("composer.preview")
+                    } else {
+                        thumbnail(picture)
+                    }
                 }
                 if let file = model.attachment, case .voice(let seconds) = file.kind {
                     VoiceRow(model: model, source: file.source, seconds: seconds)
@@ -349,6 +366,16 @@
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("composer.attachment")
+        }
+
+        /// The picture is larger than its frame, so without its own shape it would take the touches
+        /// of the buttons beside it.
+        private func thumbnail(_ picture: any DecodedPicture) -> some View {
+            PictureImage(picture: picture)
+                .scaledToFill()
+                .frame(width: PhotoSize.staged, height: PhotoSize.staged)
+                .clipShape(.rect(cornerRadius: Radius.field))
+                .contentShape(.rect)
         }
 
         private func author(of message: Message) -> String? {

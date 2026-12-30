@@ -455,7 +455,8 @@
         /// Plays a decrypted copy that lives as long as this screen.
         struct VideoScreen: View {
             let model: ShellModel
-            let messageID: Message.ID
+            var isDraft = false
+            let load: () async -> Void
 
             var body: some View {
                 NavigationStack {
@@ -469,14 +470,15 @@
                     }
                     .toolbar {
                         SheetCloseButton()
-                        if let file = model.content.file {
+                        if isDraft { DraftRemoveButton(model: model) }
+                        if !isDraft, let file = model.content.file {
                             ToolbarItem(placement: .primaryAction) {
                                 ShareLink(item: file).accessibilityIdentifier("video.share")
                             }
                         }
                     }
                     .loading("Could not open the video", isReady: model.content.file != nil) {
-                        await model.loadFile(messageID)
+                        await load()
                     }
                     .privacySensitive()
                 }

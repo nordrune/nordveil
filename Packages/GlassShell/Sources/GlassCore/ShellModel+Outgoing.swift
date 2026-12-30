@@ -42,6 +42,7 @@ extension ShellModel: OutgoingQueue {
                 file: attachment))
         (staging, attachment, attachmentPicture, replyTarget) = (nil, nil, nil, nil)
         (photoSource, isFullSize) = (nil, false)
+        closeDraft()
         drafts[chat.id] = nil
         deliverInTurn(lastOutgoingID)
         return lastOutgoingID
