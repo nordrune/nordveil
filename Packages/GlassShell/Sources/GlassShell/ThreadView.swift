@@ -24,7 +24,11 @@
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.black)
                 .safeAreaBar(edge: .top) {
-                    if model.search != nil { ThreadSearchBar(model: model) }
+                    if model.search != nil {
+                        ThreadSearchBar(model: model)
+                    } else {
+                        EncryptionBanner(model: model, conversation: conversation)
+                    }
                 }
                 .safeAreaBar(edge: .bottom) {
                     ThreadFooter(model: model, conversation: conversation)
@@ -82,6 +86,62 @@
             case .group(let id): .group(id)
             case .pending, .request, .notes: nil
             }
+        }
+    }
+
+    /// Offers to repair the encryption where the user notices that messages are missing.
+    private struct EncryptionBanner: View {
+        @Environment(\.layoutMetrics) private var metrics
+        let model: ShellModel
+        let conversation: Conversation
+
+        var body: some View {
+            if case .contact(let id) = conversation.ref, conversation.status == .ready {
+                switch model.threadEncryption {
+                case .needsSync: outOfStep(id)
+                case .syncing: renewing
+                case .fine, .unavailable, nil: EmptyView()
+                }
+            }
+        }
+
+        private func outOfStep(_ id: Int64) -> some View {
+            HStack(spacing: Space.md) {
+                Image(systemName: "lock.trianglebadge.exclamationmark")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                Text("The encryption is out of step. New messages cannot be read.")
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Renew encryption") {
+                    Task { await model.syncEncryption(contact: id, force: false) }
+                }
+                .buttonStyle(.borderless)
+                .font(.footnote.weight(.semibold))
+                .frame(minHeight: Space.touch)
+                .disabled(model.isWorking)
+                .accessibilityIdentifier("thread.renewEncryption")
+            }
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.xs)
+            .shellGlassSurface(in: .rect(cornerRadius: Radius.panel))
+            .frame(maxWidth: metrics.readableWidth)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, metrics.gutter)
+            .padding(.vertical, Space.xs)
+        }
+
+        private var renewing: some View {
+            HStack(spacing: Space.sm) {
+                ProgressView().controlSize(.mini)
+                Text("Renewing encryption...").font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, Space.md)
+            .padding(.vertical, Space.sm)
+            .shellGlassSurface(in: .capsule)
+            .padding(.vertical, Space.xs)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("thread.renewingEncryption")
         }
     }
 

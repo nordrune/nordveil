@@ -83,6 +83,7 @@ private struct EventReply: WireBody {
         "contactConnecting": .contact("contact"),
         "contactConnected": .contact("contact"),
         "contactSndReady": .contact("contact"),
+        "contactRatchetSync": .contact("contact"),
         "contactDeletedByContact": .contact("contact"),
         "newMemberContactReceivedInv": .contact("contact"),
         "contactUpdated": .contact("toContact"),

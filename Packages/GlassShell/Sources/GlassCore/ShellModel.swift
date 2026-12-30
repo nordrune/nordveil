@@ -131,6 +131,9 @@ public final class ShellModel {
     /// Tags of the active profile, in the user's order.
     public internal(set) var tags: [ChatTag] = []
     public internal(set) var thread: ChatThread?
+    /// Nil until the core has answered, and for anything but a connected contact.
+    public internal(set) var threadEncryption: ContactDetails.Encryption?
+    @ObservationIgnored var encryptionRead: Task<Void, Never>?
     /// The search in the open chat. Nil while there is none.
     public internal(set) var search: ThreadSearch?
     /// Messages marked for one action. Nil while nothing is being picked.
@@ -357,6 +360,8 @@ public final class ShellModel {
     /// Everything that belongs to the open chat.
     private func clearThread() {
         thread = nil
+        encryptionRead?.cancel()
+        threadEncryption = nil
         search = nil
         picked = nil
         revealed = []
@@ -521,6 +526,7 @@ public final class ShellModel {
             apply(removals)
         case .conversation(let info, let replaced):
             upsert(info, replacing: replaced)
+            if info.id == selection { refreshEncryption() }
         case .stale(let ref):
             if thread?.id == ref.id { openThread(ref.id) }
             // The results may be gone as well, and an answer on its way is already old.
@@ -571,6 +577,9 @@ public final class ShellModel {
             if search?.results.id == chat.id { search?.results.replace(message) }
         }
         store(chat)
+        if chat.id == selection, entry.message.map(mayChangeEncryption) == true {
+            refreshEncryption()
+        }
         if let message = entry.message { playIfPending(message, in: chat.id) }
         if isReading { markOpenThreadRead() }
     }
@@ -640,6 +649,7 @@ public final class ShellModel {
         guard isLoaded, let chat = conversations.first(where: { $0.id == id }), chat.ref.hasMessages
         else { return }
         if thread?.id != id { thread = ChatThread(id: id) }
+        refreshEncryption()
         markOpenThreadRead()
         // What is shown now is read again, because some of it may be deleted.
         let shown = Dictionary((thread?.messages ?? []).map { ($0.id, $0) }) { $1 }

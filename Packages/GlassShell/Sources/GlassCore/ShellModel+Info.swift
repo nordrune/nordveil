@@ -31,6 +31,10 @@ extension ShellModel {
             content.contact = details
             // The core sends no event when a verification changes.
             edit(ref.id) { $0.isVerified = details.isVerified }
+            if thread?.id == ref.id {
+                encryptionRead?.cancel()
+                threadEncryption = details.encryption
+            }
         case .group(let id):
             content.group = try await currentSheet { try await self.backend.group(id) }
         case .pending, .request, .notes: break
@@ -121,12 +125,44 @@ extension ShellModel {
     }
 
     public func syncEncryption(contact id: Int64, force: Bool) async {
-        await work("Could not renew the encryption") { generation in
+        let isShown = await work("Could not renew the encryption") { generation in
             try await self.current {
                 try await self.backend.syncEncryption(contact: id, force: force)
             }
             try await self.readInfo(.contact(id), for: generation)
         }
+        if !isShown { refreshEncryption() }
+    }
+
+    /// Asks the core whether the open contact is still in step. Nobody waits for it, so a failure is
+    /// quiet and leaves the last answer. Of several requests only the newest one counts.
+    func refreshEncryption() {
+        encryptionRead?.cancel()
+        guard let chat = selected, thread?.id == chat.id, chat.status == .ready,
+            case .contact(let id) = chat.ref
+        else {
+            threadEncryption = nil
+            return
+        }
+        encryptionRead = Task {
+            guard !Task.isCancelled else { return }
+            await perform(nil) {
+                let details = try await self.current { try await self.backend.contact(id) }
+                try Task.checkCancellation()
+                self.threadEncryption = details.encryption
+                if self.sheet == .contact(id), self.content.contact != nil {
+                    self.content.contact = details
+                }
+            }
+        }
+    }
+
+    /// The core writes a line into the chat when it cannot decrypt, and when both sides have agreed
+    /// again. Anything that gets through may be the first sign that a renewal is over.
+    func mayChangeEncryption(_ message: Message) -> Bool {
+        if case .notice = message.body { return true }
+        return message.delivery == .failed || threadEncryption == .needsSync
+            || threadEncryption == .syncing
     }
 
     // MARK: Group
