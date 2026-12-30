@@ -47,6 +47,15 @@ private actor ScriptedTransport: CoreTransport {
 
     func failNextReopen() { failsNextReopen = true }
 
+    func writeFile(_ data: Data, to path: String) async throws -> FileKey { Self.fileKey }
+    func encryptFile(from source: String, to path: String) async throws -> FileKey { Self.fileKey }
+    func readFile(at path: String, key: FileKey) async throws -> Data { Data(path.utf8) }
+    func decryptFile(at path: String, key: FileKey, to target: String) async throws {}
+    func resizeImage(_ data: Data, limit: Int32) async throws -> Data { data }
+    func imageURI(_ data: Data, limit: Int32) async throws -> String { "data:" }
+
+    private static let fileKey = FileKey(key: "k", nonce: "n")
+
     private func storeCall(_ name: String) async {
         if isInCall { overlapped = true }
         isInCall = true
@@ -201,4 +210,49 @@ extension CoreReply {
     fileprivate func isResult(tagged expected: String) -> Bool {
         if case .result(let tag, _) = self { tag == expected } else { false }
     }
+}
+
+@Test func filesNeedAnOpenStore() async throws {
+    let session = CoreSession(transport: ScriptedTransport())
+    let key = FileKey(key: "k", nonce: "n")
+    await #expect(throws: CoreError.notOpen) { try await session.readFile(at: "/f", key: key) }
+    try await session.open(store)
+    #expect(try await session.readFile(at: "/f", key: key) == Data("/f".utf8))
+    #expect(try await session.writeFile(Data(), to: "/f") == key)
+    try await session.closeStore()
+    await #expect(throws: CoreError.notOpen) { try await session.writeFile(Data(), to: "/f") }
+    try await session.reopenStore()
+    #expect(try await session.encryptFile(from: "/a", to: "/b") == key)
+}
+
+@Test func fileKeyIsReadAndNeverPrinted() throws {
+    let key = try CoreFileReply.key(
+        from: Data(
+            #"{"_owsf":true,"result":{"cryptoArgs":{"fileKey":"sEcret=","fileNonce":"n0nce"}}}"#
+                .utf8))
+    #expect(key == FileKey(key: "sEcret=", nonce: "n0nce"))
+    #expect(!"\(key) \(String(reflecting: key)) \([key])".contains("sEcret"))
+    let refusal = Data(
+        #"{"_owsf":true,"error":{"writeError":"/private/path: does not exist"}}"#.utf8)
+    #expect(throws: CoreError.fileFailed) { try CoreFileReply.key(from: refusal) }
+    #expect(throws: CoreError.fileFailed) { try CoreFileReply.key(from: nil) }
+}
+
+@Test(arguments: [0, 1, 70_000])
+func fileContentsFollowTheirLength(count: Int) throws {
+    let contents = Data(repeating: 7, count: count)
+    var buffer = Data([0])
+    withUnsafeBytes(of: UInt32(count)) { buffer.append(contentsOf: $0) }
+    buffer.append(contents)
+    buffer.append(contentsOf: [9, 9])
+    #expect(
+        try buffer.withUnsafeBytes { try CoreFileReply.contents(at: $0.baseAddress) } == contents)
+}
+
+@Test func unreadableFileIsAnError() {
+    let buffer = Data([1]) + Data("/private/path: does not exist\0".utf8)
+    #expect(throws: CoreError.fileFailed) {
+        try buffer.withUnsafeBytes { try CoreFileReply.contents(at: $0.baseAddress) }
+    }
+    #expect(throws: CoreError.fileFailed) { try CoreFileReply.contents(at: nil) }
 }

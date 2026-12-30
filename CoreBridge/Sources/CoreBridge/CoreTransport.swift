@@ -43,6 +43,7 @@ public enum CoreError: Error, Equatable {
     case migrationBlocked(tag: String)
     case closeFailed(String)
     case reopenFailed(String)
+    case fileFailed
 }
 
 extension CoreError: LocalizedError {
@@ -56,6 +57,7 @@ extension CoreError: LocalizedError {
         case .migrationBlocked(let tag): "The chat database could not be opened (\(tag))."
         case .closeFailed: "The chat database could not be closed."
         case .reopenFailed: "The chat database could not be opened again."
+        case .fileFailed: "The file could not be read or written."
         }
     }
 }
@@ -73,4 +75,17 @@ public protocol CoreTransport: Sendable {
     func reopenStore() async throws
     /// Closes the files and drops the controller.
     func close() async throws
+
+    /// Encrypts `data` with a new key into the file at `path`.
+    func writeFile(_ data: Data, to path: String) async throws -> FileKey
+    /// Encrypts one file into another with a new key.
+    func encryptFile(from source: String, to path: String) async throws -> FileKey
+    /// Decrypts a file into memory only.
+    func readFile(at path: String, key: FileKey) async throws -> Data
+    /// Decrypts a file into another one. The caller protects and deletes that one.
+    func decryptFile(at path: String, key: FileKey, to target: String) async throws
+    /// A JPEG or PNG of at most `limit` bytes, without the metadata of the original.
+    func resizeImage(_ data: Data, limit: Int32) async throws -> Data
+    /// The same as a data URI of at most `limit` characters.
+    func imageURI(_ data: Data, limit: Int32) async throws -> String
 }

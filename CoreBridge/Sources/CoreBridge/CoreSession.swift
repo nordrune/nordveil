@@ -63,6 +63,40 @@ public actor CoreSession {
         return CoreReply(json: try await transport.send(command))
     }
 
+    // MARK: Files
+
+    public func writeFile(_ data: Data, to path: String) async throws -> FileKey {
+        try await openTransport().writeFile(data, to: path)
+    }
+
+    public func encryptFile(from source: String, to path: String) async throws -> FileKey {
+        try await openTransport().encryptFile(from: source, to: path)
+    }
+
+    public func readFile(at path: String, key: FileKey) async throws -> Data {
+        try await openTransport().readFile(at: path, key: key)
+    }
+
+    public func decryptFile(at path: String, key: FileKey, to target: String) async throws {
+        try await openTransport().decryptFile(at: path, key: key, to: target)
+    }
+
+    public func resizeImage(_ data: Data, limit: Int32) async throws -> Data {
+        try await openTransport().resizeImage(data, limit: limit)
+    }
+
+    public func imageURI(_ data: Data, limit: Int32) async throws -> String {
+        try await openTransport().imageURI(data, limit: limit)
+    }
+
+    /// Files are not touched while the store is closed, because the app is on its way out then.
+    private func openTransport() throws -> any CoreTransport {
+        guard state == .open else { throw CoreError.notOpen }
+        return transport
+    }
+
+    // MARK: Events
+
     /// Next event, or nil after the timeout. One caller should own this loop.
     public func nextEvent() async throws -> CoreReply? {
         guard state == .open || state == .storeClosed else { throw CoreError.notOpen }
