@@ -41,6 +41,12 @@ public enum GlassTint {
     public static let bubble: Double = 0.24
 }
 
+public enum CallSize {
+    /// Round buttons of the call screen.
+    public static let control: CGFloat = 56
+    public static let avatar: CGFloat = 128
+}
+
 public enum CameraSize {
     public static let shutter: CGFloat = 72
     /// The mark where the user tapped to focus.

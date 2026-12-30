@@ -9,10 +9,14 @@
         /// Stays true until a closing sheet is gone, because UIKit drops an alert over one.
         @State private var isCovered = false
         private let settingsAccessory: AnyView?
+        private let callVideo: CallVideo?
 
         /// `settingsAccessory` floats over the end of the settings.
-        public init(model: ShellModel, settingsAccessory: AnyView? = nil) {
+        public init(
+            model: ShellModel, callVideo: CallVideo? = nil, settingsAccessory: AnyView? = nil
+        ) {
             self.model = model
+            self.callVideo = callVideo
             self.settingsAccessory = settingsAccessory
         }
 
@@ -29,11 +33,12 @@
                     ThreadView(model: model)
                 }
             }
-            .environment(\.layoutMetrics, metrics)
             .onLayoutMetricsChange { metrics = $0 }
             .background(.black)
             .shellAlert(model, isActive: !isCovered && !needsAnswer)
             .privacyShield(model)
+            .callLayer(model, video: callVideo)
+            .environment(\.layoutMetrics, metrics)
             .sheet(item: sheet(fullScreen: false), onDismiss: { uncover() }) { layer($0) }
             #if os(iOS)
                 .fullScreenCover(item: sheet(fullScreen: true), onDismiss: { uncover() }) {
@@ -50,9 +55,10 @@
 
         private func layer(_ sheet: ShellModel.Sheet) -> some View {
             sheetContent(sheet)
-                .environment(\.layoutMetrics, metrics)
                 .shellAlert(model, on: sheet, isActive: true)
                 .privacyShield(model)
+                .incomingCalls(model)
+                .environment(\.layoutMetrics, metrics)
                 .onAppear { isCovered = true }
         }
 

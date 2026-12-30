@@ -55,6 +55,18 @@
                                 .accessibilityIdentifier("thread.search")
                         }
                     }
+                    if let calls = model.calls, calls.isEnabled, conversation.canCall,
+                        conversation.canSend, conversation.callPeer != nil, model.search == nil
+                    {
+                        ToolbarItemGroup(placement: .primaryAction) {
+                            Button("Voice call", systemImage: "phone") { model.startCall(.audio) }
+                                .disabled(calls.isInCall)
+                                .accessibilityIdentifier("thread.voiceCall")
+                            Button("Video call", systemImage: "video") { model.startCall(.video) }
+                                .disabled(calls.isInCall)
+                                .accessibilityIdentifier("thread.videoCall")
+                        }
+                    }
                     if let info {
                         ToolbarItem(placement: .primaryAction) {
                             Button("Info", systemImage: "info.circle") { model.sheet = info }
@@ -219,6 +231,8 @@
                                 choice(message, picked.contains(message.id), showsSender)
                             } else if message.isBubble {
                                 bubble(message, showsSender: showsSender)
+                            } else if case .call(let record) = message.body {
+                                CallRow(message: message, record: record)
                             } else {
                                 Notice(text: message.summary)
                             }

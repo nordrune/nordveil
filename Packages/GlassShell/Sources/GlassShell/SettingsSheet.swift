@@ -40,6 +40,12 @@
                                 .accessibilityIdentifier("settings.privacy")
                             NavigationLink("Notifications") { NotificationScreen(model: model) }
                                 .accessibilityIdentifier("settings.notifications")
+                            if let calls = model.calls {
+                                NavigationLink("Calls") {
+                                    CallSettingsScreen(model: model, calls: calls)
+                                }
+                                .accessibilityIdentifier("settings.calls")
+                            }
                             NavigationLink("Chat data") { ChatDataScreen(model: model) }
                                 .accessibilityIdentifier("settings.data")
                             NavigationLink("Network and servers") { NetworkScreen(model: model) }
