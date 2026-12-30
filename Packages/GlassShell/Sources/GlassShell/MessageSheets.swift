@@ -171,9 +171,12 @@
         @State private var zoom: CGFloat = 1
         @State private var offset = CGSize.zero
         @GestureState private var pinch: CGFloat = 1
+        @GestureState private var isPinching = false
         @GestureState private var drag = CGSize.zero
         @GestureState(resetTransaction: Transaction(animation: .snappy))
         private var pull: CGFloat = 0
+        /// Holds the photo where it was let go while the screen closes.
+        @State private var closingPull: CGFloat?
         @State private var lastPinch = Date.distantPast
         @Environment(\.dismiss) private var dismiss
         private static let maxZoom: CGFloat = 5
@@ -188,7 +191,7 @@
                             .scaleEffect(zoom * pinch)
                             .offset(
                                 x: offset.width + drag.width,
-                                y: offset.height + drag.height + pull
+                                y: offset.height + drag.height + (closingPull ?? pull)
                             )
                             // The black around the photo takes the gestures as well.
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -227,6 +230,7 @@
         private var magnify: some Gesture {
             MagnifyGesture()
                 .updating($pinch) { value, state, _ in state = value.magnification }
+                .updating($isPinching) { _, state, _ in state = true }
                 .onChanged { lastPinch = $0.time }
                 .onEnded {
                     lastPinch = $0.time
@@ -237,13 +241,18 @@
         private var pullDown: some Gesture {
             DragGesture()
                 .updating($pull) { value, state, _ in state = swipe(value).offset }
-                .onEnded { if swipe($0).closes { dismiss() } }
+                .onEnded {
+                    let end = swipe($0)
+                    guard end.closes else { return }
+                    closingPull = end.offset
+                    dismiss()
+                }
         }
 
         private func swipe(_ value: DragGesture.Value) -> PhotoSwipe {
             PhotoSwipe(
                 translation: value.translation, predicted: value.predictedEndTranslation,
-                sincePinch: value.time.timeIntervalSince(lastPinch))
+                sincePinch: isPinching ? 0 : value.time.timeIntervalSince(lastPinch))
         }
 
         private var move: some Gesture {
@@ -264,6 +273,7 @@
     /// Shows a decrypted copy that lives as long as this sheet.
     struct FileScreen: View {
         let model: ShellModel
+        var isDraft = false
         let load: () async -> Void
 
         var body: some View {
@@ -285,7 +295,8 @@
                 .inlineTitle(model.content.file?.lastPathComponent ?? "File")
                 .toolbar {
                     SheetCloseButton()
-                    if let file = model.content.file {
+                    if isDraft { DraftRemoveButton(model: model) }
+                    if !isDraft, let file = model.content.file {
                         ToolbarItem(placement: .primaryAction) {
                             ShareLink(item: file).accessibilityIdentifier("file.share")
                         }

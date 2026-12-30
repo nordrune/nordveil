@@ -6,6 +6,8 @@
     public struct ShellRootView: View {
         @Bindable private var model: ShellModel
         @State private var metrics = LayoutMetrics.initial
+        /// Stays true until a closing sheet is gone, because UIKit drops an alert over one.
+        @State private var isCovered = false
 
         public init(model: ShellModel) {
             self.model = model
@@ -27,11 +29,13 @@
             .environment(\.layoutMetrics, metrics)
             .onLayoutMetricsChange { metrics = $0 }
             .background(.black)
-            .shellAlert(model, isActive: model.sheet == nil && model.stage != .needsProfile)
+            .shellAlert(model, isActive: !isCovered && model.stage != .needsProfile)
             .privacyShield(model)
-            .sheet(item: sheet(fullScreen: false)) { layer($0) }
+            .sheet(item: sheet(fullScreen: false), onDismiss: { uncover() }) { layer($0) }
             #if os(iOS)
-                .fullScreenCover(item: sheet(fullScreen: true)) { layer($0) }
+                .fullScreenCover(item: sheet(fullScreen: true), onDismiss: { uncover() }) {
+                    layer($0)
+                }
             #endif
             .sheet(isPresented: needsProfile) {
                 OnboardingView(model: model)
@@ -44,9 +48,12 @@
         private func layer(_ sheet: ShellModel.Sheet) -> some View {
             sheetContent(sheet)
                 .environment(\.layoutMetrics, metrics)
-                .shellAlert(model, isActive: true)
+                .shellAlert(model, on: sheet, isActive: true)
                 .privacyShield(model)
+                .onAppear { isCovered = true }
         }
+
+        private func uncover() { isCovered = false }
 
         /// A photo or a video gets the whole screen, and everything else a sheet.
         private func sheet(fullScreen: Bool) -> Binding<ShellModel.Sheet?> {
@@ -96,7 +103,7 @@
                 #if os(iOS)
                     VideoScreen(model: model, isDraft: true) { await model.loadDraft() }
                 #else
-                    FileScreen(model: model) { await model.loadDraft() }
+                    FileScreen(model: model, isDraft: true) { await model.loadDraft() }
                 #endif
             case .camera:
                 #if os(iOS)
@@ -137,13 +144,18 @@
             }
         }
 
-        func shellAlert(_ model: ShellModel, isActive: Bool) -> some View {
+        /// Only the layer of the current sheet may show or clear the alert. The bindings compare it
+        /// live, because a closing sheet keeps the values it was built with.
+        func shellAlert(
+            _ model: ShellModel, on sheet: ShellModel.Sheet? = nil, isActive: Bool
+        ) -> some View {
             alert(
                 model.alert?.title ?? "",
                 isPresented: Binding {
-                    isActive && model.alert != nil && model.gate.showsContent
+                    isActive && model.sheet == sheet && model.alert != nil
+                        && model.gate.showsContent
                 } set: { shown in
-                    if !shown, isActive { model.alert = nil }
+                    if !shown, isActive, model.sheet == sheet { model.alert = nil }
                 }
             ) {
                 Button("OK") {}
