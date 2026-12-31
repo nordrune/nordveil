@@ -4,16 +4,6 @@
     import GlassCore
     import UniformTypeIdentifiers
 
-    extension PasteType {
-        static func known(_ identifier: String) -> PasteType {
-            let type = UTType(identifier)
-            let preferred = type?.preferredFilenameExtension.map { [$0] } ?? []
-            return PasteType(
-                identifier, supertypes: Set((type?.supertypes ?? []).map(\.identifier)),
-                extensions: preferred + (type?.tags[.filenameExtension] ?? []))
-        }
-    }
-
     enum PasteReader {
         /// Asks for the data before it returns, while the system still knows that the user pastes.
         @MainActor
@@ -126,6 +116,20 @@
         private static func content(of data: Data, name: String) async throws -> PastedContent {
             if ImageStripper.isPhoto(data) { return .photo(data) }
             return .file(try Captures.write(data, name: name))
+        }
+
+        /// Leaves the file where it is, because the model deletes it.
+        @concurrent
+        static func content(
+            ofShared file: URL, kind: PendingShare.Kind
+        ) async throws -> PastedContent {
+            switch kind {
+            case .video: return .video(file)
+            case .file: return .file(file)
+            case .photo:
+                let data = try Data(contentsOf: file)
+                return ImageStripper.isPhoto(data) ? .photo(data) : .file(file)
+            }
         }
 
         /// Only its name says what a linked file is.

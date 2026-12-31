@@ -64,6 +64,9 @@ struct NordveilApp: App {
             backend = sample
         }
         callVideo = CallVideo(engine: engine)
+        let shares = PendingShareStore.inAppGroup()
+        // What was still waiting for a chat when the app ended, also while it stays locked.
+        Task.detached(priority: .utility) { shares?.sweep(at: .now) }
         let model = ShellModel(
             isCoreLinked: lifecycle != nil,
             requiresAuthentication: defaults.bool(forKey: Self.requiresUnlockKey),
@@ -79,6 +82,7 @@ struct NordveilApp: App {
             saveSplit: { $0.save(to: .standard) },
             // The sample chats have no store, and their drafts must not wait for real ones.
             drafts: lifecycle == nil ? nil : DraftKeychain(),
+            shares: shares,
             voice: SystemVoice.tools(),
             calls: calls,
             backend: backend,
@@ -121,6 +125,7 @@ struct NordveilApp: App {
                 .onChange(of: model.shownAppearance, initial: true) { _, mode in
                     WindowAppearance.apply(mode)
                 }
+                .onOpenURL { model.open($0) }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     // First, because the reload that the gate starts waits for this resume.
                     lifecycle?.enter(phase)

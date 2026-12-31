@@ -1,6 +1,6 @@
 # Privacy policy
 
-Effective December 30, 2026. This policy covers Nordveil, an unofficial third-party iOS client compatible with the SimpleX network.
+Effective December 31, 2026. This policy covers Nordveil, an unofficial third-party iOS client compatible with the SimpleX network.
 
 ## What Nordveil collects
 
@@ -11,6 +11,7 @@ Nothing. There is no Nordveil account, no analytics, no telemetry, no advertisin
 - Profiles, contacts, groups, and messages are in an encrypted SQLite database (SQLCipher). Its passphrase is in the iOS Keychain. Both stay out of device backups.
 - Attachments the app stores are encrypted. Opening or sharing one makes a temporary decrypted copy, which is deleted afterwards.
 - Unsent drafts are in the Keychain of this device until you send or delete them. You can turn this off.
+- What you share into Nordveil from another app is copied into a protected folder on this device. The copy is deleted when you pick a chat or cancel, when you leave the app, and otherwise the next time the app starts, once it is older than 10 minutes. It stays out of backups.
 - App settings, such as the lock and the layout, are kept by iOS on the device. They contain no messages or contacts.
 
 Backups leave the app only when you export one or move to a new iPhone. Whoever has a backup and its passphrase can read your chats.

@@ -243,25 +243,7 @@ extension ShellModel {
                 reading.cancel()
             }
             return try await self.lane.run {
-                switch content {
-                case .photo(let data):
-                    let photo = PhotoSource { data }
-                    // The choice can change during a long read. Once the message is submitted, the
-                    // composer has the choice for the next one.
-                    let isFullSize: Bool
-                    if let index = self.place(of: job) {
-                        isFullSize = self.isFullSize
-                        self.attachments[index].photo = photo
-                        self.attachments[index].isFullSize = isFullSize
-                    } else {
-                        isFullSize = job.isFullSize
-                    }
-                    return try await self.staged(photo, isFullSize: isFullSize, for: id)
-                case .video(let raw):
-                    return try await self.staged({ try await convert(raw, $0) }, for: id)
-                case .file(let file):
-                    return try await self.staged(file)
-                }
+                try await self.staged(content, by: job, for: id, convert)
             }
         }
         guard canAttach else {
@@ -269,6 +251,57 @@ extension ShellModel {
             return await job.disposed()
         }
         await stage([newItem(.preparing(job), id: id)]).value
+    }
+
+    private func staged(
+        _ content: PastedContent, by job: StagingJob, for id: StagedItem.ID,
+        _ convert: @escaping @Sendable (URL, URL) async throws -> VideoClip
+    ) async throws -> StagedFile {
+        switch content {
+        case .photo(let data):
+            let photo = PhotoSource { data }
+            // The choice can change during a long read. Once the message is submitted, the
+            // composer has the choice for the next one.
+            let isFullSize: Bool
+            if let index = place(of: job) {
+                isFullSize = self.isFullSize
+                attachments[index].photo = photo
+                attachments[index].isFullSize = isFullSize
+            } else {
+                isFullSize = job.isFullSize
+            }
+            return try await staged(photo, isFullSize: isFullSize, for: id)
+        case .video(let raw):
+            return try await staged({ try await convert(raw, $0) }, for: id)
+        case .file(let file):
+            return try await staged(file)
+        }
+    }
+
+    /// Like pasted ones, but each is read only when its turn comes, because ten photos at once would
+    /// take too much memory.
+    @discardableResult
+    func attachShared(
+        _ files: [SharedFile],
+        read: @escaping @Sendable (URL, PendingShare.Kind) async throws -> PastedContent,
+        convert: @escaping @Sendable (URL, URL) async throws -> VideoClip
+    ) -> Task<Void, Never> {
+        stage(
+            files.map { file in
+                let id = newStagedID()
+                let kind = PendingShare.Item(kind: file.kind, name: file.url.lastPathComponent)
+                    .attachment
+                let cleanUp: @Sendable () async -> Void = { [backend] in
+                    await backend.removeCapture(file.url)
+                }
+                let job = StagingJob(kind, cleanUp: cleanUp) { job in
+                    try await self.lane.run {
+                        let content = try await read(file.url, file.kind)
+                        return try await self.staged(content, by: job, for: id, convert)
+                    }
+                }
+                return newItem(.preparing(job), id: id)
+            })
     }
 
     /// What does not fit is given up, and the user is told.

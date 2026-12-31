@@ -6,7 +6,9 @@ Nordveil pairs a native SwiftUI shell (Liquid Glass, iPhone Duo layouts, iOS 27+
 
 ## Status
 
-Early software. Core messaging works on the pinned upstream core: direct chats, groups, contact requests, addresses, one-time links, incognito, multiple profiles, server and network settings, editing, reactions, formatted text, mentions, forwarding, search, tags, public channels, notes to self, encrypted photos/videos/voice messages/files, one-to-one voice and video calls, encrypted backups, and moving to a new iPhone over the local network.
+Early software. Core messaging works on the pinned upstream core: direct chats, groups, contact requests, addresses, one-time links, incognito, multiple profiles, server and network settings, editing, reactions, formatted text, mentions, forwarding to several chats, sharing from other apps, search, tags, public channels, notes to self, encrypted photos/videos/voice messages/files, one-to-one voice and video calls, encrypted backups, and moving to a new iPhone over the local network.
+
+Reactions are limited to 👍 ❤ 😂 😢 😀 👎 🚀 ✅. The upstream core refuses every other emoji, so there is no picker for more. The ones you used last come first, and a swipe gives the one you choose in **Settings > Chat preferences**.
 
 Not built yet:
 - Instant push notifications (background refresh wakes periodically when enabled), so calls only ring while the app is open
@@ -48,6 +50,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the `make core` toolchain s
 | `PARITY.json` | Upstream iOS features at the pin: done, omitted with a reason, or todo |
 | `CoreBridge/` | Session and transport protocol; `Live/` is the only caller of the C FFI |
 | `Packages/GlassShell/` | `GlassCore` (state, wire protocol, rules, tests) and `GlassShell` (SwiftUI) |
+| `Sources/Share/` | Share extension: copies what other apps share into the App Group, without the core |
 | `Sources/App/` | Entry point, Keychain, storage, privacy manifest, and core lifecycle |
 | `Config/Base.xcconfig` | App identity; override team and bundle ID in gitignored `Config/Local.xcconfig` |
 

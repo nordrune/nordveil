@@ -93,12 +93,12 @@ public enum PasteRule {
     }
 
     /// The text beside a file is its name or its path, and nobody means to paste that.
-    private static func hasText(_ item: [PasteType]) -> Bool {
+    static func hasText(_ item: [PasteType]) -> Bool {
         !item.contains { $0.conforms(to: fileURL) }
             && item.contains { strings.contains($0.identifier) || $0.conforms(to: "public.url") }
     }
 
-    private static func source(of item: [PasteType], at index: Int) -> PasteSource? {
+    static func source(of item: [PasteType], at index: Int) -> PasteSource? {
         func source(_ type: PasteType, isFile: Bool = false) -> PasteSource {
             PasteSource(kind: kind(of: type), item: index, type: type, isFile: isFile)
         }

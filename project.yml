@@ -59,6 +59,7 @@ targets:
       - package: CoreBridge
       - package: GlassShell
       - package: WebRTC
+      - target: NordveilShare
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -76,6 +77,11 @@ targets:
         # Same answer as upstream's app: published open source encryption, US EAR 742.15(b).
         ITSAppUsesNonExemptEncryption: false
         CADisableMinimumFrameDurationOnPhone: true
+        # The share extension brings the app to the front with nordveil://share/<id>.
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: "$(APP_BUNDLE_IDENTIFIER).share"
+            CFBundleURLSchemes: [nordveil]
         NSFaceIDUsageDescription: Unlocks your conversations on this device.
         NSCameraUsageDescription: Shows you in video calls, takes photos and videos you send, and scans the QR code of someone you want to connect to or of an iPhone you are moving from.
         NSMicrophoneUsageDescription: Lets others hear you in voice and video calls, and records voice messages and the sound of videos you send.
@@ -107,6 +113,48 @@ targets:
           - UIInterfaceOrientationLandscapeRight
     entitlements:
       path: Sources/App/Nordveil.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - "$(APP_GROUP_IDENTIFIER)"
+
+  # Copies what other apps share into the App Group and opens the app. It never links the core, because
+  # two cores on one store break its encryption, and iOS ends an extension above 120 MB.
+  NordveilShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Sources/Share
+    dependencies:
+      - package: GlassShell
+        product: GlassCore
+    settings:
+      base:
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    configFiles:
+      Debug: Config/Share.xcconfig
+      Release: Config/Share.xcconfig
+    info:
+      path: Sources/Share/Info.plist
+      properties:
+        CFBundleDisplayName: "$(APP_DISPLAY_NAME)"
+        # App Store Connect refuses an extension with another version than its app.
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        AppGroupIdentifier: "$(APP_GROUP_IDENTIFIER)"
+        ITSAppUsesNonExemptEncryption: false
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController"
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsMovieWithMaxCount: 10
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+              NSExtensionActivationSupportsWebURLWithMaxCount: 10
+              NSExtensionActivationSupportsText: true
+    entitlements:
+      path: Sources/Share/NordveilShare.entitlements
       properties:
         com.apple.security.application-groups:
           - "$(APP_GROUP_IDENTIFIER)"

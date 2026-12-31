@@ -109,6 +109,7 @@
                 MemberSheet(model: model, groupID: group, memberID: id)
             case .message(let id): MessageInfoSheet(model: model, messageID: id)
             case .forward(let ids): ForwardSheet(model: model, messageIDs: ids)
+            case .incomingShare: IncomingShareSheet(model: model)
             case .share(let id): ShareScreen(model: model, messageID: id)
             case .photo(let id): PhotoScreen(model: model) { await model.loadPhoto(id) }
             case .file(let id): FileScreen(model: model) { await model.loadFile(id) }

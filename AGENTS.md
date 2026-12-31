@@ -11,6 +11,7 @@ Nordveil: unofficial third-party AGPL-3.0 iOS client on the untouched upstream S
 - "SimpleX" never appears in the app name, bundle ID, icon, scheme, or target names. Use it only to state compatibility.
 - Never copy upstream artwork or screenshots. They are not AGPL. Upstream Swift code is AGPL, so keep its copyright notice if you adapt any.
 - Decrypted content lives in `ShellModel` only. Do not log it, write it to `UserDefaults`, or cache it on disk. There are two exceptions. Opening or sharing a file and playing a video need a temporary copy. It goes through `TemporaryExports`, with complete protection, and is deleted when the sheet closes, on a purge, and at launch. Unsent drafts go through `DraftStore` into the Keychain and nowhere else, and never hold what someone else wrote.
+- The share extension never links `CoreBridge` or the core, and never learns a contact or group. It leaves only what the user shared, through `PendingShareStore`.
 
 ## Work
 
@@ -20,7 +21,7 @@ Nordveil: unofficial third-party AGPL-3.0 iOS client on the untouched upstream S
 - Lay out from `\.layoutMetrics`, never from size classes, device names, or screen bounds. Use `Space` and `Radius`.
 - Glass goes on floating controls only. Respect system Light and Dark appearance (OLED true black in Dark Mode), with System / Light / Dark choice in Appearance settings.
 - Every Swift, Python, and shell file carries the SPDX line.
-- `project.yml` is the source of truth. Identity lives in `Config/Base.xcconfig`.
+- `project.yml` is the source of truth. Identity lives in `Config/Base.xcconfig`, and both targets derive theirs from `APP_BUNDLE_IDENTIFIER`.
 
 ## Move the pin
 

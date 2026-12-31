@@ -49,6 +49,9 @@ require_team() {
       Config/Local.xcconfig | tail -n 1)"
   fi
   [ -n "$team" ] || die "set APP_DEVELOPMENT_TEAM in Config/Local.xcconfig (see Local.xcconfig.example)"
+  # The App Group follows APP_BUNDLE_IDENTIFIER, so the old name would split the app from its data.
+  ! grep -Eq '^[[:space:]]*PRODUCT_BUNDLE_IDENTIFIER' Config/Local.xcconfig \
+    || die "rename PRODUCT_BUNDLE_IDENTIFIER to APP_BUNDLE_IDENTIFIER in Config/Local.xcconfig"
 }
 
 # Sets ASC_AUTH_ARGS. Expand it as ${ASC_AUTH_ARGS[@]+"${ASC_AUTH_ARGS[@]}"}: macOS bash 3.2
@@ -76,6 +79,19 @@ run_beautify() {
   else
     cat
   fi
+}
+
+# App Store Connect and iOS refuse an extension that does not fit its app.
+require_share_extension() {
+  local app="$1" extension="$1/PlugIns/NordveilShare.appex" key
+  [ -f "$extension/Info.plist" ] || die "$app has no share extension"
+  for key in CFBundleShortVersionString CFBundleVersion AppGroupIdentifier; do
+    [ "$(plist_value "$extension/Info.plist" "$key")" = "$(plist_value "$app/Info.plist" "$key")" ] \
+      || die "the share extension has another $key than the app"
+  done
+  [ "$(plist_value "$extension/Info.plist" CFBundleIdentifier)" \
+    = "$(plist_value "$app/Info.plist" CFBundleIdentifier).share" ] \
+    || die "the bundle ID of the share extension does not belong to the app"
 }
 
 plist_value() {

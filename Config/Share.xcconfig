@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The share extension. Everything but its bundle ID comes from the app, also from Local.xcconfig.
+#include "Base.xcconfig"
+
+// iOS takes an extension only when its ID starts with the one of its app.
+PRODUCT_BUNDLE_IDENTIFIER = $(APP_BUNDLE_IDENTIFIER).share

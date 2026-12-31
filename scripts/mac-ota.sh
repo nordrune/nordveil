@@ -73,6 +73,7 @@ else
     || die "the archive has no OTA_META_URL: set it in Config/Local.xcconfig"
   [ -n "$(plist_value "$info" OTA_COMMIT 2>/dev/null)" ] \
     || die "the archive has no OTA_COMMIT"
+  require_share_extension "${info%/Info.plist}"
 
   echo "=== Exporting ==="
   xcodebuild -exportArchive \

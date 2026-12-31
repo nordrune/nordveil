@@ -2,8 +2,8 @@
 // APP_DEVELOPMENT_TEAM = YOURTEAMID
 
 // Contributors: the default bundle ID belongs to another team, so signing for a device needs your own.
-// The App Group and the refresh task follow it. Changing it later starts with an empty database.
-// PRODUCT_BUNDLE_IDENTIFIER = com.example.nordveil
+// The share extension, the App Group, and the refresh task follow it. Changing it later starts with an empty database.
+// APP_BUNDLE_IDENTIFIER = com.example.nordveil
 
 // Personal builds from `make ota` can look for a newer build when the settings open. The address is
 // the meta.json of the OTA page. `$()` keeps the two slashes from starting a comment.

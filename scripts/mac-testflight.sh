@@ -49,6 +49,8 @@ for key in OTA_META_URL OTA_COMMIT; do
 done
 ! grep -q itms-services "$app/$APP_NAME" || die "the archive contains the personal updater"
 
+require_share_extension "$app"
+
 echo "=== Uploading to App Store Connect ==="
 xcodebuild -exportArchive \
   -archivePath "$ARCHIVE_PATH" -exportPath "$EXPORT_PATH" \

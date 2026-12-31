@@ -2,14 +2,17 @@
 // Single source of truth for app identity. Override in Config/Local.xcconfig (gitignored).
 
 // The bundle ID cannot change after the first App Store Connect upload.
-PRODUCT_BUNDLE_IDENTIFIER = com.berserkresults.nordveil
+APP_BUNDLE_IDENTIFIER = com.berserkresults.nordveil
+// Of the app. Config/Share.xcconfig adds to it for the share extension.
+PRODUCT_BUNDLE_IDENTIFIER = $(APP_BUNDLE_IDENTIFIER)
 APP_DISPLAY_NAME = Nordveil
 
-// Holds the database and its passphrase. Changing it after the first install loses both.
-APP_GROUP_IDENTIFIER = group.$(PRODUCT_BUNDLE_IDENTIFIER)
+// Holds the database and its passphrase. Changing it after the first install loses both. The app and
+// its extension must get the same one, so it never follows PRODUCT_BUNDLE_IDENTIFIER.
+APP_GROUP_IDENTIFIER = group.$(APP_BUNDLE_IDENTIFIER)
 
 // The one background task: looking for new messages.
-APP_REFRESH_TASK = $(PRODUCT_BUNDLE_IDENTIFIER).refresh
+APP_REFRESH_TASK = $(APP_BUNDLE_IDENTIFIER).refresh
 
 // Keep blank here. Set the team in Config/Local.xcconfig.
 APP_DEVELOPMENT_TEAM =

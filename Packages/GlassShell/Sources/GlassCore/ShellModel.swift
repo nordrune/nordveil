@@ -87,6 +87,8 @@ public struct SheetContent: Equatable, Sendable {
     public internal(set) var console: [ConsoleEntry] = []
     public internal(set) var photo: OpenPhoto?
     public internal(set) var forward: ForwardRun?
+    /// Its folder is deleted when the sheet closes.
+    public internal(set) var share: IncomingShare?
     /// A decrypted copy, deleted when the sheet closes.
     public internal(set) var file: URL?
 }
@@ -121,6 +123,8 @@ public final class ShellModel {
         case servers
         case message(Message.ID)
         case forward([Message.ID])
+        /// Asks where to put what another app has shared.
+        case incomingShare
         case share(Message.ID)
         case photo(Message.ID)
         case video(Message.ID)
@@ -315,6 +319,11 @@ public final class ShellModel {
     /// Stays for all voice messages until the app ends.
     public internal(set) var voiceSpeed = VoiceSpeed.normal
 
+    /// Nil in a build without the App Group.
+    let shares: PendingShareStore?
+    /// Waits for the lock and the chats.
+    @ObservationIgnored var awaitedShare: UUID?
+    @ObservationIgnored var knownShares: Set<UUID> = []
     let voice: VoiceTools?
     /// Nil where the app has no WebRTC.
     public let calls: CallCenter?
@@ -360,6 +369,7 @@ public final class ShellModel {
         split: SplitState = SplitState(),
         saveSplit: @escaping @MainActor (SplitState) -> Void = { _ in },
         drafts: (any DraftStore)? = nil,
+        shares: PendingShareStore? = nil,
         voice: VoiceTools? = nil,
         calls: CallCenter? = nil,
         backend: any ChatBackend,
@@ -383,6 +393,7 @@ public final class ShellModel {
         self.split = split
         self.saveSplit = saveSplit
         draftKeeper = drafts.map(DraftKeeper.init)
+        self.shares = shares
         self.voice = voice
         self.calls = calls
         self.askForAlerts = askForAlerts
@@ -451,7 +462,10 @@ public final class ShellModel {
         if effects.contains(.load) {
             return Task { await load() }
         }
-        if gate.showsContent { markOpenThreadRead() }
+        if gate.showsContent {
+            markOpenThreadRead()
+            presentShare()
+        }
         return nil
     }
 
@@ -459,6 +473,7 @@ public final class ShellModel {
     /// `selection` is only a row ID, so the same chat reopens later.
     private func purge() {
         abandonMove()
+        forgetAwaitedShare()
         forgetChats()
         profile = nil
         sheet = nil
@@ -515,6 +530,7 @@ public final class ShellModel {
 
     func clearSheetContent() {
         if let file = content.file { Task { [backend] in await backend.removeExport(file) } }
+        if let share = content.share { removeShare(share.id) }
         if content.archive != nil { Task { [backend] in await backend.removeArchive() } }
         sheetGeneration += 1
         archiveGeneration += 1
@@ -552,6 +568,7 @@ public final class ShellModel {
             self.profile = profile
             try await readList()
             reportForward()
+            lookForShare()
             await calls?.refresh()
         } catch is CancellationError {
         } catch ChatFailure.moveUnconfirmed {
@@ -580,6 +597,7 @@ public final class ShellModel {
         listen()
         do {
             try await readList()
+            lookForShare()
         } catch is CancellationError {
         } catch {
             stage = .failed(Self.describe(error))

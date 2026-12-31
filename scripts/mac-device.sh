@@ -42,6 +42,7 @@ xcodebuild build \
   ${ASC_AUTH_ARGS[@]+"${ASC_AUTH_ARGS[@]}"} 2>&1 | run_beautify
 
 product="$derived/Build/Products/$config-iphoneos/$app.app"
+require_share_extension "$product"
 bundle="$(plist_value "$product/Info.plist" CFBundleIdentifier)"
 echo "=== Installing $bundle, $(du -sh "$product" | cut -f1 | tr -d ' ') ==="
 xcrun devicectl device install app --device "$device" "$product"

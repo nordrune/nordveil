@@ -80,20 +80,32 @@ class SwiftRules(unittest.TestCase):
 
 class RepoRules(unittest.TestCase):
     def test_placeholder_warns_until_release(self):
-        config = {
+        config = preflight.DERIVED_IDENTITY | {
             "APP_DISPLAY_NAME": "Glass Placeholder",
-            "PRODUCT_BUNDLE_IDENTIFIER": "com.example.simplexglass",
+            "APP_BUNDLE_IDENTIFIER": "com.example.simplexglass",
         }
         self.assertEqual([len(x) for x in preflight.check_identity(config, False)], [0, 1])
         self.assertEqual([len(x) for x in preflight.check_identity(config, True)], [1, 0])
 
     def test_updater_settings_stay_local(self):
-        config = {"APP_DISPLAY_NAME": "A", "PRODUCT_BUNDLE_IDENTIFIER": "org.a"}
+        config = preflight.DERIVED_IDENTITY | {
+            "APP_DISPLAY_NAME": "A",
+            "APP_BUNDLE_IDENTIFIER": "org.a",
+        }
         empty = dict.fromkeys(preflight.UPDATER_SETTINGS, "")
         self.assertEqual(preflight.check_identity(config | empty, True), ([], []))
         for setting in preflight.UPDATER_SETTINGS:
             with self.subTest(setting):
                 self.assertTrue(preflight.check_identity(config | {setting: "x"}, True)[0])
+
+    def test_app_group_never_follows_the_bundle_id_of_a_target(self):
+        config = preflight.DERIVED_IDENTITY | {
+            "APP_DISPLAY_NAME": "A",
+            "APP_BUNDLE_IDENTIFIER": "org.a",
+        }
+        self.assertEqual(preflight.check_identity(config, True), ([], []))
+        changed = config | {"APP_GROUP_IDENTIFIER": "group.$(PRODUCT_BUNDLE_IDENTIFIER)"}
+        self.assertEqual(len(preflight.check_identity(changed, True)[0]), 1)
 
     def test_rejects_private_addresses(self):
         for octets in ((10, 0, 0, 1), (172, 16, 0, 1), (172, 31, 9, 9), (192, 168, 1, 20)):
@@ -160,8 +172,11 @@ class RepoRules(unittest.TestCase):
                     self.assertEqual(preflight.repo_files(root), [root / "a.sh"])
 
     def test_display_name_never_uses_the_mark(self):
-        config = {"APP_DISPLAY_NAME": "SimpleX Glass", "PRODUCT_BUNDLE_IDENTIFIER": "a.b"}
-        self.assertTrue(preflight.check_identity(config, False)[0])
+        config = preflight.DERIVED_IDENTITY | {
+            "APP_DISPLAY_NAME": "SimpleX Glass",
+            "APP_BUNDLE_IDENTIFIER": "a.b",
+        }
+        self.assertEqual(len(preflight.check_identity(config, False)[0]), 1)
 
     def test_pin_rejects_beta_short_sha_and_changed_license(self):
         good = {
@@ -197,6 +212,40 @@ class RepoRules(unittest.TestCase):
     def test_voip_needs_pushkit(self):
         self.assertEqual(preflight.check_background_modes({"UIBackgroundModes": ["audio"]}), [])
         self.assertTrue(preflight.check_background_modes({"UIBackgroundModes": ["voip"]}))
+
+    def test_url_schemes_never_use_the_mark(self):
+        def problems(scheme):
+            return preflight.check_url_schemes(
+                {"CFBundleURLTypes": [{"CFBundleURLSchemes": [scheme]}]}
+            )
+
+        self.assertEqual(preflight.check_url_schemes({}), [])
+        self.assertEqual(problems("nordveil"), [])
+        self.assertEqual(len(problems("SimpleX-share")), 1)
+
+    def test_extension_never_gets_the_core(self):
+        good = {
+            "sources": [{"path": "Sources/Share"}],
+            "dependencies": [{"package": "GlassShell", "product": "GlassCore"}],
+            "settings": {"base": {"APPLICATION_EXTENSION_API_ONLY": True}},
+            "info": {
+                "properties": {
+                    "CFBundleShortVersionString": "$(MARKETING_VERSION)",
+                    "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
+                }
+            },
+        }
+        self.assertEqual(preflight.check_extension("S", good), [])
+        for bad in (
+            {"dependencies": [{"package": "CoreBridge"}]},
+            {"dependencies": [{"package": "GlassShell"}]},
+            {"dependencies": [{"framework": "Vendor/UpstreamCore.xcframework"}]},
+            {"sources": [{"path": "CoreBridge/Live"}]},
+            {"settings": {}},
+        ):
+            with self.subTest(bad):
+                self.assertEqual(len(preflight.check_extension("S", good | bad)), 1)
+        self.assertEqual(len(preflight.check_extension("S", good | {"info": {}})), 2)
 
     def test_call_frameworks_stay_in_the_app(self):
         for framework in ("WebRTC", "CallKit"):

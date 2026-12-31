@@ -5,7 +5,11 @@ import PackageDescription
 let package = Package(
     name: "GlassShell",
     platforms: [.iOS("27.0"), .macOS("27.0")],
-    products: [.library(name: "GlassShell", targets: ["GlassCore", "GlassShell"])],
+    products: [
+        .library(name: "GlassShell", targets: ["GlassCore", "GlassShell"]),
+        // For the share extension, which has no use for the views.
+        .library(name: "GlassCore", targets: ["GlassCore"]),
+    ],
     targets: [
         .target(name: "GlassCore", swiftSettings: [.swiftLanguageMode(.v6)]),
         .target(

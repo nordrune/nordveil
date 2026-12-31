@@ -46,6 +46,13 @@ OVERLAYS = ("project.core.yml", "project.ota.yml")
 CORE_SOURCE_SUFFIXES = {".hs", ".cabal", ".patch", ".diff", ".a", ".xcframework"}
 APP_GROUP = "$(APP_GROUP_IDENTIFIER)"
 PARITY_STATUSES = {"done", "omitted", "todo"}
+BUNDLE_ID = "$(APP_BUNDLE_IDENTIFIER)"
+# The App Group holds the database, and the extension has to reach the same one.
+DERIVED_IDENTITY = {
+    "PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID,
+    "APP_GROUP_IDENTIFIER": f"group.{BUNDLE_ID}",
+}
+EXTENSION_PRODUCTS = {("GlassShell", "GlassCore")}
 PLACEHOLDERS = ("com.example.simplexglass", "Glass Placeholder")
 
 OCTET = r"\.\d{1,3}"
@@ -144,9 +151,12 @@ def parse_xcconfig(text: str) -> dict[str, str]:
 def check_identity(config: dict[str, str], release: bool) -> tuple[list[str], list[str]]:
     problems, warnings = [], []
     name = config.get("APP_DISPLAY_NAME", "")
-    bundle = config.get("PRODUCT_BUNDLE_IDENTIFIER", "")
+    bundle = config.get("APP_BUNDLE_IDENTIFIER", "")
     if not name or not bundle:
         problems.append("Config/Base.xcconfig: APP_DISPLAY_NAME and bundle ID are required")
+    for setting, value in DERIVED_IDENTITY.items():
+        if config.get(setting) != value:
+            problems.append(f"Config/Base.xcconfig: {setting} must be {value}")
     if "simplex" in name.lower():
         problems.append("Config/Base.xcconfig: APP_DISPLAY_NAME must not use the SimpleX mark")
     for setting in UPDATER_SETTINGS:
@@ -289,6 +299,41 @@ def check_background_modes(info: dict) -> list[str]:
     return []
 
 
+def check_url_schemes(info: dict) -> list[str]:
+    schemes = [
+        scheme
+        for kind in info.get("CFBundleURLTypes", [])
+        for scheme in kind.get("CFBundleURLSchemes", [])
+    ]
+    return [
+        f"project.yml: URL scheme {scheme} uses the SimpleX mark"
+        for scheme in schemes
+        if "simplex" in scheme.lower()
+    ]
+
+
+def check_extension(name: str, target: dict) -> list[str]:
+    """No second core: an extension gets the pure rules of GlassCore and nothing else."""
+    problems = []
+    for dependency in target.get("dependencies", []):
+        if (dependency.get("package"), dependency.get("product")) not in EXTENSION_PRODUCTS:
+            problems.append(f"project.yml: extension {name} may only link GlassCore")
+    if any(source["path"].startswith("CoreBridge") for source in target.get("sources", [])):
+        problems.append(f"project.yml: extension {name} must not run the core")
+    # PyYAML reads YES as a boolean, and yq as a text.
+    api_only = target.get("settings", {}).get("base", {}).get("APPLICATION_EXTENSION_API_ONLY")
+    if api_only not in (True, "YES"):
+        problems.append(f"project.yml: extension {name} needs APPLICATION_EXTENSION_API_ONLY")
+    info = target.get("info", {}).get("properties", {})
+    for key, setting in (
+        ("CFBundleShortVersionString", "$(MARKETING_VERSION)"),
+        ("CFBundleVersion", "$(CURRENT_PROJECT_VERSION)"),
+    ):
+        if info.get(key) != setting:
+            problems.append(f"project.yml: extension {name} needs {key} {setting}, like the app")
+    return problems
+
+
 def check_project(spec: dict, root: Path) -> list[str]:
     problems = []
     base = spec.get("settings", {}).get("base", {})
@@ -317,7 +362,10 @@ def check_project(spec: dict, root: Path) -> list[str]:
         if info.get("UIRequiresFullScreen"):
             problems.append("project.yml: UIRequiresFullScreen breaks Duo postures")
         problems += check_background_modes(info)
-        if len(info.get("UISupportedInterfaceOrientations", [])) < 3:
+        problems += check_url_schemes(info)
+        if target.get("type") == "app-extension":
+            problems += check_extension(name, target)
+        elif len(info.get("UISupportedInterfaceOrientations", [])) < 3:
             problems.append(f"project.yml: {name} must support portrait and both landscapes")
         entitlements = target.get("entitlements", {}).get("properties", {})
         if APP_GROUP not in entitlements.get("com.apple.security.application-groups", []):
