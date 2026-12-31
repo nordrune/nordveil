@@ -159,7 +159,8 @@ public enum PasteRule {
     }
 }
 
-/// One load from the pasteboard. The system answers it or the paste is given up, whichever is first.
+/// One load from the pasteboard or the photo library. The system answers it or it is given up,
+/// whichever is first.
 public final class PasteLoad<Value: Sendable>: Sendable {
     private struct State {
         var continuation: CheckedContinuation<Value, any Error>?
@@ -170,8 +171,10 @@ public final class PasteLoad<Value: Sendable>: Sendable {
 
     private init() {}
 
-    @MainActor
-    public static func value(_ start: (PasteLoad) -> Progress) async throws -> Value {
+    /// `start` runs where the caller does.
+    public static func value(
+        isolation: isolated (any Actor)? = #isolation, _ start: (PasteLoad) -> Progress
+    ) async throws -> Value {
         let load = PasteLoad()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in

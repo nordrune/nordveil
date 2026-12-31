@@ -165,18 +165,27 @@
         @Environment(\.layoutMetrics) private var metrics
         @Environment(\.dynamicTypeSize) private var textSize
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.scenePhase) private var scenePhase
         let model: ShellModel
         let conversation: Conversation
         let availableHeight: CGFloat
-        @State private var barHeight: CGFloat = 0
+        @State private var barSize = CGSize.zero
         @State private var text: String
         @State private var selection = NSRange(location: 0, length: 0)
         @State private var editor = ComposerEditor()
         @State private var isSaving = false
         @State private var isPickingPhoto = false
         @State private var isPickingFile = false
-        @State private var picked: PhotosPickerItem?
+        @State private var picked: [PhotosPickerItem] = []
         @State private var isFocused = false
+        @State private var panel: MediaPanel?
+        /// Since it was opened. Until then, the whole screen can take its place.
+        @State private var hasShownPanel = false
+        /// The keyboard was there before the panel.
+        @State private var returnsFocus = false
+        #if os(iOS)
+            @State private var recents = RecentMedia()
+        #endif
 
         init(model: ShellModel, conversation: Conversation, availableHeight: CGFloat) {
             self.model = model
@@ -215,31 +224,49 @@
         }
 
         /// What the bar leaves, less the space below the picker and the same above it.
-        private var pickerRoom: CGFloat { availableHeight - barHeight - Space.sm * 2 }
+        private var pickerRoom: CGFloat { availableHeight - barSize.height - Space.sm * 2 }
 
         var body: some View {
             let query = self.query
             let members = query.map { model.members(for: $0) } ?? []
-            let showsPicker = !members.isEmpty && pickerRoom >= Space.touch
-            VStack(spacing: Space.sm) {
-                // Not in the glass of the composer, which would melt into it.
-                if let query, showsPicker {
-                    MentionPicker(
-                        model: model, members: members, mentioned: model.mentioned(in: text),
-                        maxHeight: pickerRoom
-                    ) {
-                        mention($0, for: query)
+            // It would take the camera away in the middle of a video.
+            let showsPicker =
+                !members.isEmpty && pickerRoom >= Space.touch && !model.isFilming
+            let layout = MediaPanelLayout(
+                width: barSize.width, room: pickerRoom, fullHeight: metrics.fullHeight)
+            // A sheet covers the camera, which must not go on behind it.
+            let shownPanel =
+                showsPicker || layout.height == nil || (panel == .camera && model.sheet != nil)
+                ? nil : panel
+            return pickers {
+                VStack(spacing: Space.sm) {
+                    // Neither is in the glass of the composer, which would melt into it.
+                    if let query, showsPicker {
+                        MentionPicker(
+                            model: model, members: members, mentioned: model.mentioned(in: text),
+                            maxHeight: pickerRoom
+                        ) {
+                            mention($0, for: query)
+                        }
+                        .transition(pickerTransition)
                     }
-                    .transition(pickerTransition)
+                    if let shownPanel { mediaPanel(shownPanel, layout) }
+                    bar
+                        .onGeometryChange(for: CGSize.self) {
+                            $0.size
+                        } action: {
+                            barSize = $0
+                        }
                 }
-                bar
-                    .onGeometryChange(for: CGFloat.self) {
-                        $0.size.height
-                    } action: {
-                        barHeight = $0
-                    }
+                .animation(reduceMotion ? nil : .snappy, value: showsPicker)
+                .animation(reduceMotion ? nil : .snappy, value: shownPanel == nil)
             }
-            .animation(reduceMotion ? nil : .snappy, value: showsPicker)
+            .onChange(of: allowsPanel) { _, isAllowed in
+                if !isAllowed { closePanel(restoresFocus: false) }
+            }
+            .task(id: panel != nil && layout.height == nil && !isFocused) {
+                if panel != nil, layout.height == nil, !isFocused { await replacePanel() }
+            }
             // Someone may have joined since the chat was opened.
             .task(id: query == nil) {
                 if query != nil { await model.loadThreadMembers() }
@@ -258,38 +285,127 @@
                 model.wantsReplyFocus = false
                 isFocused = true
             }
-            .photosPicker(
-                isPresented: $isPickingPhoto, selection: $picked,
-                matching: .any(of: [.images, .videos]),
-                // Anything else makes the system convert it first, and quality is lost twice.
-                preferredItemEncoding: .current
-            )
-            .onChange(of: picked) { _, item in
-                guard let item else { return }
-                picked = nil
-                Task {
-                    // A live photo has both, and goes as a photo.
-                    let kinds = item.supportedContentTypes
-                    if kinds.contains(where: { $0.conforms(to: .movie) }),
-                        !kinds.contains(where: { $0.conforms(to: .image) })
-                    {
-                        await model.attachVideo { file in
-                            guard
-                                let movie = try await item.loadTransferable(type: PickedMovie.self)
-                            else { throw ChatFailure.unreadableFile }
-                            defer { Captures.remove(movie.file) }
-                            return try await VideoReader.convert(movie.file, into: file)
-                        }
-                    } else {
-                        await model.attachPhoto { try await PhotoReader.read(item) }
-                    }
+        }
+
+        private func pickers(@ViewBuilder _ content: () -> some View) -> some View {
+            content()
+                .photosPicker(
+                    isPresented: $isPickingPhoto, selection: $picked,
+                    maxSelectionCount: max(1, model.attachmentRoom - markedCount),
+                    selectionBehavior: .ordered, matching: .any(of: [.images, .videos]),
+                    // Anything else makes the system convert it first, and quality is lost twice.
+                    preferredItemEncoding: .current
+                )
+                .onChange(of: picked) { _, items in
+                    guard !items.isEmpty else { return }
+                    picked = []
+                    // What was marked in the panel came first.
+                    attachMarked()
+                    model.attach(items.map(MediaPick.picked))
+                    closePanel()
                 }
-            }
-            .fileImporter(isPresented: $isPickingFile, allowedContentTypes: [.item]) { result in
-                guard case .success(let url) = result else { return }
-                Task { await model.attachFile(at: url) }
+                .fileImporter(
+                    isPresented: $isPickingFile, allowedContentTypes: [.item],
+                    allowsMultipleSelection: true
+                ) { result in
+                    guard case .success(let files) = result else { return }
+                    model.attach(files.map(MediaPick.file))
+                }
+        }
+
+        // MARK: Panel
+
+        @ViewBuilder
+        private func mediaPanel(_ panel: MediaPanel, _ layout: MediaPanelLayout) -> some View {
+            #if os(iOS)
+                MediaPanelView(
+                    model: model, recents: recents, panel: panel, layout: layout,
+                    width: barSize.width, actions: panelActions
+                )
+                .onAppear { hasShownPanel = true }
+                .transition(pickerTransition)
+            #endif
+        }
+
+        private var allowsPanel: Bool {
+            conversation.canSendFiles && model.editTarget == nil && model.recording == nil
+                && scenePhase != .background && model.calls?.isInCall != true
+        }
+
+        /// The keyboard makes room for it.
+        private func open(_ next: MediaPanel) {
+            if next == .camera { model.stopPlayback() }
+            #if os(iOS)
+                if next == .photos, PhotoLibrary.access.needsSystemPicker {
+                    closePanel()
+                    isPickingPhoto = true
+                    return
+                }
+                if panel == nil { (returnsFocus, hasShownPanel) = (isFocused, false) }
+                isFocused = false
+                panel = next
+            #else
+                isPickingPhoto = true
+            #endif
+        }
+
+        private func closePanel(restoresFocus: Bool = true) {
+            guard panel != nil else { return }
+            panel = nil
+            #if os(iOS)
+                recents.close()
+            #endif
+            if restoresFocus, returnsFocus { isFocused = true }
+            returnsFocus = false
+        }
+
+        /// There is no room for it, also without the keyboard, which needs a moment to go.
+        private func replacePanel() async {
+            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            guard let missed = panel else { return }
+            let wasShown = hasShownPanel
+            closePanel(restoresFocus: false)
+            guard !wasShown else { return }
+            switch missed {
+            case .photos: isPickingPhoto = true
+            case .camera: model.sheet = .camera
             }
         }
+
+        private var markedCount: Int {
+            #if os(iOS)
+                recents.selection.count
+            #else
+                0
+            #endif
+        }
+
+        private func attachMarked() {
+            #if os(iOS)
+                let picks = recents.takeSelection()
+                if !picks.isEmpty { model.attach(picks) }
+            #endif
+        }
+
+        #if os(iOS)
+            private var panelActions: MediaPanelView.Actions {
+                MediaPanelView.Actions(
+                    close: { closePanel() },
+                    add: {
+                        attachMarked()
+                        closePanel()
+                    },
+                    openPhotos: { open(.photos) },
+                    openSystemPicker: {
+                        if PhotoLibrary.access.needsSystemPicker { closePanel() }
+                        isPickingPhoto = true
+                    },
+                    openFullCamera: {
+                        closePanel(restoresFocus: false)
+                        model.sheet = .camera
+                    })
+            }
+        #endif
 
         private var pickerTransition: AnyTransition {
             reduceMotion
@@ -345,8 +461,10 @@
                 }
                 if !model.voiceParts.isEmpty {
                     LongRecording(model: model)
-                } else if model.attachment != nil || model.isStaging {
-                    staged
+                } else if model.attachments.first?.isVoice == true {
+                    StagedVoice(model: model)
+                } else if !model.attachments.isEmpty {
+                    AttachmentStrip(model: model)
                 }
                 ComposerField(
                     model: model, text: typedText, isFocused: $isFocused, selection: $selection,
@@ -355,6 +473,8 @@
             .padding(.horizontal, Space.lg)
             .padding(.vertical, Space.md)
             .shellGlassSurface(in: .rect(cornerRadius: Radius.panel), interactive: true)
+            // The keyboard could push the camera away in the middle of a video.
+            .allowsHitTesting(!model.isFilming)
         }
 
         private var sendButton: some View {
@@ -370,7 +490,7 @@
             .shellGlassButton(prominent: true)
             .barButton()
             .disabled(
-                isEmpty || isSaving || model.recording == .starting
+                isEmpty || isSaving || model.recording == .starting || model.isFilming
             )
             .keyboardShortcut(.return, modifiers: .command)
             .accessibilityIdentifier("composer.send")
@@ -392,7 +512,7 @@
             .controlSize(.large)
             .shellGlassButton()
             .barButton()
-            .disabled(!conversation.canSendVoice)
+            .disabled(!conversation.canSendVoice || model.isFilming)
             .accessibilityHint(
                 conversation.canSendVoice ? "" : "The settings of this chat do not allow it"
             )
@@ -402,96 +522,24 @@
         private var attachMenu: some View {
             Menu("Attach", systemImage: "plus") {
                 #if os(iOS)
-                    Button("Take Photo or Video", systemImage: "camera") {
-                        model.stopPlayback()
-                        model.sheet = .camera
-                    }
-                    .disabled(!CameraScreen.isAvailable)
-                    .accessibilityIdentifier("composer.camera")
+                    Button("Camera", systemImage: "camera") { open(.camera) }
+                        .accessibilityIdentifier("composer.camera")
                 #endif
-                Button("Photo Library", systemImage: "photo.on.rectangle") { isPickingPhoto = true }
+                Button("Photos", systemImage: "photo.on.rectangle") { open(.photos) }
                     .accessibilityIdentifier("composer.photo")
-                Button("Choose File", systemImage: "folder") { isPickingFile = true }
+                Button("Files", systemImage: "paperclip") { isPickingFile = true }
                     .accessibilityIdentifier("composer.file")
             }
+            // It opens upwards, which would turn the order around.
+            .menuOrder(.fixed)
             .labelStyle(.iconOnly)
             .font(.headline)
             .buttonBorderShape(.circle)
             .controlSize(.large)
             .shellGlassButton()
             .barButton()
-            .disabled(model.isStaging)
+            .disabled(model.attachmentRoom == 0 || model.isFilming)
             .accessibilityIdentifier("composer.attach")
-        }
-
-        /// At accessibility sizes the words go below, because the buttons leave them no room.
-        private var staged: some View {
-            VStack(alignment: .leading, spacing: Space.sm) {
-                stagedRow
-                if textSize.isAccessibilitySize { stagedFile }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("composer.attachment")
-        }
-
-        private var stagedRow: some View {
-            HStack(spacing: Space.sm) {
-                if let picture = model.attachmentPicture {
-                    if let preview = model.draftPreview {
-                        Button {
-                            model.openDraft()
-                        } label: {
-                            thumbnail(picture).overlay {
-                                if preview == .video {
-                                    Image(systemName: "play.fill")
-                                        .font(.caption)
-                                        .fixedSymbol()
-                                        .padding(Space.sm)
-                                        .scrimSurface(in: .circle)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(preview == .photo ? "Photo" : "Video")
-                        .accessibilityHint("Opens it")
-                        .accessibilityIdentifier("composer.preview")
-                    } else {
-                        thumbnail(picture)
-                    }
-                }
-                if !textSize.isAccessibilitySize { stagedFile }
-                Spacer(minLength: Space.sm)
-                if model.canChooseSize { FullSizeToggle(model: model) }
-                CancelButton(title: "Remove attachment") { model.discardAttachment() }
-            }
-        }
-
-        @ViewBuilder
-        private var stagedFile: some View {
-            if let file = model.attachment, case .voice(let seconds) = file.kind {
-                VoiceRow(model: model, source: file.source, seconds: seconds)
-            } else if let file = model.attachment {
-                VStack(alignment: .leading, spacing: Space.xxs) {
-                    Text(file.name).growingLineLimit(1).truncationMode(.middle)
-                    Text(file.size, format: .byteCount(style: .file)).foregroundStyle(.secondary)
-                }
-                .font(.caption)
-                .privacySensitive()
-            } else {
-                ProgressView().controlSize(.small)
-                Text("Preparing").font(.caption).foregroundStyle(.secondary)
-            }
-        }
-
-        /// The picture is larger than its frame, so without its own shape it would take the touches
-        /// of the buttons beside it.
-        private func thumbnail(_ picture: any DecodedPicture) -> some View {
-            PictureImage(picture: picture)
-                .scaledToFill()
-                .frame(width: PhotoSize.staged, height: PhotoSize.staged)
-                .clipShape(.rect(cornerRadius: Radius.field))
-                .contentShape(.rect)
-                .privacySensitive()
         }
 
         private func author(of message: Message) -> String? {
@@ -513,14 +561,19 @@
             guard text.allSatisfy(\.isWhitespace), model.recording == nil else { return false }
             // A caption can be taken away, and a message cannot.
             if let target = model.editTarget { return target.attachment == nil }
-            return model.attachment == nil && !model.isStaging
+            return model.attachments.isEmpty && markedCount == 0
         }
 
         /// A message leaves at once, and `OutgoingRow` shows how far it is. An edit stays until the
         /// core has taken it, and its end brings the draft back.
         private func send() {
             guard model.editTarget != nil else {
-                if model.submit(text) != nil { text = "" }
+                // What is marked shows its number already, so it is part of the message.
+                attachMarked()
+                if model.submit(text) != nil {
+                    text = ""
+                    closePanel(restoresFocus: false)
+                }
                 return
             }
             let edited = text
@@ -532,37 +585,20 @@
         }
     }
 
-    /// Lies on the glass of the composer, so it has none itself.
-    private struct FullSizeToggle: View {
-        let model: ShellModel
-
-        var body: some View {
-            Button {
-                model.setFullSize(!model.isFullSize)
-            } label: {
-                Text("HD")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(
-                        model.isFullSize ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)
-                    )
-                    .padding(.horizontal, Space.sm)
-                    .padding(.vertical, Space.xs)
-                    .background(
-                        model.isFullSize
-                            ? AnyShapeStyle(.tint.opacity(GlassTint.bubble))
-                            : AnyShapeStyle(.quaternary),
-                        in: .capsule
-                    )
-                    .choiceBorder(model.isFullSize, in: .capsule)
-                    .touchTarget()
+    extension MediaPick {
+        /// From the system's picker. A live photo has both, and goes as a photo.
+        static func picked(_ item: PhotosPickerItem) -> MediaPick {
+            let kinds = item.supportedContentTypes
+            guard kinds.contains(where: { $0.conforms(to: .movie) }),
+                !kinds.contains(where: { $0.conforms(to: .image) })
+            else { return .photo { try await PhotoReader.read(item) } }
+            return .video { file in
+                guard let movie = try await item.loadTransferable(type: PickedMovie.self) else {
+                    throw ChatFailure.unreadableFile
+                }
+                defer { Captures.remove(movie.file) }
+                return try await VideoReader.convert(movie.file, into: file)
             }
-            .buttonStyle(.plain)
-            .sensoryFeedback(.selection, trigger: model.isFullSize)
-            .accessibilityLabel("Full size")
-            .accessibilityValue(model.isFullSize ? "On" : "Off")
-            .accessibilityHint("Sends the photo in high quality, without its place and camera data")
-            .accessibilityAddTraits(.isToggle)
-            .accessibilityIdentifier("composer.hdToggle")
         }
     }
 

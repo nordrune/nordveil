@@ -18,8 +18,18 @@ struct HeldDraft: Codable, Equatable, Sendable {
     var attachment: StagedFile?
     /// The parts of a long recording before `attachment`.
     var parts: [StagedFile]?
+    /// More photos, videos, and files after `attachment`.
+    var others: [StagedFile]?
 
-    var files: [StagedFile] { (parts ?? []) + (attachment.map { [$0] } ?? []) }
+    var files: [StagedFile] {
+        (parts ?? []) + (attachment.map { [$0] } ?? []) + (others ?? [])
+    }
+    /// For the chat list.
+    var label: String? {
+        guard let label = attachment?.attachment.label else { return nil }
+        guard let others, !others.isEmpty else { return label }
+        return "\(label) and \(others.count) more"
+    }
     var isEmpty: Bool { reply == nil && files.isEmpty }
 }
 

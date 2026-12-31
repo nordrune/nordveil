@@ -22,14 +22,14 @@ extension ShellModel: OutgoingQueue {
         if recording != nil {
             guard let sound = stopRecorder() else { return nil }
             if let job = voiceJob(sound) {
-                staging = job
+                attachments = [newItem(.preparing(job))]
             } else {
                 Task { [backend] in await backend.removeCapture(sound.file) }
                 guard !voiceParts.isEmpty else { return nil }
                 _ = takeUpLastPart()
             }
         }
-        guard !text.isEmpty || attachment != nil || staging != nil else { return nil }
+        guard !text.isEmpty || !attachments.isEmpty else { return nil }
         let quote =
             replyTarget.map {
                 Message.Quote(
@@ -37,24 +37,27 @@ extension ShellModel: OutgoingQueue {
                     text: $0.plainText ?? $0.summary)
             } ?? awaitedReply.map { Message.Quote(messageID: $0, sender: nil, text: "") }
         let mentions = Mentions.used(draftMentions[chat.id] ?? [:], in: text)
-        let files = voiceParts.map { ($0.file, $0.job) } + [(attachment, staging)]
-        let ids = files.enumerated().map { place, piece in
-            // A long recording reads like one message, so the text and the reply are at its start.
-            let (file, job) = piece
+        typealias Piece = (file: StagedFile?, job: StagingJob?, picture: (any DecodedPicture)?)
+        var pieces: [Piece] = voiceParts.map { ($0.file, $0.job, nil) }
+        pieces += attachments.map { ($0.file, $0.job, $0.picture) }
+        if pieces.isEmpty { pieces = [(nil, nil, nil)] }
+        let ids = pieces.enumerated().map { place, piece in
+            // All of them read like one message, so the text and the reply are at the start.
+            let (file, job, picture) = piece
             lastOutgoingID += 1
             outgoing.append(
                 OutgoingMessage(
                     id: lastOutgoingID, chat: chat.id, text: place == 0 ? text : "",
                     mentions: place == 0 ? mentions : [:],
                     quote: place == 0 ? quote : nil,
-                    attachment: file?.attachment ?? job?.kind, picture: attachmentPicture,
+                    attachment: file?.attachment ?? job?.kind, picture: picture,
                     ref: chat.ref, asGroup: chat.sendsAsGroup, owner: profile?.userID, job: job,
                     file: file))
             return lastOutgoingID
         }
         voiceParts = []
-        (staging, attachment, attachmentPicture, replyTarget) = (nil, nil, nil, nil)
-        (photoSource, isFullSize) = (nil, false)
+        attachments = []
+        replyTarget = nil
         closeDraft()
         drafts[chat.id] = nil
         saveDrafts()

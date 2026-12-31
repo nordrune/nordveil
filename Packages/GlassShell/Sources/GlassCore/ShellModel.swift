@@ -126,7 +126,7 @@ public final class ShellModel {
         case file(Message.ID)
         case camera
         /// What waits in the composer.
-        case draft(DraftPreview)
+        case draft(StagedItem.ID, DraftPreview)
 
         public var id: Self { self }
     }
@@ -198,18 +198,13 @@ public final class ShellModel {
     public var editTarget: Message? {
         didSet { if editTarget?.id != oldValue?.id { editMentions = editTarget?.mentions ?? [:] } }
     }
-    /// Encrypted and ready to send. It waits with the draft when the chat or the app is left.
-    public internal(set) var attachment: StagedFile? {
+    /// What goes with the next message, in the order it is sent. Those that are ready wait with the
+    /// draft when the chat or the app is left. A voice message is always alone here.
+    public internal(set) var attachments: [StagedItem] = [] {
         didSet { draftsChanged() }
     }
-    public internal(set) var attachmentPicture: (any DecodedPicture)?
-    /// What encrypts the next attachment. Nil once `attachment` is there.
-    var staging: StagingJob?
-    public var isStaging: Bool { staging != nil }
-    /// The photo in the composer, for sending it in the other size. Nil for any other attachment.
-    var photoSource: PhotoSource?
-    /// Sends the photo in full size. Every photo starts without.
-    public internal(set) var isFullSize = false
+    @ObservationIgnored var lastStagedID = 0
+    @ObservationIgnored let lane = StagingLane()
     /// What the user has sent and the core has not taken yet. See `ShellModel+Outgoing`.
     public internal(set) var outgoing: [OutgoingMessage] = []
     public internal(set) var recording: VoiceRecording?

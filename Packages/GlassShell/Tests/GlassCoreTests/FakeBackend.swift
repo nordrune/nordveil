@@ -639,6 +639,14 @@ extension ShellModel {
             mover: mover, forgetDevice: forgetDevice, askForAlerts: askForAlerts)
     }
 
+    /// Of the only attachment, for tests that have one.
+    var attachmentPicture: (any DecodedPicture)? { attachments.first?.picture }
+    var draftPreview: DraftPreview? { attachments.first?.preview }
+    var openedPreview: DraftPreview? {
+        if case .draft(_, let preview) = sheet { preview } else { nil }
+    }
+    func openDraft() { if let id = attachments.first?.id { openDraft(id) } }
+
     /// The composer's button, and the answer of the core. A test that holds the answer uses `submit`.
     func send(_ text: String) async -> Bool {
         if editTarget != nil { return await saveEdit(text) }

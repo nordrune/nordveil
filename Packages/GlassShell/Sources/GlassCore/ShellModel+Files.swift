@@ -60,15 +60,81 @@ extension ShellModel {
 
     // MARK: Composer
 
+    /// Encrypted and ready to send. The first one when there are several.
+    public var attachment: StagedFile? { attachments.first?.file }
+
+    public var isStaging: Bool { attachments.contains(where: \.isPreparing) }
+
+    /// How many more fit into the composer. A voice message makes way for them.
+    public var attachmentRoom: Int {
+        max(0, MediaSelection.limit - attachments.count { !$0.isVoice })
+    }
+
+    func newItem(
+        _ stage: StagedItem.Stage, placeholder: (any DecodedPicture)? = nil,
+        photo: PhotoSource? = nil, isFullSize: Bool = false
+    ) -> StagedItem {
+        lastStagedID += 1
+        return StagedItem(
+            id: lastStagedID, stage: stage, placeholder: placeholder, photo: photo,
+            isFullSize: isFullSize)
+    }
+
+    private func place(of job: StagingJob) -> Int? {
+        attachments.firstIndex { $0.job === job }
+    }
+
     /// Encrypts a photo and keeps it in the composer. `read` gets the bytes from the picker or the
     /// camera, and the picture shows as soon as they are there.
-    public func attachPhoto(_ read: @escaping @Sendable () async throws -> Data) async {
-        let photo = PhotoSource(read)
-        await stage(photoJob(photo, isFullSize: false), photo: photo)
+    public func attachPhoto(_ read: @escaping MediaPick.Read) async {
+        await attach([.photo(read)]).value
+    }
+
+    /// Takes the place and the camera out of a still image first. Any other file goes as it is.
+    public func attachFile(at url: URL) async { await attach([.file(url)]).value }
+
+    /// See `MediaPick.video`.
+    public func attachVideo(
+        _ convert: @escaping MediaPick.Convert, cleanUp: @escaping MediaPick.CleanUp = {}
+    ) async {
+        await attach([.video(convert, cleanUp: cleanUp)]).value
+    }
+
+    /// Puts all of them behind what is in the composer, before it returns, so a message that is sent
+    /// right after this takes them along. The task ends when they are encrypted.
+    @discardableResult
+    public func attach(_ picks: [MediaPick]) -> Task<Void, Never> {
+        // Like the others, so that one button tells of all.
+        let isFullSize = isFullSize
+        return stage(picks.map { item(for: $0, isFullSize: isFullSize) })
+    }
+
+    private func item(for pick: MediaPick, isFullSize: Bool) -> StagedItem {
+        switch pick.source {
+        case .photo(let read):
+            let photo = PhotoSource(read)
+            return newItem(
+                .preparing(photoJob(photo, isFullSize: isFullSize)),
+                placeholder: pick.placeholder, photo: photo, isFullSize: isFullSize)
+        case .video(let seconds, let convert, let cleanUp):
+            let job = StagingJob(.video(seconds: seconds), cleanUp: cleanUp) { job in
+                try await self.lane.run { try await self.staged(convert, for: job) }
+            }
+            return newItem(.preparing(job), placeholder: pick.placeholder)
+        case .file(let url):
+            let job = StagingJob(.file(name: url.lastPathComponent)) { _ in
+                try await self.lane.run { try await self.staged(url) }
+            }
+            return newItem(.preparing(job))
+        }
     }
 
     private func photoJob(_ photo: PhotoSource, isFullSize: Bool) -> StagingJob {
-        StagingJob(.photo) { try await self.staged(photo, isFullSize: isFullSize, for: $0) }
+        StagingJob(.photo) { job in
+            try await self.lane.run {
+                try await self.staged(photo, isFullSize: isFullSize, for: job)
+            }
+        }
     }
 
     private func staged(
@@ -81,27 +147,6 @@ extension ShellModel {
         let image = try await images.cleanPhoto(data, isFullSize: isFullSize)
         try Task.checkCancellation()
         return try await backend.stagePhoto(image)
-    }
-
-    /// Photos can go in full size. For anything else there is no choice.
-    public var canChooseSize: Bool { photoSource != nil }
-
-    /// Encrypts the photo again in the other size, and deletes what there was. A message that is sent
-    /// right after this waits for the new one.
-    @discardableResult
-    public func setFullSize(_ isOn: Bool) -> Task<Void, Never>? {
-        guard let photoSource, isOn != isFullSize else { return nil }
-        isFullSize = isOn
-        dropStaged()
-        let job = photoJob(photoSource, isFullSize: isOn)
-        staging = job
-        return Task { await follow(job) }
-    }
-
-    /// Takes the place and the camera out of a still image first. Any other file goes as it is.
-    public func attachFile(at url: URL) async {
-        await stage(
-            StagingJob(.file(name: url.lastPathComponent)) { _ in try await self.staged(url) })
     }
 
     private func staged(_ url: URL) async throws -> StagedFile {
@@ -121,18 +166,6 @@ extension ShellModel {
         return try result.get()
     }
 
-    /// `convert` writes a video without location and camera data into the file it gets. It can be
-    /// asked again after a failure, so only `cleanUp` deletes the original.
-    public func attachVideo(
-        _ convert: @escaping @Sendable (URL) async throws -> VideoClip,
-        cleanUp: @escaping @Sendable () async -> Void = {}
-    ) async {
-        await stage(
-            StagingJob(.video(seconds: 0), cleanUp: cleanUp) {
-                try await self.staged(convert, for: $0)
-            })
-    }
-
     private func staged(
         _ convert: @Sendable (URL) async throws -> VideoClip, for job: StagingJob
     ) async throws -> StagedFile {
@@ -148,10 +181,39 @@ extension ShellModel {
         return try await backend.stageVideo(at: file, clip)
     }
 
+    /// Photos can go in full size. For anything else there is no choice.
+    public var canChooseSize: Bool { attachments.contains { $0.photo != nil } }
+
+    /// Sends the photos in full size. The first one starts without, and the next ones like it.
+    public var isFullSize: Bool {
+        canChooseSize && attachments.allSatisfy { $0.photo == nil || $0.isFullSize }
+    }
+
+    /// Encrypts the photos again in the other size, and deletes what there was. A message that is
+    /// sent right after this waits for the new ones.
+    @discardableResult
+    public func setFullSize(_ isOn: Bool) -> Task<Void, Never>? {
+        resize(attachments.filter { $0.isFullSize != isOn }.map(\.id), isFullSize: isOn)
+    }
+
+    @discardableResult
+    private func resize(_ ids: [StagedItem.ID], isFullSize: Bool) -> Task<Void, Never>? {
+        var jobs: [StagingJob] = []
+        for index in attachments.indices where ids.contains(attachments[index].id) {
+            guard let photo = attachments[index].photo else { continue }
+            drop(attachments[index])
+            let job = photoJob(photo, isFullSize: isFullSize)
+            attachments[index].isFullSize = isFullSize
+            attachments[index].stage = .preparing(job)
+            jobs.append(job)
+        }
+        return jobs.isEmpty ? nil : follow(jobs)
+    }
+
     /// Whether the composer takes an attachment now. It takes text always.
     public var canAttach: Bool {
         selected?.canSend == true && selected?.canSendFiles == true && editTarget == nil
-            && recording == nil && !isStaging
+            && recording == nil && attachmentRoom > 0
     }
 
     /// Holds the composer from the moment of the paste, so a message that is sent right after it
@@ -165,72 +227,93 @@ extension ShellModel {
             reading.cancel()
             if let file = try? await reading.value.file { await backend.removeCapture(file) }
         }
+        let isFullSize = isFullSize
         let job = StagingJob(kind, cleanUp: cleanUp) { job in
             let content = try await withTaskCancellationHandler {
                 try await reading.value
             } onCancel: {
                 reading.cancel()
             }
-            try Task.checkCancellation()
-            switch content {
-            case .photo(let data):
-                let photo = PhotoSource { data }
-                if self.staging === job { self.photoSource = photo }
-                return try await self.staged(photo, isFullSize: false, for: job)
-            case .video(let raw):
-                return try await self.staged({ try await convert(raw, $0) }, for: job)
-            case .file(let file):
-                return try await self.staged(file)
+            return try await self.lane.run {
+                switch content {
+                case .photo(let data):
+                    let photo = PhotoSource { data }
+                    if let index = self.place(of: job) {
+                        self.attachments[index].photo = photo
+                        self.attachments[index].isFullSize = isFullSize
+                    }
+                    return try await self.staged(photo, isFullSize: isFullSize, for: job)
+                case .video(let raw):
+                    return try await self.staged({ try await convert(raw, $0) }, for: job)
+                case .file(let file):
+                    return try await self.staged(file)
+                }
             }
         }
         guard canAttach else {
             job.dispose(in: backend)
             return await job.disposed()
         }
-        await stage(job)
+        await stage([newItem(.preparing(job))]).value
     }
 
-    /// Voice messages have a permission of their own, whatever the chat says about files.
-    func stage(
-        _ job: StagingJob, isVoice: Bool = false, photo: PhotoSource? = nil
-    ) async {
-        guard selected?.canSend == true, isVoice || selected?.canSendFiles == true, !isStaging
-        else {
-            job.dispose(in: backend)
-            return await job.disposed()
+    /// What does not fit is given up, and the user is told.
+    private func stage(_ items: [StagedItem]) -> Task<Void, Never> {
+        let isAllowed = selected?.canSend == true && selected?.canSendFiles == true
+        let taken = items.prefix(isAllowed ? attachmentRoom : 0)
+        let refused = items.dropFirst(taken.count).compactMap(\.job)
+        refused.forEach { $0.dispose(in: backend) }
+        if isAllowed, !refused.isEmpty {
+            alert = ShellAlert(
+                title: "Not everything was attached",
+                message: "You can send \(MediaSelection.limit) attachments at a time.")
         }
-        // The parts of the same recording stay, and nothing else is there after one.
-        if isVoice { attachmentGeneration += 1 } else { discardAttachment() }
+        guard !taken.isEmpty else {
+            return Task { for job in refused { await job.disposed() } }
+        }
+        // A voice message goes alone.
+        if recording != nil || attachments.contains(where: \.isVoice) { discardAttachment() }
         editTarget = nil
-        photoSource = photo
-        staging = job
-        await follow(job)
+        attachments += taken
+        let work = follow(taken.compactMap(\.job))
+        return Task {
+            for job in refused { await job.disposed() }
+            await work.value
+        }
+    }
+
+    /// Starts all of them in this order.
+    private func follow(_ jobs: [StagingJob]) -> Task<Void, Never> {
+        jobs.forEach { $0.start() }
+        let tasks = jobs.map { job in Task { await self.follow(job) } }
+        return Task { for task in tasks { await task.value } }
     }
 
     /// Puts what the job makes into the composer, if that still waits for it.
     func follow(_ job: StagingJob) async {
         await perform("Could not attach this") {
             let result = await job.result()
-            if self.staging === job, self.attachmentPicture == nil,
+            if let index = self.place(of: job), self.attachments[index].decoded == nil,
                 let preview = try? result.get().preview
             {
                 await self.show(preview, for: job)
             }
             // The composer gave it up, or a submitted message has it now.
-            guard self.staging === job else {
+            guard let index = self.place(of: job) else {
                 await job.disposed()
                 throw CancellationError()
             }
-            self.staging = nil
-            do {
-                self.attachment = try result.get()
-            } catch {
-                if self.isFullSize {
+            switch result {
+            case .success(let file):
+                self.attachments[index].stage = .ready(file)
+            case .failure(let error):
+                let item = self.attachments[index]
+                if item.isFullSize {
                     // The photo itself may be fine, and the camera keeps no other copy.
-                    self.setFullSize(false)
+                    self.resize([item.id], isFullSize: false)
                 } else {
-                    (self.photoSource, self.attachmentPicture) = (nil, nil)
-                    self.closeDraft()
+                    self.attachments.remove(at: index)
+                    self.closeDraft(of: item.id)
                     if let last = self.takeUpLastPart() { Task { await self.follow(last) } }
                 }
                 job.dispose(in: self.backend)
@@ -242,57 +325,82 @@ extension ShellModel {
 
     /// Shows a picture beside the attachment it belongs to, wherever that is by now.
     private func show(_ data: Data, for job: StagingJob) async {
-        if staging === job, attachmentPicture != nil { return }
+        if let index = place(of: job), attachments[index].decoded != nil { return }
         let picture = await decoded(data, Self.bubblePixels)
-        guard isLoaded else { return }
-        if staging === job {
-            attachmentPicture = attachmentPicture ?? picture
+        guard isLoaded, let picture else { return }
+        if let index = place(of: job) {
+            attachments[index].decoded = attachments[index].decoded ?? picture
         } else if let index = outgoing.firstIndex(where: { $0.job === job }) {
-            outgoing[index].picture = outgoing[index].picture ?? picture
+            // Better than the small one of the picker.
+            outgoing[index].picture = picture
         }
     }
 
-    /// Also gives up one that is still being encrypted. A submitted message keeps its own.
+    /// Also gives up what is still being encrypted. A submitted message keeps its own.
     public func discardAttachment() {
         cancelRecording()
         attachmentGeneration += 1
-        dropStaged()
-        photoSource?.cancel()
-        (photoSource, isFullSize, attachmentPicture) = (nil, false, nil)
+        let items = attachments
+        attachments = []
+        for item in items {
+            drop(item)
+            item.photo?.cancel()
+        }
+        dropVoiceParts()
         closeDraft()
     }
 
-    /// Nil while there is nothing to look at. A photo opens while it is still being encrypted, and a
-    /// video only afterwards, because its viewer plays the encrypted file.
-    public var draftPreview: DraftPreview? {
-        guard attachmentPicture != nil else { return nil }
-        if photoSource != nil { return .photo }
-        return switch attachment?.kind {
-        case .photo: .photo
-        case .video: .video
-        case .voice, .file, nil: nil
+    /// One of several. The parts of a long recording go together.
+    public func discardAttachment(_ id: StagedItem.ID) {
+        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
+        guard !attachments[index].isVoice else { return discardAttachment() }
+        let item = attachments.remove(at: index)
+        drop(item)
+        item.photo?.cancel()
+        closeDraft(of: id)
+    }
+
+    /// Deletes the encrypted file, or the one that is being made.
+    private func drop(_ item: StagedItem) {
+        switch item.stage {
+        case .preparing(let job): job.dispose(in: backend)
+        case .ready(let file):
+            if isCurrent(file.source) { stopPlayback() }
+            Task { [backend] in await backend.discard(file) }
         }
     }
 
-    public func openDraft() {
-        guard sheet == nil, let draftPreview else { return }
+    public func openDraft(_ id: StagedItem.ID) {
+        guard sheet == nil, let preview = attachments.first(where: { $0.id == id })?.preview
+        else { return }
         stopPlayback()
-        sheet = .draft(draftPreview)
+        sheet = .draft(id, preview)
     }
 
-    /// The viewer never outlives what it shows.
-    func closeDraft() {
-        if case .draft = sheet { sheet = nil }
+    /// The one in the open viewer.
+    private var openedDraft: StagedItem? {
+        guard case .draft(let id, _) = sheet else { return nil }
+        return attachments.first { $0.id == id }
+    }
+
+    public func discardOpenDraft() {
+        if let openedDraft { discardAttachment(openedDraft.id) }
+    }
+
+    /// The viewer never outlives what it shows. Nil closes it whatever that is.
+    func closeDraft(of id: StagedItem.ID? = nil) {
+        if case .draft(let shown, _) = sheet, id == nil || id == shown { sheet = nil }
     }
 
     public func loadDraft() async {
-        if draftPreview == .photo {
-            let (photoSource, source) = (photoSource, attachment?.source)
+        guard let item = openedDraft else { return }
+        if item.preview == .photo {
+            let (photo, source) = (item.photo, item.file?.source)
             await loadPhoto {
                 // The original is gone once the app was left, but the encrypted copy is not.
                 let data =
-                    if let photoSource {
-                        try await photoSource.data()
+                    if let photo {
+                        try await photo.data()
                     } else if let source {
                         try await self.backend.contents(of: source)
                     } else {
@@ -302,20 +410,9 @@ extension ShellModel {
                     OpenPhoto(picture: $0, data: nil, name: "Photo")
                 }
             }
-        } else if let attachment {
-            await loadFile { (attachment.source, attachment.name) }
+        } else if let file = item.file {
+            await loadFile { (file.source, file.name) }
         }
-    }
-
-    /// Deletes the encrypted file, or the one that is being made.
-    private func dropStaged() {
-        staging?.dispose(in: backend)
-        if let attachment {
-            if isCurrent(attachment.source) { stopPlayback() }
-            Task { [backend] in await backend.discard(attachment) }
-        }
-        (staging, attachment) = (nil, nil)
-        dropVoiceParts()
     }
 
     // MARK: Transfers

@@ -32,7 +32,7 @@ private func attachVideo(_ model: ShellModel) async {
 
 @MainActor
 @Suite struct DraftPreviewTests {
-    enum Ending: CaseIterable { case remove, leave, purge, send, replace }
+    enum Ending: CaseIterable { case remove, removeFromViewer, leave, purge, send }
 
     let backend = FakeBackend()
 
@@ -46,17 +46,17 @@ private func attachVideo(_ model: ShellModel) async {
         await hold.reached()
         #expect(await model.settle { model.draftPreview == .photo })
         model.openDraft()
-        #expect(model.sheet == .draft(.photo) && model.isStaging)
+        #expect(model.openedPreview == .photo && model.isStaging)
         await model.loadDraft()
         #expect((model.content.photo?.picture as? FakePicture)?.text == "original 4096")
         #expect(model.content.photo?.data == nil, "The original can hold a place")
         hold.release()
         await attach.value
-        #expect(model.sheet == .draft(.photo) && model.content.photo != nil)
+        #expect(model.openedPreview == .photo && model.content.photo != nil)
         model.sheet = nil
         #expect(model.content.photo == nil && model.attachment != nil, "Closing keeps the draft")
         model.openDraft()
-        #expect(model.sheet == .draft(.photo))
+        #expect(model.openedPreview == .photo)
     }
 
     @Test(arguments: Ending.allCases)
@@ -68,10 +68,10 @@ private func attachVideo(_ model: ShellModel) async {
         #expect(model.content.photo != nil)
         switch ending {
         case .remove: model.discardAttachment()
+        case .removeFromViewer: model.discardOpenDraft()
         case .leave: model.select("@2")
         case .purge: model.send(.phase(.background, at: now))
         case .send: model.submit("")
-        case .replace: await model.attachFile(at: URL(filePath: "/tmp/a.pdf"))
         }
         #expect(model.sheet == nil && model.content.photo == nil && model.draftPreview == nil)
         await model.drainOutgoing()
@@ -110,7 +110,7 @@ private func attachVideo(_ model: ShellModel) async {
         hold.release()
         await attach.value
         model.openDraft()
-        #expect(model.sheet == .draft(.video))
+        #expect(model.openedPreview == .video)
         await model.loadDraft()
         #expect(model.content.file?.lastPathComponent == "video_1.mp4")
         model.sheet = nil

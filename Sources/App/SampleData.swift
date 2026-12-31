@@ -12,6 +12,11 @@ actor SampleBackend: ChatBackend {
         private var chats: [Conversation] = []
     #endif
     private var nextID: Int64 = 100
+    /// What is staged, in memory only, so the composer can be tried without the core.
+    fileprivate var files: [String: Data] = [:]
+    fileprivate let captures = TemporaryExports(
+        root: TemporaryExports.captureFolder,
+        protection: [.protectionKey: FileProtectionType.complete])
 
     private var users = [ChatProfile(userID: 0, displayName: "Sample", bio: "Layout sample")]
     private var activeID: Int64 = 0
@@ -51,8 +56,18 @@ actor SampleBackend: ChatBackend {
     ) async throws -> [ChatEntry] {
         guard let chat = chats.first(where: { $0.ref == ref }) else { throw ChatFailure.notFound }
         nextID += 1
+        let kind: Message.Attachment? =
+            switch file?.kind {
+            case .photo: .photo
+            case .video(_, let seconds): .video(seconds: seconds)
+            case .voice(let seconds): .voice(seconds: seconds)
+            case .file: .file(name: file?.name ?? "")
+            case nil: nil
+            }
         let message = Message(
-            id: nextID, body: .text(text), isOutgoing: true, sentAt: .now, delivery: .sent)
+            id: nextID,
+            body: kind.map { Message.Body.attachment($0, caption: text) } ?? .text(text),
+            isOutgoing: true, sentAt: .now, delivery: .sent)
         return [ChatEntry(conversation: chat, itemID: nextID, message: message)]
     }
 
@@ -184,28 +199,53 @@ actor SampleBackend: ChatBackend {
 // MARK: Files
 
 extension SampleBackend {
-    func stagePhoto(_ photo: CleanImage) async throws -> StagedFile { throw Self.unavailable }
-    func stageFile(at url: URL, name: String) async throws -> StagedFile {
-        throw Self.unavailable
+    func stagePhoto(_ photo: CleanImage) async throws -> StagedFile {
+        keep(photo.data, "photo.jpg", .photo(preview: ""))
     }
-    func reserveCapture(name: String) async throws -> URL { throw Self.unavailable }
+    func stageFile(at url: URL, name: String) async throws -> StagedFile {
+        let isScoped = url.startAccessingSecurityScopedResource()
+        defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
+        return keep(try Data(contentsOf: url), name, .file)
+    }
+    func reserveCapture(name: String) async throws -> URL { try await captures.reserve(name: name) }
     func stageVoice(at file: URL, seconds: Int) async throws -> StagedFile {
-        throw Self.unavailable
+        let data = try Data(contentsOf: file)
+        await captures.remove(file)
+        return keep(data, "voice.m4a", .voice(seconds: seconds))
     }
     func stageVideo(at file: URL, _ clip: VideoClip) async throws -> StagedFile {
-        throw Self.unavailable
+        let data = try Data(contentsOf: file)
+        await captures.remove(file)
+        return keep(data, "video.mp4", .video(preview: "", seconds: clip.seconds))
     }
-    func removeCapture(_ file: URL) async {}
-    func discard(_ file: StagedFile) async {}
+    private func keep(_ data: Data, _ name: String, _ kind: StagedFile.Kind) -> StagedFile {
+        let unique = FileName.unique(FileName.safe(name)) { files[$0] != nil }
+        files[unique] = data
+        return StagedFile(
+            source: FileSource(name: unique, key: "", nonce: ""), kind: kind,
+            size: Int64(data.count))
+    }
+    func removeCapture(_ file: URL) async { await captures.remove(file) }
+    func discard(_ file: StagedFile) async { files[file.name] = nil }
     func receive(_ file: Int64, approvesServers: Bool) async throws -> ChatEntry {
         throw Self.unavailable
     }
     func cancel(_ file: Int64) async throws -> ChatEntry? { throw Self.unavailable }
-    func contents(of source: FileSource) async throws -> Data { throw Self.unavailable }
-    func export(_ source: FileSource, name: String) async throws -> URL { throw Self.unavailable }
-    func removeExport(_ file: URL) async {}
-    func removeExports(keepsCaptures: Bool) async {}
-    func hasFiles(_ sources: [FileSource]) async throws -> Bool { false }
+    func contents(of source: FileSource) async throws -> Data {
+        guard let data = files[source.filePath] else { throw ChatFailure.unreadableFile }
+        return data
+    }
+    func export(_ source: FileSource, name: String) async throws -> URL {
+        let data = try await contents(of: source)
+        return try await captures.make(name: name) { try data.write(to: $0) }
+    }
+    func removeExport(_ file: URL) async { await captures.remove(file) }
+    func removeExports(keepsCaptures: Bool) async {
+        if !keepsCaptures { await captures.removeAll() }
+    }
+    func hasFiles(_ sources: [FileSource]) async throws -> Bool {
+        sources.allSatisfy { files[$0.filePath] != nil }
+    }
     func fileUsage() async throws -> FileUsage { FileUsage(count: 0, bytes: 0) }
     func removeAllFiles() async throws {}
 }

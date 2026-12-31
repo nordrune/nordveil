@@ -31,8 +31,10 @@ public enum AvatarSize {
 public enum PhotoSize {
     public static let bubbleWidth: CGFloat = 260
     public static let bubbleHeight: CGFloat = 320
-    /// In the composer.
-    public static let staged: CGFloat = 56
+    /// Side of the squares in the composer.
+    public static let staged: CGFloat = 96
+    /// The same where the screen is low.
+    public static let stagedLow: CGFloat = 64
 }
 
 public enum Radius {

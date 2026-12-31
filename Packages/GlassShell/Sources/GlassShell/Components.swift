@@ -603,7 +603,7 @@
         var body: some ToolbarContent {
             ToolbarItem(placement: .primaryAction) {
                 Button("Remove attachment", systemImage: "trash", role: .destructive) {
-                    model.discardAttachment()
+                    model.discardOpenDraft()
                 }
                 .accessibilityIdentifier("draft.remove")
             }

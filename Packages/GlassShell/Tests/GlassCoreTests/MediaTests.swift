@@ -96,7 +96,7 @@ private func object(_ command: String) throws -> JSONValue {
 }
 
 @MainActor
-private final class FakeVoice: VoiceRecorder, VoicePlayer {
+final class FakeVoice: VoiceRecorder, VoicePlayer {
     var log: [String] = []
     var seconds = 2.4
     var permission: Hold?

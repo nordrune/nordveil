@@ -37,11 +37,13 @@ extension ShellModel {
 
     private var composerDraft: HeldDraft? {
         var parts = voiceParts.compactMap(\.file)
+        let ready = attachments.compactMap(\.file)
         // Without it, the recording is still going on, and only what is over can be kept.
-        let last = attachment ?? parts.popLast()
+        let first = ready.first ?? parts.popLast()
         let draft = HeldDraft(
-            reply: replyTarget?.id ?? awaitedReply, attachment: last,
-            parts: parts.isEmpty ? nil : parts)
+            reply: replyTarget?.id ?? awaitedReply, attachment: first,
+            parts: parts.isEmpty ? nil : parts,
+            others: ready.count > 1 ? Array(ready.dropFirst()) : nil)
         return draft.isEmpty ? nil : draft
     }
 
@@ -83,22 +85,23 @@ extension ShellModel {
     func holdDraft() {
         guard privacy.keepsDrafts, let selection, let composerDraft else { return }
         held[selection] = composerDraft
-        attachment = nil
+        attachments.removeAll { $0.file != nil }
         voiceParts.removeAll { $0.file != nil }
     }
 
     /// Puts them back into the composer.
     func takeUpDraft(of chat: Conversation) {
-        guard chat.canSend, attachment == nil, !isStaging,
+        guard chat.canSend, attachments.isEmpty,
             let draft = held.removeValue(forKey: chat.id)
         else { return }
         if let file = draft.attachment {
-            attachment = file
+            attachments = ([file] + (draft.others ?? [])).map { newItem(.ready($0)) }
             voiceParts = (draft.parts ?? []).map { part in
                 let seconds = if case .voice(let seconds) = part.kind { seconds } else { 0 }
                 return VoicePart(seconds: seconds, file: part)
             }
-            Task { await showHeld(file, with: draft.files.map(\.source)) }
+            let parts = (draft.parts ?? []).map(\.source)
+            for item in attachments { Task { await showHeld(item.id, with: parts) } }
         }
         if let reply = draft.reply {
             awaitedReply = reply
@@ -106,13 +109,18 @@ extension ShellModel {
         }
     }
 
-    private func showHeld(_ file: StagedFile, with sources: [FileSource]) async {
-        let isHere = try? await current { try await self.backend.hasFiles(sources) }
-        guard attachment == file else { return }
-        guard isHere != false else { return discardAttachment() }
+    /// `parts` are those of a long recording, which is worth nothing without all of them.
+    private func showHeld(_ id: StagedItem.ID, with parts: [FileSource]) async {
+        guard let file = attachments.first(where: { $0.id == id })?.file else { return }
+        let isHere = try? await current {
+            try await self.backend.hasFiles(parts + [file.source])
+        }
+        guard attachments.contains(where: { $0.id == id }) else { return }
+        guard isHere != false else { return discardAttachment(id) }
         guard let preview = file.preview else { return }
         let picture = await decoded(preview, Self.bubblePixels)
-        if attachment == file { attachmentPicture = attachmentPicture ?? picture }
+        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
+        attachments[index].decoded = attachments[index].decoded ?? picture
     }
 
     /// Without the message there is nothing left to answer.
@@ -192,7 +200,7 @@ extension ShellModel {
 
     /// The open chat shows its draft in the composer, so typing never redraws the list.
     func showDraftLines() {
-        var lines = held.compactMapValues { $0.attachment?.attachment.label }
+        var lines = held.compactMapValues { $0.label }
         for (id, text) in drafts where !text.allSatisfy(\.isWhitespace) {
             lines[id] = text.prefix(Self.draftLineLength)
                 .split(whereSeparator: \.isWhitespace).joined(separator: " ")

@@ -84,6 +84,9 @@ targets:
         # `audio` keeps a call going. `voip` needs PushKit, which this app does not use.
         UIBackgroundModes: [fetch, audio]
         BGTaskSchedulerPermittedIdentifiers: ["$(APP_REFRESH_TASK)"]
+        NSPhotoLibraryUsageDescription: Shows your recent photos and videos beside the message, so you can pick the ones to send.
+        # The grid has its own way to choose more photos, so iOS does not ask at every launch.
+        PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         # The share sheet ends the app without this when someone picks Save Image.
         NSPhotoLibraryAddUsageDescription: Saves a photo you share to your library.
         UIApplicationSupportsIndirectInputEvents: true

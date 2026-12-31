@@ -75,15 +75,13 @@
     }
 
     #if os(iOS)
-        /// Takes one photo or video and closes at once. It waits in the composer, where it can be
+        /// The camera on the whole screen. Takes one photo or video and closes at once. It waits in the composer, where it can be
         /// removed, so there is nothing to confirm here.
         struct CameraScreen: View {
             @Environment(\.layoutMetrics) private var metrics
             @Environment(\.accessibilityDifferentiateWithoutColor) private var needsShapes
             let model: ShellModel
             @State private var camera = CaptureModel()
-
-            static var isAvailable: Bool { CaptureModel.isAvailable }
 
             var body: some View {
                 ZStack {
@@ -118,26 +116,7 @@
                         .padding(.horizontal, metrics.gutter)
                         .padding(.vertical, Space.sm)
                 }
-                .task { await camera.start() }
-                .onDisappear {
-                    camera.stop()
-                    model.isFilming = false
-                }
-                .onChange(of: camera.recording != nil) { _, isOn in model.isFilming = isOn }
-                .onReceive(notes(AVCaptureSession.wasInterruptedNotification)) { _ in
-                    camera.isInterrupted = true
-                }
-                .onReceive(notes(AVCaptureSession.interruptionEndedNotification)) { _ in
-                    camera.isInterrupted = false
-                }
-                .onReceive(notes(AVCaptureSession.runtimeErrorNotification)) { _ in
-                    Task { await camera.recover() }
-                }
-            }
-
-            private func notes(_ name: Notification.Name) -> some Publisher<Notification, Never> {
-                NotificationCenter.default.publisher(for: name, object: camera.session)
-                    .receive(on: DispatchQueue.main)
+                .runs(camera, for: model)
             }
 
             private var isWide: Bool {
@@ -151,8 +130,9 @@
                     ? AnyLayout(VStackLayout(spacing: Space.md))
                     : AnyLayout(HStackLayout(spacing: Space.xl))
                 return VStack(spacing: Space.md) {
-                    if let notice { note(notice) }
-                    if case .active(let since) = camera.recording { elapsed(since) }
+                    CameraNotice(camera: camera)
+                        .frame(maxWidth: isWide ? PhotoSize.bubbleWidth : metrics.readableWidth)
+                    CameraClock(camera: camera)
                     ZoomButton(camera: camera)
                     bar {
                         light
@@ -170,37 +150,6 @@
                 .padding(isWide ? .horizontal : .bottom, Space.lg)
             }
 
-            private var notice: String? {
-                camera.isInterrupted ? "Another app is using the camera." : camera.notice
-            }
-
-            private func note(_ text: String) -> some View {
-                Text(text)
-                    .font(.footnote.weight(.medium))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, Space.md)
-                    .padding(.vertical, Space.sm)
-                    .scrimSurface(in: .rect(cornerRadius: Radius.card))
-                    .frame(maxWidth: isWide ? PhotoSize.bubbleWidth : metrics.readableWidth)
-                    .accessibilityIdentifier("camera.notice")
-            }
-
-            private func elapsed(_ since: Date) -> some View {
-                let limit = TimeInterval(VideoRecording.limit)
-                return Label {
-                    Text(
-                        timerInterval: since...since.addingTimeInterval(limit),
-                        countsDown: false)
-                } icon: {
-                    Image(systemName: "record.circle").foregroundStyle(.red)
-                }
-                .font(.footnote.monospacedDigit().weight(.medium))
-                .padding(.horizontal, Space.md)
-                .padding(.vertical, Space.sm)
-                .scrimSurface(in: .capsule)
-                .accessibilityIdentifier("camera.elapsed")
-            }
-
             private var light: some View {
                 CameraButton(title: "Flash", symbol: camera.flash.symbol) {
                     camera.flash = camera.flash.next
@@ -211,15 +160,9 @@
             }
 
             private var shutter: some View {
-                ShutterButton(mode: camera.mode, isOn: isShutterOn, action: press)
-                    .disabled(!camera.isIdle && !isFilming)
+                ShutterButton(mode: camera.mode, isOn: camera.isShutterOn, action: press)
+                    .disabled(!camera.isIdle && !camera.isFilming)
             }
-
-            private var isFilming: Bool {
-                if case .active = camera.recording { true } else { false }
-            }
-
-            private var isShutterOn: Bool { camera.isCapturing || camera.recording != nil }
 
             private var modes: some View {
                 GlassEffectContainer(spacing: Space.xs) {
@@ -252,33 +195,114 @@
 
             private func press() {
                 Task {
-                    switch camera.mode {
-                    case .photo: await camera.shoot(attachPhoto)
-                    case .video where isFilming: await camera.endRecording()
-                    case .video: await camera.record(attachVideo)
-                    }
-                }
-            }
-
-            private func attachPhoto(_ photo: @escaping @Sendable () async throws -> Data) {
-                model.sheet = nil
-                Task { await model.attachPhoto(photo) }
-            }
-
-            private func attachVideo(_ video: URL) {
-                model.sheet = nil
-                Task {
-                    await model.attachVideo {
-                        try await VideoReader.convert(video, into: $0)
-                    } cleanUp: {
-                        Captures.remove(video)
+                    await camera.press { photo in
+                        model.sheet = nil
+                        model.attach([.photo(photo)])
+                    } onVideo: { video in
+                        model.sheet = nil
+                        model.attach([.recorded(video)])
                     }
                 }
             }
         }
 
+        extension MediaPick {
+            /// A video of the camera, which is deleted once it is encrypted or given up.
+            static func recorded(_ video: URL) -> MediaPick {
+                .video {
+                    try await VideoReader.convert(video, into: $0)
+                } cleanUp: {
+                    Captures.remove(video)
+                }
+            }
+        }
+
+        extension View {
+            /// Runs the camera for as long as this view is on the screen.
+            func runs(_ camera: CaptureModel, for model: ShellModel) -> some View {
+                modifier(CameraRun(camera: camera, model: model))
+            }
+        }
+
+        private struct CameraRun: ViewModifier {
+            let camera: CaptureModel
+            let model: ShellModel
+
+            func body(content: Content) -> some View {
+                content
+                    .task { await camera.start() }
+                    .onDisappear {
+                        camera.stop()
+                        model.isFilming = false
+                    }
+                    .onChange(of: camera.recording != nil) { _, isOn in model.isFilming = isOn }
+                    .onReceive(notes(AVCaptureSession.wasInterruptedNotification)) { _ in
+                        camera.isInterrupted = true
+                    }
+                    .onReceive(notes(AVCaptureSession.interruptionEndedNotification)) { _ in
+                        camera.isInterrupted = false
+                    }
+                    .onReceive(notes(AVCaptureSession.runtimeErrorNotification)) { _ in
+                        Task { await camera.recover() }
+                    }
+            }
+
+            private func notes(_ name: Notification.Name) -> some Publisher<Notification, Never> {
+                NotificationCenter.default.publisher(for: name, object: camera.session)
+                    .receive(on: DispatchQueue.main)
+            }
+        }
+
+        /// What is wrong, over the picture.
+        struct CameraNotice: View {
+            let camera: CaptureModel
+            /// Shown when the camera itself has nothing to say.
+            var hint: String?
+
+            var body: some View {
+                if let text {
+                    Text(text)
+                        .font(.footnote.weight(.medium))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, Space.md)
+                        .padding(.vertical, Space.sm)
+                        .scrimSurface(in: .rect(cornerRadius: Radius.card))
+                        .accessibilityIdentifier("camera.notice")
+                }
+            }
+
+            private var text: String? {
+                camera.isInterrupted
+                    ? "Another app is using the camera." : camera.notice ?? hint
+            }
+        }
+
+        /// How long the recording is by now.
+        struct CameraClock: View {
+            let camera: CaptureModel
+
+            var body: some View {
+                if case .active(let since) = camera.recording {
+                    Label {
+                        Text(
+                            timerInterval: since...since.addingTimeInterval(limit),
+                            countsDown: false)
+                    } icon: {
+                        Image(systemName: "record.circle").foregroundStyle(.red)
+                    }
+                    .font(.footnote.monospacedDigit().weight(.medium))
+                    .padding(.horizontal, Space.md)
+                    .padding(.vertical, Space.sm)
+                    .scrimSurface(in: .capsule)
+                    .accessibilityIdentifier("camera.elapsed")
+                }
+            }
+
+            private var limit: TimeInterval { TimeInterval(VideoRecording.limit) }
+        }
+
         /// The live picture with pinch to zoom and tap to focus.
-        private struct CameraStage: View {
+        struct CameraStage: View {
             let camera: CaptureModel
             @State private var pinchStart: Double?
 
@@ -373,7 +397,7 @@
             }
         }
 
-        private struct CameraButton: View {
+        struct CameraButton: View {
             @Environment(\.accessibilityReduceMotion) private var reduceMotion
             @Environment(\.isEnabled) private var isEnabled
             let title: String
@@ -397,7 +421,7 @@
             }
         }
 
-        private struct ShutterButton: View {
+        struct ShutterButton: View {
             @Environment(\.accessibilityReduceMotion) private var reduceMotion
             let mode: CameraMode
             /// Takes a photo or records right now.

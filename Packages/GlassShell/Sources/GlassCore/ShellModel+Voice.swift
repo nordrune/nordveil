@@ -14,7 +14,7 @@ extension ShellModel {
 
     public func startRecording() async {
         guard let voice, let chat = selected, chat.canSend, chat.canSendVoice, recording == nil,
-            attachment == nil, !isStaging, calls?.isInCall != true
+            attachments.isEmpty, calls?.isInCall != true
         else { return }
         stopPlayback()
         recording = .starting
@@ -99,8 +99,12 @@ extension ShellModel {
     /// Makes the last part the attachment when there is none. Returns its job if it is not ready,
     /// which the caller has to follow or to send.
     func takeUpLastPart() -> StagingJob? {
-        guard attachment == nil, staging == nil, let last = voiceParts.popLast() else { return nil }
-        (attachment, staging) = (last.file, last.job)
+        guard attachments.isEmpty, let last = voiceParts.popLast() else { return nil }
+        if let job = last.job {
+            attachments = [newItem(.preparing(job))]
+        } else if let file = last.file {
+            attachments = [newItem(.ready(file))]
+        }
         return last.job
     }
 
@@ -154,8 +158,7 @@ extension ShellModel {
         }
         attachmentGeneration += 1
         editTarget = nil
-        photoSource = nil
-        staging = job
+        attachments = [newItem(.preparing(job))]
         return (job, nil)
     }
 

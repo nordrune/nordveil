@@ -47,7 +47,7 @@
     {"id": "in-app-camera", "area": "media", "title": "Take photos and videos", "status": "done"},
     {"id": "voice-messages", "area": "media", "title": "Voice messages", "status": "done"},
     {"id": "files", "area": "media", "title": "Send and receive files", "status": "done"},
-    {"id": "multiple-photos", "area": "media", "title": "Send several photos at once", "status": "todo", "note": "The composer holds one attachment."},
+    {"id": "multiple-photos", "area": "media", "title": "Send several photos at once", "status": "done"},
     {"id": "animated-images", "area": "media", "title": "Play animated images", "status": "todo"},
     {"id": "share-extension", "area": "media", "title": "Share into chats from other apps", "status": "todo"},
     {"id": "link-previews", "area": "media", "title": "Link previews", "status": "omitted", "reason": "The privacy boundary fetches and renders no remote link previews."},

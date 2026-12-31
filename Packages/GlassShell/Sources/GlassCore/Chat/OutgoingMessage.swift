@@ -39,6 +39,9 @@ final class StagingJob {
         return next
     }
 
+    /// Before anyone waits for the result, so that several jobs begin in order.
+    func start() { _ = run() }
+
     func repeatWork() { attempt = nil }
 
     /// Stops the work, and deletes its source and what it has made.

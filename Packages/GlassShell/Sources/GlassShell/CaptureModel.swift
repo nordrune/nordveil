@@ -320,7 +320,7 @@
         var videoLayer: AVCaptureVideoPreviewLayer? { layer as? AVCaptureVideoPreviewLayer }
     }
 
-    /// One use of the camera, from opening it to a photo, a video, or Cancel.
+    /// One use of the camera, from opening it until it is closed.
     @MainActor
     @Observable
     final class CaptureModel {
@@ -364,13 +364,19 @@
         @ObservationIgnored private let service = CaptureService()
         @ObservationIgnored private var rotation: AVCaptureDevice.RotationCoordinator?
         @ObservationIgnored private var rotationObserver: NSKeyValueObservation?
-        @ObservationIgnored private var photo: Task<Data, any Error>?
+        /// Taken, and still being developed.
+        @ObservationIgnored private var photos: Set<Task<Data, any Error>> = []
         @ObservationIgnored private var onVideo: (@MainActor (URL) -> Void)?
         /// Our turn with the audio session, while we have it.
         @ObservationIgnored private var soundTurn: Int?
         @ObservationIgnored private var isClosed = false
 
         var session: AVCaptureSession { service.session }
+
+        var isFilming: Bool { if case .active = recording { true } else { false } }
+
+        /// Takes a photo or records right now.
+        var isShutterOn: Bool { isCapturing || recording != nil }
 
         /// Whether a photo or a recording can begin.
         var isIdle: Bool {
@@ -403,8 +409,8 @@
             isClosed = true
             rotationObserver = nil
             onVideo = nil
-            Task { [photo, service] in
-                _ = await photo?.result
+            Task { [photos, service] in
+                for photo in photos { _ = await photo.result }
                 await service.stop()
                 releaseSound()
             }
@@ -505,6 +511,18 @@
 
         // MARK: Capturing
 
+        /// What the shutter does now.
+        func press(
+            onPhoto: @MainActor (@escaping @Sendable () async throws -> Data) -> Void,
+            onVideo: @escaping @MainActor (URL) -> Void
+        ) async {
+            switch mode {
+            case .photo: await shoot(onPhoto)
+            case .video where isFilming: await endRecording()
+            case .video: await record(onVideo)
+            }
+        }
+
         /// Hands the photo over as soon as it is exposed, so the camera can close while the photo is
         /// still being developed.
         func shoot(
@@ -520,7 +538,11 @@
                 defer { exposure.finish() }
                 return try await service.capture(flash: flash, angle: angle) { exposure.yield() }
             }
-            self.photo = photo
+            photos.insert(photo)
+            Task {
+                _ = await photo.result
+                photos.remove(photo)
+            }
             var isExposed = false
             for await _ in exposures {
                 isExposed = true

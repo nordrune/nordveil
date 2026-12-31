@@ -109,9 +109,9 @@
                 #else
                     FileScreen(model: model) { await model.loadFile(id) }
                 #endif
-            case .draft(.photo):
+            case .draft(_, .photo):
                 PhotoScreen(model: model, isDraft: true) { await model.loadDraft() }
-            case .draft(.video):
+            case .draft(_, .video):
                 #if os(iOS)
                     VideoScreen(model: model, isDraft: true) { await model.loadDraft() }
                 #else

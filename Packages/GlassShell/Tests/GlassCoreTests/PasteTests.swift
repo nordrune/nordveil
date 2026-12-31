@@ -260,20 +260,18 @@ private let json = PasteType(
         #expect(model.attachment == nil && model.alert?.title == "Could not attach this")
     }
 
-    enum Guard: CaseIterable { case editing, noFiles, recording, staging, noChat }
+    enum Guard: CaseIterable { case editing, noFiles, recording, full, noChat }
 
     @Test(arguments: Guard.allCases)
     func refusedPasteLeavesNoCopy(reason: Guard) async {
         let model = await opened(sendsFiles: reason != .noFiles)
-        let hold = await backend.hold(.attach)
-        var first: Task<Void, Never>?
+        let photo = MediaPick.photo { Data([1]) }
         switch reason {
         case .editing: model.editTarget = attachment(5, outgoing: true)
         case .noFiles: break
         case .recording: model.recording = .starting
-        case .staging:
-            first = Task { await model.attachPhoto { Data([1]) } }
-            await hold.reached()
+        case .full:
+            await model.attach(Array(repeating: photo, count: MediaSelection.limit)).value
         case .noChat: model.select(nil)
         }
         #expect(!model.canAttach)
@@ -282,9 +280,8 @@ private let json = PasteType(
         #expect(await backend.stagedURLs.isEmpty)
         #expect((model.editTarget != nil) == (reason == .editing))
         #expect((model.recording != nil) == (reason == .recording))
-        #expect(model.isStaging == (reason == .staging))
-        hold.release()
-        await first?.value
+        #expect(model.attachments.count == (reason == .full ? MediaSelection.limit : 0))
+        #expect(!model.isStaging)
     }
 
     enum Exit: CaseIterable { case discard, otherChat, purge }
@@ -334,5 +331,31 @@ private let json = PasteType(
         await model.drainOutgoing()
         #expect(await backend.sentFiles == ["IMG.jpg"])
         #expect(!model.canChooseSize && model.attachment == nil)
+    }
+}
+
+/// Reads the way `PhotoLibrary` does: beside state that must not leave its actor.
+private actor Shelf {
+    private final class Box { var starts = 0 }
+    private let box = Box()
+    var starts: Int { box.starts }
+
+    func load(_ answer: Int?) async throws -> Int {
+        try await PasteLoad.value { load in
+            box.starts += 1
+            if let answer { load.answer { answer } }
+            return Progress(totalUnitCount: 1)
+        }
+    }
+}
+
+@Suite struct ActorLoadTests {
+    @Test func loadStaysInTheActorAndEndsWhenGivenUp() async throws {
+        let shelf = Shelf()
+        #expect(try await shelf.load(7) == 7)
+        let endless = Task { try await shelf.load(nil) }
+        while await shelf.starts < 2 { await Task.yield() }
+        endless.cancel()
+        await #expect(throws: CancellationError.self) { try await endless.value }
     }
 }
