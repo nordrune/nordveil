@@ -43,12 +43,18 @@
                     HStack(spacing: Space.md) { connectButtons }
                     VStack(spacing: Space.sm) { connectButtons }
                 }
+                .wrappingButtonShape()
             case .unsentInvite:
-                Button("Send invitation") { model.accept(conversation) }
-                    .controlSize(.large)
-                    .shellGlassButton(prominent: true)
-                    .disabled(model.busy.contains(conversation.id))
-                    .accessibilityIdentifier("thread.sendInvite")
+                Button {
+                    model.accept(conversation)
+                } label: {
+                    WrappingTitle(title: "Send invitation")
+                }
+                .controlSize(.large)
+                .shellGlassButton(prominent: true)
+                .wrappingButtonShape()
+                .disabled(model.busy.contains(conversation.id))
+                .accessibilityIdentifier("thread.sendInvite")
             case .connecting: note("Connecting. You can write once they are online.")
             case .readOnly:
                 note(
@@ -66,11 +72,15 @@
         }
 
         private func connect(_ title: String, incognito: Bool, id: String) -> some View {
-            Button(title) { model.accept(conversation, incognito: incognito) }
-                .controlSize(.large)
-                .shellGlassButton(prominent: incognito == model.incognitoByDefault)
-                .disabled(model.busy.contains(conversation.id))
-                .accessibilityIdentifier(id)
+            Button {
+                model.accept(conversation, incognito: incognito)
+            } label: {
+                WrappingTitle(title: title)
+            }
+            .controlSize(.large)
+            .shellGlassButton(prominent: incognito == model.incognitoByDefault)
+            .disabled(model.busy.contains(conversation.id))
+            .accessibilityIdentifier(id)
         }
 
         private func note(_ text: String) -> some View {

@@ -9,13 +9,14 @@ struct WindowAppearance: UIViewRepresentable {
 
     static func apply(_ mode: AppearanceMode) {
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-            for window in scene.windows { window.overrideUserInterfaceStyle = mode.interfaceStyle }
+            for window in scene.windows { window.follow(mode.interfaceStyle) }
         }
     }
 
     func makeUIView(context: Context) -> Hook {
         let view = Hook()
         view.isUserInteractionEnabled = false
+        view.style = mode.interfaceStyle
         return view
     }
 
@@ -24,13 +25,19 @@ struct WindowAppearance: UIViewRepresentable {
     /// Knows the window before its first frame.
     final class Hook: UIView {
         var style = UIUserInterfaceStyle.unspecified {
-            didSet { window?.overrideUserInterfaceStyle = style }
+            didSet { window?.follow(style) }
         }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            window?.overrideUserInterfaceStyle = style
+            window?.follow(style)
         }
+    }
+}
+
+extension UIWindow {
+    fileprivate func follow(_ style: UIUserInterfaceStyle) {
+        if overrideUserInterfaceStyle != style { overrideUserInterfaceStyle = style }
     }
 }
 

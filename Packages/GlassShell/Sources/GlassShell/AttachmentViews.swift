@@ -17,7 +17,7 @@
                     VoiceRow(model: model, source: source, seconds: seconds)
                     if let file = message.file, file.transfer != .done {
                         Text(file.detail).font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.detail)
                     }
                 }
                 .accessibilityIdentifier("attachment.\(message.id)")
@@ -141,7 +141,7 @@
                     Text(attachment.label).growingLineLimit(2).truncationMode(.middle)
                     if let file {
                         Text(file.detail).font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.detail)
                     }
                 }
             }

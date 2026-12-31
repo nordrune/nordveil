@@ -39,7 +39,7 @@
                         .accessibilityValue(time)
                         Text(time)
                             .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.detail)
                             .accessibilityIdentifier("voice.time")
                     }
                 }

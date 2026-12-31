@@ -16,11 +16,26 @@ import Testing
 
     /// WCAG contrast of two greys.
     private func contrast(_ first: Double, _ second: Double) -> Double {
-        func luminance(_ grey: Double) -> Double {
-            grey <= 0.04045 ? grey / 12.92 : pow((grey + 0.055) / 1.055, 2.4)
+        contrast([first, first, first], [second, second, second])
+    }
+
+    /// WCAG contrast of two colours in red, green, and blue.
+    private func contrast(_ first: [Double], _ second: [Double]) -> Double {
+        func luminance(_ colour: [Double]) -> Double {
+            zip(colour, [0.2126, 0.7152, 0.0722]).reduce(0) { sum, part in
+                let (value, weight) = part
+                let linear = value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+                return sum + linear * weight
+            }
         }
-        let (low, high) = (min(first, second), max(first, second))
-        return (luminance(high) + 0.05) / (luminance(low) + 0.05)
+        let (low, high) = (
+            min(luminance(first), luminance(second)), max(luminance(first), luminance(second))
+        )
+        return (high + 0.05) / (low + 0.05)
+    }
+
+    private func blend(_ top: [Double], _ opacity: Double, over below: [Double]) -> [Double] {
+        zip(top, below).map { $0 * opacity + $1 * (1 - opacity) }
     }
 
     @Test func everyStatusHasItsOwnShape() {
@@ -46,6 +61,19 @@ import Testing
     func textStaysReadableOnRaisedSurfaces(traits: SurfaceTraits) {
         #expect(contrast(traits.isDark ? 1 : 0, traits.raised) >= 7)
         #expect(traits.raised != traits.canvas)
+    }
+
+    @Test(arguments: traits)
+    func smallTextStaysReadableInBubbles(traits: SurfaceTraits) {
+        let text = [Double](repeating: traits.isDark ? 1 : 0, count: 3)
+        let canvas = [Double](repeating: traits.canvas, count: 3)
+        // The system blue of both appearances, without and with increased contrast.
+        let blues: [[Double]] = [[0, 136, 255], [0, 145, 255], [30, 110, 244], [92, 184, 255]]
+            .map { blue in blue.map { $0 / 255 } }
+        let own = blues.map { blend($0, traits.ownBubble, over: canvas) }
+        for bubble in own + [[Double](repeating: traits.raised, count: 3)] {
+            #expect(contrast(blend(text, traits.detail, over: bubble), bubble) >= 4.5)
+        }
     }
 
     @Test(arguments: [false, true])

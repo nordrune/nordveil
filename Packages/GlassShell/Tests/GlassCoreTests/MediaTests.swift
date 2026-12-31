@@ -574,15 +574,15 @@ private func opened(
     @Test func tapsGoThroughAllSpeedsAndBack() async {
         let model = await opened(backend, voice)
         await model.togglePlayback(of: voiceSource("a.m4a"))
-        #expect(model.voiceSpeed.label == "1x" && voice.rate == 1)
-        var labels: [String] = []
+        #expect(model.voiceSpeed == .normal && voice.rate == 1)
+        var speeds: [VoiceSpeed] = []
         var rates: [Double] = []
         for _ in 0..<4 {
             model.cycleVoiceSpeed()
-            labels.append(model.voiceSpeed.label)
+            speeds.append(model.voiceSpeed)
             rates.append(voice.rate)
         }
-        #expect(labels == ["1.5x", "2x", "2.5x", "1x"] && rates == [1.5, 2, 2.5, 1])
+        #expect(speeds == [.faster, .double, .fastest, .normal] && rates == [1.5, 2, 2.5, 1])
         #expect(voice.log == ["open a.m4a", "play"], "It plays on")
     }
 

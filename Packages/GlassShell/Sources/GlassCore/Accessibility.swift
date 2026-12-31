@@ -86,6 +86,13 @@ public struct SurfaceTraits: Equatable, Sendable {
     /// Accent wash of our own bubbles. White needs less of it than black.
     public var ownBubble: Double { isDark ? GlassTint.bubble : 0.16 }
 
+    /// Strength of small text in bubbles. The secondary colour of the system is too pale for it
+    /// in Light Mode.
+    public var detail: Double {
+        if hasIncreasedContrast { return 1 }
+        return isDark ? 0.6 : 0.65
+    }
+
     /// Black behind white symbols over a picture.
     public var scrim: Double {
         if reducesTransparency { return 1 }

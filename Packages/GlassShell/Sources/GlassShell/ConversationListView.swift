@@ -36,7 +36,7 @@
                                 request(chat)
                             }
                         } header: {
-                            if !isRail { Text("Requests") }
+                            if !isRail { StickyHeader(title: "Requests") }
                         }
                     }
                     ForEach(model.sections.chats) { chat in
@@ -796,6 +796,20 @@
         }
     }
 
+    /// Stays at the top of a plain list, so the rows must not show through it.
+    private struct StickyHeader: View {
+        let title: String
+
+        var body: some View {
+            Text(title)
+                .padding(.horizontal, Space.lg)
+                .padding(.vertical, Space.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.canvas)
+                .listRowInsets(EdgeInsets())
+        }
+    }
+
     private struct RequestRow: View {
         let model: ShellModel
         let conversation: Conversation
@@ -826,22 +840,34 @@
                 HStack(spacing: Space.sm) { buttons }
                 VStack(alignment: .leading, spacing: Space.sm) { buttons }
             }
-            .buttonBorderShape(.capsule)
+            .wrappingButtonShape()
             .disabled(model.busy.contains(conversation.id))
         }
 
         @ViewBuilder
         private var buttons: some View {
-            Button("Reject", role: .destructive) { model.remove(conversation) }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("request.reject.\(conversation.id)")
-            Button(isGroup ? "Join" : "Accept") { model.accept(conversation) }
-                .rowButton(prominent: !prefersIncognito)
-                .accessibilityIdentifier("request.accept.\(conversation.id)")
+            Button(role: .destructive) {
+                model.remove(conversation)
+            } label: {
+                WrappingTitle(title: "Reject")
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("request.reject.\(conversation.id)")
+            Button {
+                model.accept(conversation)
+            } label: {
+                WrappingTitle(title: isGroup ? "Join" : "Accept")
+            }
+            .rowButton(prominent: !prefersIncognito)
+            .accessibilityIdentifier("request.accept.\(conversation.id)")
             if conversation.canChooseIdentity {
-                Button("Accept incognito") { model.accept(conversation, incognito: true) }
-                    .rowButton(prominent: prefersIncognito)
-                    .accessibilityIdentifier("request.acceptIncognito.\(conversation.id)")
+                Button {
+                    model.accept(conversation, incognito: true)
+                } label: {
+                    WrappingTitle(title: "Accept incognito")
+                }
+                .rowButton(prominent: prefersIncognito)
+                .accessibilityIdentifier("request.acceptIncognito.\(conversation.id)")
             }
             if model.busy.contains(conversation.id) {
                 ProgressView().controlSize(.small)

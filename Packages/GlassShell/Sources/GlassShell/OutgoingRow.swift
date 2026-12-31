@@ -34,7 +34,7 @@
                         .truncationMode(.middle)
                 }
                 if !message.text.isEmpty { Text(message.text) }
-                status.font(.caption2).detailStyle()
+                status.font(.caption2).foregroundStyle(.detail)
             }
             .padding(.horizontal, Space.md)
             .padding(.vertical, Space.sm)
@@ -53,7 +53,11 @@
         @ViewBuilder
         private var status: some View {
             if message.failure != nil {
-                Label("Not sent", systemImage: "exclamationmark.circle").foregroundStyle(.red)
+                Label {
+                    Text("Not sent")
+                } icon: {
+                    Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
+                }
             } else {
                 Label(message.isPreparing ? "Preparing" : "Sending", systemImage: "clock")
             }

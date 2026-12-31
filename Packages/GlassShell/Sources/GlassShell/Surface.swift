@@ -10,6 +10,7 @@
             case canvas
             case raised
             case ownBubble
+            case detail
             case onTint
             case scrim
         }
@@ -25,6 +26,7 @@
             case .canvas: Color(white: traits.canvas)
             case .raised: Color(white: traits.raised)
             case .ownBubble: Color.accentColor.opacity(traits.ownBubble)
+            case .detail: Color.primary.opacity(traits.detail)
             case .onTint: traits.isDark ? .black : .white
             case .scrim: .black.opacity(traits.scrim)
             }
@@ -37,6 +39,8 @@
         /// Bubbles of others, cards, and fields.
         static var raised: SurfaceStyle { SurfaceStyle(role: .raised) }
         static var ownBubble: SurfaceStyle { SurfaceStyle(role: .ownBubble) }
+        /// Small text in a bubble.
+        static var detail: SurfaceStyle { SurfaceStyle(role: .detail) }
         /// Text on a badge in the accent colour.
         static var onTint: SurfaceStyle { SurfaceStyle(role: .onTint) }
         /// Behind white symbols over a picture.
@@ -75,9 +79,6 @@
         func choiceBorder(_ isChosen: Bool, in shape: some InsettableShape) -> some View {
             modifier(ChoiceBorder(isChosen: isChosen, shape: shape))
         }
-
-        /// Small text about the content beside it.
-        func detailStyle() -> some View { modifier(DetailStyle()) }
     }
 
     private struct ContrastBorder<Outline: InsettableShape>: ViewModifier {
@@ -107,15 +108,6 @@
                         .allowsHitTesting(false)
                 }
             }
-        }
-    }
-
-    private struct DetailStyle: ViewModifier {
-        @Environment(\.colorSchemeContrast) private var contrast
-
-        func body(content: Content) -> some View {
-            content.foregroundStyle(
-                contrast == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
         }
     }
 
@@ -152,6 +144,9 @@
             modifier(GrowingLineLimit(lines: lines))
         }
 
+        /// A capsule would cut the corners of a title with several lines.
+        func wrappingButtonShape() -> some View { modifier(WrappingButtonShape()) }
+
         /// For symbols in a circle that cannot grow. They stop where they would leave it.
         func fixedSymbol() -> some View {
             dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -164,6 +159,27 @@
 
         /// Answers touches in at least 44 by 44 points, and takes no more room for it.
         func touchTarget() -> some View { contentShape(TouchArea()) }
+    }
+
+    /// The title of a button. It takes more lines where the text is large.
+    struct WrappingTitle: View {
+        let title: String
+
+        var body: some View {
+            Text(title)
+                .lineLimit(nil)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private struct WrappingButtonShape: ViewModifier {
+        @Environment(\.dynamicTypeSize) private var textSize
+
+        func body(content: Content) -> some View {
+            content.buttonBorderShape(
+                textSize.isAccessibilitySize ? .roundedRectangle(radius: Radius.card) : .capsule)
+        }
     }
 
     private struct GrowingLineLimit: ViewModifier {

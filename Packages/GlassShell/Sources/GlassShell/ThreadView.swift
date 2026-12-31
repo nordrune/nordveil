@@ -516,7 +516,7 @@
                     if message.isForwarded {
                         Label("Forwarded", systemImage: "arrowshape.turn.up.forward")
                             .font(.caption2)
-                            .detailStyle()
+                            .foregroundStyle(.detail)
                     }
                     if let quote = message.quote, !message.isDeleted {
                         QuoteBar(sender: quote.sender, text: quote.text)
@@ -540,7 +540,7 @@
         @ViewBuilder
         private var content: some View {
             if message.isDeleted {
-                Text("Deleted message").italic().foregroundStyle(.secondary)
+                Text("Deleted message").italic().foregroundStyle(.detail)
             } else {
                 switch message.body {
                 case .attachment(let attachment, let caption):
@@ -562,7 +562,7 @@
                 }
             }
             .font(.caption2)
-            .detailStyle()
+            .foregroundStyle(.detail)
         }
 
         @ViewBuilder
@@ -585,10 +585,9 @@
             let symbol = Image(systemName: delivery.symbol).accessibilityLabel(delivery.label)
             if delivery == .failed {
                 HStack(spacing: Space.xs) {
-                    symbol
+                    symbol.foregroundStyle(.red)
                     if needsShapes { Text(delivery.label).accessibilityHidden(true) }
                 }
-                .foregroundStyle(.red)
             } else {
                 symbol
             }
@@ -644,7 +643,7 @@
                 Capsule().fill(.tint).frame(width: Space.xxs)
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     if let sender { Text(sender).font(.caption.weight(.semibold)) }
-                    Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(text).font(.caption).foregroundStyle(.detail).lineLimit(2)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
