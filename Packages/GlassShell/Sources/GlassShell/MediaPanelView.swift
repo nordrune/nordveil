@@ -342,7 +342,8 @@
                     Text(place, format: .number)
                         .font(.caption.weight(.bold).monospacedDigit())
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                        .minimumScaleFactor(0.6)
+                        .padding(.horizontal, Space.xs)
                         .foregroundStyle(.onTint)
                 } else {
                     Circle().fill(.scrim).opacity(0.5)

@@ -44,8 +44,17 @@
                 .defaultScrollAnchor(.trailing, for: .initialOffset)
                 .defaultScrollAnchor(followsNewest ? .trailing : nil, for: .sizeChanges)
                 .scrollPosition($position)
-                .onScrollPhaseChange { _, phase in
-                    if phase == .interacting { followsNewest = false }
+                .onScrollPhaseChange { _, phase, context in
+                    if phase == .interacting {
+                        followsNewest = false
+                    } else if phase == .idle, !followsNewest {
+                        let end =
+                            context.geometry.contentSize.width
+                            + context.geometry.contentInsets.trailing
+                        if end - context.geometry.bounds.maxX < Space.xl {
+                            followsNewest = true
+                        }
+                    }
                 }
                 .onChange(of: ids) { old, new in
                     guard new.count > old.count else { return }
@@ -58,9 +67,9 @@
                     [geometry.contentSize.width, geometry.containerSize.width]
                 } action: { old, new in
                     guard followsNewest else { return }
-                    let grew =
-                        old.count == 2 && new.count == 2 && new[0] > old[0] && old[1] == new[1]
-                    scrollToEnd(animated: grew)
+                    let contentChanged =
+                        old.count == 2 && new.count == 2 && new[0] != old[0] && old[1] == new[1]
+                    scrollToEnd(animated: contentChanged)
                 }
                 .clipShape(.rect(cornerRadius: Radius.card))
                 if model.canChooseSize {
