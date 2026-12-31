@@ -49,6 +49,32 @@
         }
     }
 
+    extension CGImage {
+        /// Its pixels can still all be opaque.
+        var hasAlphaChannel: Bool {
+            ![.none, .noneSkipFirst, .noneSkipLast].contains(alphaInfo)
+        }
+
+        /// On white, because a JPEG would show what is clear as black. Nil without the memory for it.
+        func flattened() -> CGImage? {
+            guard hasAlphaChannel else { return self }
+            let spaces = [colorSpace, CGColorSpace(name: CGColorSpace.sRGB)].compactMap(\.self)
+            // Bitmaps cannot be made in every color space that a picture can have.
+            let canvas = spaces.lazy.filter { $0.model == .rgb }.compactMap { space in
+                CGContext(
+                    data: nil, width: self.width, height: self.height, bitsPerComponent: 8,
+                    bytesPerRow: 0, space: space,
+                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+            }.first
+            guard let canvas else { return nil }
+            let whole = CGRect(x: 0, y: 0, width: width, height: height)
+            canvas.setFillColor(CGColor(gray: 1, alpha: 1))
+            canvas.fill(whole)
+            canvas.draw(self, in: whole)
+            return canvas.makeImage()
+        }
+    }
+
     enum PhotoReader {
         /// The original of a picked photo, for `ImageCleaner`.
         static func read(_ item: PhotosPickerItem) async throws -> Data {
@@ -68,8 +94,7 @@
                 x: (image.width - side) / 2, y: (image.height - side) / 2, width: side, height: side
             )
             guard let square = image.cropping(to: middle) else { throw ChatFailure.unreadableFile }
-            let isOpaque = [.none, .noneSkipFirst, .noneSkipLast].contains(square.alphaInfo)
-            return try encoded(square, as: isOpaque ? .jpeg : .png)
+            return try encoded(square, as: square.hasAlphaChannel ? .png : .jpeg)
         }
 
         /// The core shrinks it further, to what fits into a profile.

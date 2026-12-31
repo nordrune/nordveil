@@ -90,19 +90,26 @@ public enum ImageRule {
     /// A picture with fewer pixels looks better than one with a quality below `fair`, so the size
     /// goes down first. Screenshots, and pictures that are small already, may fit as they are, and
     /// their text would suffer most from a smaller size.
+    ///
+    /// Transparency stays while a PNG fits at a size that can still be read. After that it goes, and
+    /// the picture becomes a JPEG on white, because one clear pixel is not worth the text.
     public static func standardAttempts(isPNG: Bool, hasAlpha: Bool, bytes: Int) -> [Attempt] {
         let mayFit = bytes <= 2 * standardBytes
         if hasAlpha {
-            let sides = [2_048, 1_448, 1_024, 724, 512, 362, 240]
-            return ((mayFit ? [photoPixels] : []) + sides).map(Attempt.png)
+            let clear = (mayFit ? [photoPixels] : []) + [2_048, 1_448, 1_024]
+            return clear.map(Attempt.png) + jpegs(photoSides)
         }
-        let sides =
-            (isPNG || mayFit ? [photoPixels, 2_880, 2_432] : [])
-            + [2_048, 1_792, 1_600, 1_440, 1_280, 1_152, 1_024]
         return (isPNG && mayFit ? [.png(photoPixels)] : [])
-            + sides.flatMap { side in
-                stride(from: 90, through: fair, by: -2).map { .jpeg(Double($0) / 100, side) }
-            } + [.jpeg(0.5, 1_024), .jpeg(0.5, 640)]
+            + jpegs((isPNG || mayFit ? [photoPixels, 2_880, 2_432] : []) + photoSides)
+    }
+
+    private static let photoSides = [2_048, 1_792, 1_600, 1_440, 1_280, 1_152, 1_024]
+
+    /// Every fair quality of each side, and then two that always fit.
+    private static func jpegs(_ sides: [Int]) -> [Attempt] {
+        sides.flatMap { side in
+            stride(from: 90, through: fair, by: -2).map { .jpeg(Double($0) / 100, side) }
+        } + [.jpeg(0.5, 1_024), .jpeg(0.5, 640)]
     }
 
     /// Percent.

@@ -52,7 +52,7 @@ private func opened(_ backend: FakeBackend, _ images: FakeImages = FakeImages())
         let opaque = ImageRule.photoAttempts(isPNG: true, hasAlpha: false)
         #expect(opaque.first == .png(4_096) && Array(opaque.dropFirst()) == photo)
         let clear = ImageRule.photoAttempts(isPNG: true, hasAlpha: true)
-        #expect(clear.allSatisfy { $0.format == .png }, "A JPEG would turn it black")
+        #expect(clear.allSatisfy { $0.format == .png }, "Full size never gives up transparency")
         let last = clear.last?.pixels ?? .max
         #expect(last * last * 4 < ImageRule.photoBytes, "Fits even without compression")
         #expect(ImageRule.photoBytes < Int(MessageFile.photoLimit))
@@ -118,12 +118,36 @@ private func opened(_ backend: FakeBackend, _ images: FakeImages = FakeImages())
     }
 
     @Test(arguments: [100_000, 3_000_000])
-    func transparencyStays(bytes: Int) {
-        let clear = ImageRule.standardAttempts(isPNG: true, hasAlpha: true, bytes: bytes)
-        #expect(clear.allSatisfy { $0.format == .png }, "A JPEG would turn it black")
-        #expect(clear.first?.pixels == (bytes < 200_000 ? 4_096 : 2_048))
-        let last = clear.last?.pixels ?? .max
-        #expect(last * last * 4 < ImageRule.standardBytes, "Fits even without compression")
+    func transparencyGoesBeforeTheTextDoes(bytes: Int) throws {
+        let all = ImageRule.standardAttempts(isPNG: true, hasAlpha: true, bytes: bytes)
+        let clear = all.prefix { $0.format == .png }
+        #expect(clear.map(\.pixels) == (bytes < 200_000 ? [4_096] : []) + [2_048, 1_448, 1_024])
+        let photo = ImageRule.standardAttempts(isPNG: false, hasAlpha: false, bytes: 3_000_000)
+        #expect(Array(all.dropFirst(clear.count)) == photo, "Then it is like any photo")
+        let last = try #require(all.last)
+        #expect(last.format == .jpeg)
+        #expect(last.pixels * last.pixels / 2 < ImageRule.standardBytes, "Even noise")
+    }
+
+    /// `fitting` is the longest side at which a PNG of the picture is small enough.
+    @Test(arguments: [
+        (4_096, ImageRule.Attempt.png(4_096)), (1_500, .png(1_448)), (1_024, .png(1_024)),
+        (1_023, .jpeg(0.9, 2_048)), (240, .jpeg(0.9, 2_048)),
+    ])
+    func clearPictureStaysAPNGOnlyWhileItCanBeRead(fitting: Int, best: ImageRule.Attempt) {
+        let attempts = ImageRule.standardAttempts(isPNG: true, hasAlpha: true, bytes: 400_000)
+        let found = ImageRule.firstFit(attempts) { attempt in
+            attempt.format == .jpeg || attempt.pixels <= fitting ? attempt : nil
+        }
+        #expect(found == best)
+    }
+
+    /// A sticker has fewer pixels than the first sizes, and keeps all of them either way.
+    @Test func smallClearPictureKeepsItsSize() {
+        let attempts = ImageRule.bounded(
+            ImageRule.standardAttempts(isPNG: true, hasAlpha: true, bytes: 100_000), to: 500)
+        #expect(attempts.first == .png(500) && attempts.dropFirst().first == .jpeg(0.9, 500))
+        #expect(attempts.allSatisfy { $0.pixels == 500 })
     }
 }
 

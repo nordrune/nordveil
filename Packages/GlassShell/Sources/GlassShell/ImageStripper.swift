@@ -94,9 +94,11 @@
             }
 
             /// Screenshots have room for transparency and use none. As a PNG they would have to get
-            /// very small, so the pixels decide.
+            /// smaller, so the pixels decide.
             private static func isClear(_ source: CGImageSource) -> Bool {
-                guard let image = ImagePicture.thumbnail(source, pixels: 1_024),
+                guard let image = ImagePicture.thumbnail(source, pixels: 1_024) else { return true }
+                guard image.hasAlphaChannel else { return false }
+                guard
                     let canvas = CGContext(
                         data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
                         bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
@@ -121,13 +123,14 @@
             _ source: CGImageSource, _ header: Header, _ attempts: [ImageRule.Attempt],
             atMost limit: Int
         ) throws -> CleanImage {
-            var decoded: (pixels: Int, image: CGImage)?
+            var decoded: (pixels: Int, format: ImageFormat, image: CGImage)?
             let fit = try ImageRule.firstFit(ImageRule.bounded(attempts, to: header.side)) {
                 attempt -> CleanImage? in
                 try Task.checkCancellation()
-                if decoded?.pixels != attempt.pixels {
-                    decoded = ImagePicture.thumbnail(source, pixels: attempt.pixels).map {
-                        (attempt.pixels, $0)
+                if decoded?.pixels != attempt.pixels || decoded?.format != attempt.format {
+                    let picture = ImagePicture.thumbnail(source, pixels: attempt.pixels)
+                    decoded = (attempt.format == .jpeg ? picture?.flattened() : picture).map {
+                        (attempt.pixels, attempt.format, $0)
                     }
                 }
                 guard let image = decoded?.image else { throw ChatFailure.unreadableFile }
