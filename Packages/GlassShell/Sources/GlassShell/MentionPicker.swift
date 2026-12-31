@@ -7,12 +7,12 @@
     /// its glass solid for Reduce Transparency and outlines it for Increase Contrast.
     struct MentionPicker: View {
         @Environment(\.layoutMetrics) private var metrics
-        @Environment(\.dynamicTypeSize) private var textSize
-        @ScaledMetric(relativeTo: .body) private var rowHeight = Space.touch
         let model: ShellModel
         let members: [GroupMember]
         /// Whom the text names already.
         let mentioned: Set<GroupMember.ID>
+        /// The room over the composer, which must not be pushed under the keyboard.
+        let maxHeight: CGFloat
         let choose: (GroupMember) -> Void
         @State private var contentHeight: CGFloat = 0
 
@@ -37,7 +37,7 @@
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.never)
-            .frame(height: min(max(contentHeight, rowHeight), limit))
+            .frame(height: min(max(contentHeight, Space.touch), limit, maxHeight))
             .clipShape(.rect(cornerRadius: Radius.panel))
             .shellGlassSurface(in: .rect(cornerRadius: Radius.panel))
             .privacySensitive()
@@ -50,8 +50,7 @@
 
         /// Half a row at the end says that there are more.
         private var limit: CGFloat {
-            let isLow = textSize.isAccessibilitySize || metrics.posture == .compactLandscape
-            return rowHeight * (isLow ? 2.5 : 4.5)
+            Space.touch * (metrics.posture == .compactLandscape ? 2.5 : 4.5)
         }
 
         private func row(_ member: GroupMember) -> some View {
@@ -82,7 +81,8 @@
                     }
                 }
                 .padding(.horizontal, Space.lg)
-                .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+                .padding(.vertical, Space.xs)
+                .frame(maxWidth: .infinity, minHeight: Space.touch, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)

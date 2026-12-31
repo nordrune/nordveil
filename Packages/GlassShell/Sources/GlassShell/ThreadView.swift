@@ -8,6 +8,8 @@
         let model: ShellModel
         /// The list has to move when the composer over its end grows.
         @State private var footerHeight: CGFloat = 0
+        /// Between the navigation bar and the keyboard.
+        @State private var availableHeight: CGFloat = 0
 
         var body: some View {
             // Also without a chat, because the list has to come back from there.
@@ -38,12 +40,22 @@
                     }
                 }
                 .safeAreaBar(edge: .bottom) {
-                    ThreadFooter(model: model, conversation: conversation)
-                        .onGeometryChange(for: CGFloat.self) {
-                            $0.size.height
-                        } action: {
-                            footerHeight = $0
-                        }
+                    ThreadFooter(
+                        model: model, conversation: conversation, availableHeight: availableHeight
+                    )
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.height
+                    } action: {
+                        footerHeight = $0
+                    }
+                }
+                // With both bounds the frame takes the height it is offered, so a footer that is too
+                // high cannot change what it is measured against.
+                .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: {
+                    availableHeight = $0
                 }
                 .shellSoftTopEdge()
                 .inlineTitle(conversation.name)

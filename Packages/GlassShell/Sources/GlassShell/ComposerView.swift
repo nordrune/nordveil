@@ -10,13 +10,16 @@
         @Environment(\.layoutMetrics) private var metrics
         let model: ShellModel
         let conversation: Conversation
+        let availableHeight: CGFloat
+
+        private static let verticalPadding = Space.sm
 
         var body: some View {
             content
                 .frame(maxWidth: metrics.readableWidth)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, metrics.gutter)
-                .padding(.vertical, Space.sm)
+                .padding(.vertical, Self.verticalPadding)
         }
 
         @ViewBuilder
@@ -32,7 +35,9 @@
         private var status: some View {
             switch conversation.status {
             case .ready:
-                ComposerView(model: model, conversation: conversation)
+                ComposerView(
+                    model: model, conversation: conversation,
+                    availableHeight: availableHeight - Self.verticalPadding * 2)
             case .request:
                 VStack(spacing: Space.sm) {
                     note(conversation.summary)
@@ -162,6 +167,8 @@
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         let model: ShellModel
         let conversation: Conversation
+        let availableHeight: CGFloat
+        @State private var barHeight: CGFloat = 0
         @State private var text: String
         @State private var selection = NSRange(location: 0, length: 0)
         @State private var editor = ComposerEditor()
@@ -171,9 +178,10 @@
         @State private var picked: PhotosPickerItem?
         @State private var isFocused = false
 
-        init(model: ShellModel, conversation: Conversation) {
+        init(model: ShellModel, conversation: Conversation, availableHeight: CGFloat) {
             self.model = model
             self.conversation = conversation
+            self.availableHeight = availableHeight
             // A search hides the composer, so an edit that ends it is there before the composer is.
             _text = State(
                 initialValue: model.editTarget?.editText ?? model.drafts[conversation.id] ?? "")
@@ -206,22 +214,32 @@
             typedText.wrappedValue = next
         }
 
+        /// What the bar leaves, less the space below the picker and the same above it.
+        private var pickerRoom: CGFloat { availableHeight - barHeight - Space.sm * 2 }
+
         var body: some View {
             let query = self.query
             let members = query.map { model.members(for: $0) } ?? []
+            let showsPicker = !members.isEmpty && pickerRoom >= Space.touch
             VStack(spacing: Space.sm) {
                 // Not in the glass of the composer, which would melt into it.
-                if let query, !members.isEmpty {
+                if let query, showsPicker {
                     MentionPicker(
-                        model: model, members: members, mentioned: model.mentioned(in: text)
+                        model: model, members: members, mentioned: model.mentioned(in: text),
+                        maxHeight: pickerRoom
                     ) {
                         mention($0, for: query)
                     }
                     .transition(pickerTransition)
                 }
                 bar
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.height
+                    } action: {
+                        barHeight = $0
+                    }
             }
-            .animation(reduceMotion ? nil : .snappy, value: members.isEmpty)
+            .animation(reduceMotion ? nil : .snappy, value: showsPicker)
             // Someone may have joined since the chat was opened.
             .task(id: query == nil) {
                 if query != nil { await model.loadThreadMembers() }

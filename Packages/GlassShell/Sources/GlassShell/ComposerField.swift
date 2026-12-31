@@ -87,6 +87,8 @@
                 view.text = text
                 view.font = .preferredFont(forTextStyle: .body)
                 view.adjustsFontForContentSizeCategory = true
+                // The core only reads a quoted mention between straight quotes.
+                view.smartQuotesType = .no
                 view.textColor = .label
                 view.backgroundColor = .clear
                 view.textContainerInset = .zero
