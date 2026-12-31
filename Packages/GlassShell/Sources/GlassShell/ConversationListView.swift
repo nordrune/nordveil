@@ -17,48 +17,54 @@
         @State private var isAskingOwnedGroup = false
 
         var body: some View {
-            List {
-                if model.queriedLink != nil, !isRail { linkRow }
-                if !model.sections.requests.isEmpty {
-                    Section {
-                        ForEach(model.sections.requests) { chat in
-                            request(chat)
+            ZStack {
+                // In its own slot so toggling search in the rail never recreates the list.
+                if !isRail {
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .searchable(
+                            text: $model.query, isPresented: $isSearching,
+                            prompt: "Search or paste a link")
+                }
+                List {
+                    if model.queriedLink != nil, !isRail { linkRow }
+                    if !model.sections.requests.isEmpty {
+                        Section {
+                            ForEach(model.sections.requests) { chat in
+                                request(chat)
+                            }
+                        } header: {
+                            if !isRail { Text("Requests") }
                         }
-                    } header: {
-                        if !isRail { Text("Requests") }
+                    }
+                    ForEach(model.sections.chats) { chat in
+                        row(chat)
+                    }
+                    // A row of its own, so it never covers the notes above it.
+                    if model.stage == .ready, model.gap == .noChats, !isRail {
+                        noChats
+                            .frame(maxWidth: .infinity)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                     }
                 }
-                ForEach(model.sections.chats) { chat in
-                    row(chat)
-                }
-                // A row of its own, so it never covers the notes above it.
-                if model.stage == .ready, model.gap == .noChats, !isRail {
-                    noChats
-                        .frame(maxWidth: .infinity)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
-            }
-            .oledList()
-            .scrollIndicators(isRail ? .hidden : .automatic)
-            .safeAreaBar(edge: .top) {
-                if isRail {
-                    RailControls(model: model) {
-                        wantsSearch = true
-                        model.split = model.split.expanded()
+                .oledList()
+                .scrollIndicators(isRail ? .hidden : .automatic)
+                .safeAreaBar(edge: .top) {
+                    if isRail {
+                        RailControls(model: model) {
+                            wantsSearch = true
+                            model.split = model.split.expanded()
+                        }
+                    } else if showsFilters {
+                        FilterBar(model: model)
                     }
-                } else if showsFilters {
-                    FilterBar(model: model)
                 }
+                .shellSoftTopEdge()
+                .refreshable { await model.refresh() }
+                .overlay { placeholder }
             }
-            .shellSoftTopEdge()
-            .refreshable { await model.refresh() }
-            .overlay { placeholder }
-            // Stays in the rail, where only its bar is hidden. Without it the list would be a new one
-            // and start at the top.
-            .searchable(
-                text: $model.query, isPresented: $isSearching, prompt: "Search or paste a link"
-            )
             .toolbar { toolbar }
             .inlineTitle("Chats")
             #if os(iOS)

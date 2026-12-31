@@ -32,11 +32,12 @@
             let palette = Palette.all[seed.pick(0, of: Palette.all.count)]
             Group {
                 if style == .initials {
-                    Text(verbatim: AvatarStandIn.initials(of: name))
-                        .font(.system(size: size * Self.letters, weight: .semibold))
-                        .foregroundStyle(palette.main)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(palette.back)
+                    palette.back
+                        .overlay {
+                            Text(verbatim: AvatarStandIn.initials(of: name))
+                                .font(.system(size: size * Self.letters, weight: .semibold))
+                                .foregroundStyle(palette.main)
+                        }
                 } else {
                     drawing(palette)
                 }
