@@ -95,6 +95,7 @@ public struct SheetContent: Equatable, Sendable {
 @Observable
 public final class ShellModel {
     public typealias Authenticate = @Sendable () async -> Bool
+    public typealias SetAppIcon = @MainActor @Sendable (AppIconOption) async throws -> Void
 
     public enum Stage: Equatable, Sendable {
         case starting
@@ -156,6 +157,9 @@ public final class ShellModel {
     /// Shows on own messages whether they went through private routing.
     public var showsRouting: Bool
     public var appearance: AppearanceOptions
+    public internal(set) var appIcon: AppIconOption
+    public internal(set) var isChangingAppIcon = false
+    var supportsAppIcons = true
     /// Shows the database IDs of chats and messages on their info sheets.
     public var showsDeveloperOptions: Bool
     public internal(set) var selection: Conversation.ID?
@@ -288,6 +292,7 @@ public final class ShellModel {
     let askForAlerts: @Sendable () async -> Bool
     let backend: any ChatBackend
     let authenticate: Authenticate
+    let setAppIcon: SetAppIcon?
     let decode: DecodePicture
     let images: any ImageCleaner
     let mover: (any MoveTransport)?
@@ -319,6 +324,8 @@ public final class ShellModel {
         showsRouting: Bool = false,
         showsDeveloperOptions: Bool = false,
         appearance: AppearanceOptions = AppearanceOptions(),
+        appIcon: AppIconOption = .oledFog,
+        setAppIcon: SetAppIcon? = nil,
         alerts: AlertOptions = AlertOptions(),
         split: SplitState = SplitState(),
         saveSplit: @escaping @MainActor (SplitState) -> Void = { _ in },
@@ -339,6 +346,8 @@ public final class ShellModel {
         self.showsRouting = showsRouting
         self.showsDeveloperOptions = showsDeveloperOptions
         self.appearance = appearance
+        self.appIcon = appIcon
+        self.setAppIcon = setAppIcon
         self.alerts = alerts
         self.split = split
         self.saveSplit = saveSplit

@@ -38,6 +38,47 @@ public enum AppearanceMode: String, CaseIterable, Sendable {
     }
 }
 
+/// The icon on the Home Screen. iOS remembers the choice, so the app never saves it.
+public enum AppIconOption: String, CaseIterable, Sendable {
+    case oledFog
+    case fjordMist
+    case auroraHorizon
+    case warmDusk
+
+    /// An icon this version does not know counts as the default.
+    public init(alternateIconName: String?) {
+        self = Self.allCases.first { $0.alternateIconName == alternateIconName } ?? .oledFog
+    }
+
+    public var label: String {
+        switch self {
+        case .oledFog: "OLED Fog"
+        case .fjordMist: "Fjord Mist"
+        case .auroraHorizon: "Aurora Horizon"
+        case .warmDusk: "Warm Dusk"
+        }
+    }
+
+    /// What iOS calls it. Nil is the default icon.
+    public var alternateIconName: String? {
+        switch self {
+        case .oledFog: nil
+        case .fjordMist: "AppIconFjordMist"
+        case .auroraHorizon: "AppIconAuroraHorizon"
+        case .warmDusk: "AppIconWarmDusk"
+        }
+    }
+
+    public var previewAssetName: String {
+        switch self {
+        case .oledFog: "IconPreviewOledFog"
+        case .fjordMist: "IconPreviewFjordMist"
+        case .auroraHorizon: "IconPreviewAuroraHorizon"
+        case .warmDusk: "IconPreviewWarmDusk"
+        }
+    }
+}
+
 /// Which way a message is pulled to answer it.
 public enum ReplySwipeDirection: String, CaseIterable, Sendable {
     case leftToRight
@@ -100,6 +141,28 @@ extension ShellModel {
     /// Of the window. Screens that are dark by nature set their own.
     public var shownAppearance: AppearanceMode {
         appearance.mode.shown(underCall: calls?.active != nil && calls?.isMinimized == false)
+    }
+
+    /// False where the app or the device has only one icon.
+    public var canChangeAppIcon: Bool { setAppIcon != nil && supportsAppIcons }
+
+    /// Shows the choice only after iOS has taken it, so a failure keeps the icon before it.
+    public func selectAppIcon(_ option: AppIconOption) async {
+        guard canChangeAppIcon, let setAppIcon, !isChangingAppIcon, option != appIcon else {
+            return
+        }
+        isChangingAppIcon = true
+        defer { isChangingAppIcon = false }
+        await perform("Could not change the app icon") {
+            try await setAppIcon(option)
+            appIcon = option
+        }
+    }
+
+    /// Takes over what iOS shows now, and changes nothing there.
+    public func syncAppIcon(_ option: AppIconOption, isSupported: Bool = true) {
+        supportsAppIcons = isSupported
+        appIcon = option
     }
 
     /// Posts in the name of a channel have no sender, and so no avatar.

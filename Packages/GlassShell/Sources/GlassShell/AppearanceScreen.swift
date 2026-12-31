@@ -24,6 +24,16 @@
                 } footer: {
                     Text("System follows this device. Photos, videos, and calls stay dark.")
                 }
+                if model.canChangeAppIcon {
+                    Section("App icon") {
+                        ForEach(AppIconOption.allCases, id: \.self) { option in
+                            AppIconRow(option: option, isSelected: model.appIcon == option) {
+                                Task { await model.selectAppIcon(option) }
+                            }
+                        }
+                    }
+                    .disabled(model.isChangingAppIcon)
+                }
                 Section {
                     Picker("Fallback avatar", selection: $model.appearance.fallback) {
                         ForEach(FallbackAvatar.allCases, id: \.self) { style in
@@ -79,6 +89,48 @@
                             + "still goes back.")
                 }
             }
+        }
+    }
+
+    private struct AppIconRow: View {
+        let option: AppIconOption
+        let isSelected: Bool
+        let select: () -> Void
+        @Environment(\.colorSchemeContrast) private var contrast
+
+        var body: some View {
+            Button(action: select) {
+                HStack(spacing: Space.md) {
+                    preview
+                    Text(option.label)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if isSelected {
+                        Image(systemName: "checkmark")
+                            .foregroundStyle(.tint)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityIdentifier("appearance.appIcon.\(option.rawValue)")
+        }
+
+        private var preview: some View {
+            let shape = RoundedRectangle(cornerRadius: Radius.field, style: .continuous)
+            return Image(option.previewAssetName)
+                .resizable()
+                .scaledToFill()
+                .frame(width: Space.touch, height: Space.touch)
+                .clipShape(shape)
+                .overlay {
+                    shape.strokeBorder(
+                        contrast == .increased
+                            ? AnyShapeStyle(.secondary) : AnyShapeStyle(.separator),
+                        lineWidth: Stroke.border)
+                }
+                .accessibilityHidden(true)
         }
     }
 #endif

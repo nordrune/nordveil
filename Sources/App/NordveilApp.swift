@@ -72,6 +72,7 @@ struct NordveilApp: App {
             showsRouting: defaults.bool(forKey: Self.routingKey),
             showsDeveloperOptions: defaults.bool(forKey: Self.developerKey),
             appearance: AppearanceOptions(defaults: defaults),
+            setAppIcon: AppIcon.set,
             alerts: alerts,
             split: SplitState(defaults: defaults),
             saveSplit: { $0.save(to: .standard) },
@@ -127,6 +128,9 @@ struct NordveilApp: App {
                     case .active:
                         notifications.removeAll()
                         WindowAppearance.apply(model.shownAppearance)
+                        model.syncAppIcon(
+                            AppIcon.current,
+                            isSupported: UIApplication.shared.supportsAlternateIcons)
                     case .background: refreshTask?.schedule()
                     default: break
                     }
@@ -172,6 +176,19 @@ extension PrivacyGate.Phase {
         case .background: self = .background
         default: self = .inactive
         }
+    }
+}
+
+/// `UIApplication` does not exist yet when the app value is made, so nothing here is read then.
+@MainActor
+private enum AppIcon {
+    static var current: AppIconOption {
+        AppIconOption(alternateIconName: UIApplication.shared.alternateIconName)
+    }
+
+    @Sendable static func set(_ option: AppIconOption) async throws {
+        guard UIApplication.shared.alternateIconName != option.alternateIconName else { return }
+        try await UIApplication.shared.setAlternateIconName(option.alternateIconName)
     }
 }
 
