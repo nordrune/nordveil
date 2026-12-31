@@ -67,7 +67,7 @@ extension ShellModel {
 
     /// How many more fit into the composer. A voice message makes way for them.
     public var attachmentRoom: Int {
-        max(0, MediaSelection.limit - attachments.count { !$0.isVoice })
+        max(0, StagedItem.limit - attachments.count { !$0.isVoice })
     }
 
     private func newStagedID() -> StagedItem.ID {
@@ -313,7 +313,7 @@ extension ShellModel {
         if isAllowed, !refused.isEmpty {
             alert = ShellAlert(
                 title: "Not everything was attached",
-                message: "You can send \(MediaSelection.limit) attachments at a time.")
+                message: "You can send \(StagedItem.limit) attachments at a time.")
         }
         guard !taken.isEmpty else {
             return Task { for job in refused { await job.disposed() } }

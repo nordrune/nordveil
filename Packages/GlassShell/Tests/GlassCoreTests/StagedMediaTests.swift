@@ -41,54 +41,10 @@ private func sends(_ backend: FakeBackend) async -> [FakeBackend.Call] {
     await backend.calls.filter { if case .send = $0 { true } else { false } }
 }
 
-@Suite struct MediaSelectionTests {
-    @Test func tapsKeepTheirOrderAndCountFromOne() {
-        var selection = MediaSelection()
-        for id in ["c", "a", "b"] { selection.toggle(id, room: 10) }
-        #expect(selection.ids == ["c", "a", "b"])
-        #expect(selection.place(of: "c") == 1 && selection.place(of: "b") == 3)
-        #expect(selection.place(of: "z") == nil)
-        selection.toggle("c", room: 10)
-        #expect(selection.place(of: "a") == 1 && selection.place(of: "b") == 2)
-    }
-
-    @Test func fullSelectionTakesNoMoreButStillLetsGo() {
-        var selection = MediaSelection()
-        let marked = ["a", "b", "c"].map { selection.toggle($0, room: 2) }
-        #expect(marked == [true, true, false] && selection.ids == ["a", "b"])
-        #expect(selection.remaining(in: 2) == 0 && selection.remaining(in: 1) == 0)
-        let changed = ["a", "c"].map { selection.toggle($0, room: 2) }
-        #expect(changed == [true, true])
-        #expect(selection.ids == ["b", "c"])
-    }
-
-    @Test func whatLeftTheLibraryIsNotSelected() {
-        var selection = MediaSelection()
-        for id in ["a", "b", "c"] { selection.toggle(id, room: 10) }
-        selection.keep(["c", "a", "x"])
-        #expect(selection.ids == ["a", "c"])
-        selection.clear()
-        #expect(selection.isEmpty && selection.count == 0)
-    }
-
-    @Test func onlyARefusalNeedsTheSystemPicker() {
-        #expect(LibraryAccess.none.needsSystemPicker)
-        for access in [LibraryAccess.unasked, .full, .limited] {
-            #expect(!access.needsSystemPicker)
-        }
-    }
-
-    @Test func itemKnowsWhatItIs() {
-        let clip = RecentItem(id: "v", seconds: 5, date: nil)
-        #expect(clip.isVideo && clip.kind.label == "Video, 0:05")
-        #expect(RecentItem(id: "p", seconds: nil, date: nil).kind == .photo)
-    }
-}
-
 @Suite struct MediaPanelLayoutTests {
     @Test func portraitPanelHasTheShapeOfAPhotoAndLeavesTheChatInSight() {
         let tall = MediaPanelLayout(width: 400, room: 700, fullHeight: 932)
-        #expect(tall.height == 533 && tall.columns == 3)
+        #expect(tall.height == 533)
         let wide = MediaPanelLayout(width: 560, room: 800, fullHeight: 951)
         #expect(wide.height == 570, "Not more than its share of the screen")
     }
@@ -106,21 +62,9 @@ private func sends(_ backend: FakeBackend) async -> [FakeBackend.Call] {
         }
     }
 
-    @Test func lowPanelHasSmallerSquares() {
-        let layout = MediaPanelLayout(width: 560, room: 230, fullHeight: 402)
-        #expect(layout.columns == 5 && layout.height == 230)
-        #expect(layout.side(width: 560, spacing: 2) == 110.4)
-        let none = MediaPanelLayout(width: 0, room: 500, fullHeight: 900)
-        #expect(none.height == nil && none.side(width: 0, spacing: 2) == 1)
-    }
-
-    @Test func windowMovesInStepsAndStaysInTheLibrary() {
-        #expect(MediaWindow.around(0, count: 300) == 0..<60)
-        #expect(MediaWindow.around(14, count: 300) == 0..<60)
-        #expect(MediaWindow.around(100, count: 300) == 45..<150)
-        #expect(MediaWindow.around(299, count: 300) == 240..<300)
-        #expect(MediaWindow.around(5, count: 8) == 0..<8)
-        #expect(MediaWindow.around(3, count: 0).isEmpty)
+    @Test func lowPanelTakesTheRoomThereIs() {
+        #expect(MediaPanelLayout(width: 560, room: 230, fullHeight: 402).height == 230)
+        #expect(MediaPanelLayout(width: 0, room: 500, fullHeight: 900).height == nil)
     }
 }
 
@@ -181,64 +125,64 @@ private func sends(_ backend: FakeBackend) async -> [FakeBackend.Call] {
 
 @MainActor
 @Suite struct MediaPanelStateTests {
-    @Test func anotherPanelKeepsWhatWasBeforeTheFirst() {
+    @Test func openingAgainKeepsWhatWasBeforeTheFirst() {
         var state = MediaPanelState()
         state.show()
         #expect(state == MediaPanelState(), "Nothing is open")
-        state.open(.photos, isFocused: true)
-        #expect(state.current == .photos && state.returnsFocus && !state.wasShown)
+        state.open(isFocused: true)
+        #expect(state.isOpen && state.returnsFocus && !state.wasShown)
         state.show()
-        state.open(.camera, isFocused: false)
-        #expect(state.current == .camera && state.returnsFocus && state.wasShown)
+        state.open(isFocused: false)
+        #expect(state.isOpen && state.returnsFocus && state.wasShown)
         state.close()
         #expect(state == MediaPanelState())
-        state.open(.photos, isFocused: false)
+        state.open(isFocused: false)
         #expect(!state.returnsFocus && !state.wasShown)
     }
 
     @Test func panelStaysWithItsChat() async {
         let model = await opened(FakeBackend())
-        model.mediaPanel.open(.photos, isFocused: true)
+        model.mediaPanel.open(isFocused: true)
         model.select("@1")
-        #expect(model.mediaPanel.current == .photos, "Folding selects the same chat again")
+        #expect(model.mediaPanel.isOpen, "Folding selects the same chat again")
         model.select("@2")
         #expect(model.mediaPanel == MediaPanelState())
-        model.mediaPanel.open(.camera, isFocused: false)
+        model.mediaPanel.open(isFocused: false)
         model.select(nil)
         #expect(model.mediaPanel == MediaPanelState())
     }
 
     @Test func whatReplacesTheComposerClosesThePanel() async {
         let model = await opened(FakeBackend())
-        model.mediaPanel.open(.photos, isFocused: true)
+        model.mediaPanel.open(isFocused: true)
         model.beginSearch()
         #expect(model.search != nil && model.mediaPanel == MediaPanelState())
         model.endSearch()
-        model.mediaPanel.open(.photos, isFocused: true)
+        model.mediaPanel.open(isFocused: true)
         model.beginPicking(message(1))
         #expect(model.picked != nil && model.mediaPanel == MediaPanelState())
     }
 
     @Test func purgeClosesThePanel() async {
         let model = await opened(FakeBackend())
-        model.mediaPanel.open(.photos, isFocused: true)
+        model.mediaPanel.open(isFocused: true)
         model.showFailure(ChatFailure.unreadableFile)
         #expect(model.mediaPanel == MediaPanelState())
     }
 
     @Test func chatLosingWriteOrFileAccessClosesThePanel() async {
         let model = await opened(FakeBackend())
-        model.mediaPanel.open(.photos, isFocused: true)
+        model.mediaPanel.open(isFocused: true)
         model.edit("@1") { $0.status = .readOnly }
         #expect(model.mediaPanel == MediaPanelState())
 
         model.edit("@1") { $0.status = .ready }
-        model.mediaPanel.open(.camera, isFocused: false)
+        model.mediaPanel.open(isFocused: false)
         model.edit("@1") { $0.status = .closed("Left") }
         #expect(model.mediaPanel == MediaPanelState())
 
         model.edit("@1") { $0.status = .ready }
-        model.mediaPanel.open(.photos, isFocused: true)
+        model.mediaPanel.open(isFocused: true)
         model.edit("@1") { $0.canSendFiles = false }
         #expect(model.mediaPanel == MediaPanelState())
     }
@@ -390,7 +334,7 @@ private func sends(_ backend: FakeBackend) async -> [FakeBackend.Call] {
         }
         #expect(model.attachmentRoom == 2 && model.canAttach)
         await model.attach([photo, photo, clip]).value
-        #expect(model.attachments.count == MediaSelection.limit && !model.canAttach)
+        #expect(model.attachments.count == StagedItem.limit && !model.canAttach)
         #expect(model.alert?.title == "Not everything was attached")
         #expect(cleaned.withLock { $0 } == 1, "Its recording is deleted")
         #expect(model.attachments.allSatisfy { $0.kind == .photo })
@@ -410,7 +354,7 @@ private func sends(_ backend: FakeBackend) async -> [FakeBackend.Call] {
         await model.startRecording()
         await model.finishRecording()
         #expect(model.attachment?.kind == .voice(seconds: 2))
-        #expect(model.attachmentRoom == MediaSelection.limit)
+        #expect(model.attachmentRoom == StagedItem.limit)
         await model.attach([photo, video]).value
         #expect(model.attachments.map(\.kind) == [.photo, .video(seconds: 7)])
         #expect(await backend.logged(.discard("voice_1.m4a")))

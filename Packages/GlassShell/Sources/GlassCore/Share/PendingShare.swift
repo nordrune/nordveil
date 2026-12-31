@@ -29,7 +29,7 @@ public struct PendingShare: Codable, Equatable, Sendable {
         }
     }
 
-    public static let limit = MediaSelection.limit
+    public static let limit = StagedItem.limit
     /// Bytes. The core refuses far less, but the user can still shorten it in the composer.
     public static let textLimit = 200_000
     private static let currentVersion = 1

@@ -180,9 +180,6 @@
         @State private var isFocused = false
         /// Of the quote or the voice message over the text.
         @State private var noteHeight: CGFloat = 0
-        #if os(iOS)
-            @Environment(RecentMedia.self) private var recents
-        #endif
 
         init(model: ShellModel, conversation: Conversation, availableHeight: CGFloat) {
             self.model = model
@@ -192,8 +189,6 @@
             _text = State(
                 initialValue: model.editTarget?.editText ?? model.drafts[conversation.id] ?? "")
         }
-
-        private var panel: MediaPanel? { model.mediaPanel.current }
 
         private var waitingText: String {
             model.editTarget?.editText ?? model.drafts[conversation.id] ?? ""
@@ -235,9 +230,8 @@
                 width: barSize.width, room: pickerRoom, fullHeight: metrics.fullHeight)
             // What covers the camera must not leave it on behind it.
             let isCovered = model.sheet != nil || isPickingFile || isPickingPhoto
-            let shownPanel =
-                showsPicker || layout.height == nil || (panel == .camera && isCovered)
-                ? nil : panel
+            let showsPanel =
+                model.mediaPanel.isOpen && !showsPicker && !isCovered && layout.height != nil
             return pickers {
                 VStack(spacing: Space.sm) {
                     // Neither is in the glass of the composer, which would melt into it.
@@ -250,7 +244,7 @@
                         }
                         .transition(pickerTransition)
                     }
-                    if let shownPanel { mediaPanel(shownPanel, layout) }
+                    if showsPanel { mediaPanel(layout) }
                     bar
                         .onGeometryChange(for: CGSize.self) {
                             $0.size
@@ -259,14 +253,16 @@
                         }
                 }
                 .animation(reduceMotion ? nil : .snappy, value: showsPicker)
-                .animation(reduceMotion ? nil : .snappy, value: shownPanel == nil)
+                .animation(reduceMotion ? nil : .snappy, value: showsPanel)
             }
             // Also at first, because the panel can be older than this view.
             .onChange(of: allowsPanel, initial: true) { _, isAllowed in
                 if !isAllowed { closePanel(restoresFocus: false) }
             }
-            .task(id: panel != nil && layout.height == nil && !isFocused) {
-                if panel != nil, layout.height == nil, !isFocused { await replacePanel() }
+            .task(id: model.mediaPanel.isOpen && layout.height == nil && !isFocused) {
+                if model.mediaPanel.isOpen, layout.height == nil, !isFocused {
+                    await replacePanel()
+                }
             }
             // Someone may have joined since the chat was opened.
             .task(id: query == nil) {
@@ -292,7 +288,7 @@
             content()
                 .photosPicker(
                     isPresented: $isPickingPhoto, selection: $picked,
-                    maxSelectionCount: max(1, model.attachmentRoom - markedCount),
+                    maxSelectionCount: max(1, model.attachmentRoom),
                     selectionBehavior: .ordered, matching: .any(of: [.images, .videos]),
                     // Anything else makes the system convert it first, and quality is lost twice.
                     preferredItemEncoding: .current
@@ -300,10 +296,7 @@
                 .onChange(of: picked) { _, items in
                     guard !items.isEmpty else { return }
                     picked = []
-                    // What was marked in the panel came first.
-                    attachMarked()
                     model.attach(items.map(MediaPick.picked))
-                    closePanel()
                 }
                 .fileImporter(
                     isPresented: $isPickingFile, allowedContentTypes: [.item],
@@ -317,14 +310,11 @@
         // MARK: Panel
 
         @ViewBuilder
-        private func mediaPanel(_ panel: MediaPanel, _ layout: MediaPanelLayout) -> some View {
+        private func mediaPanel(_ layout: MediaPanelLayout) -> some View {
             #if os(iOS)
-                MediaPanelView(
-                    model: model, recents: recents, panel: panel, layout: layout,
-                    width: barSize.width, actions: panelActions
-                )
-                .onAppear { model.mediaPanel.show() }
-                .transition(pickerTransition)
+                MediaPanelView(model: model, layout: layout, actions: panelActions)
+                    .onAppear { model.mediaPanel.show() }
+                    .transition(pickerTransition)
             #endif
         }
 
@@ -334,79 +324,40 @@
         }
 
         /// The keyboard makes room for it.
-        private func open(_ next: MediaPanel) {
-            if next == .camera { model.stopPlayback() }
-            #if os(iOS)
-                // Nothing stays marked where nobody sees it.
-                if (panel == .photos) != (next == .photos) { recents.clearSelection() }
-                if next == .photos, PhotoLibrary.access.needsSystemPicker {
-                    // The picker would cover the keyboard as soon as it is back.
-                    closePanel(restoresFocus: false)
-                    isPickingPhoto = true
-                    return
-                }
-                model.mediaPanel.open(next, isFocused: isFocused)
-                isFocused = false
-            #else
-                isPickingPhoto = true
-            #endif
+        private func openCamera() {
+            model.stopPlayback()
+            model.mediaPanel.open(isFocused: isFocused)
+            isFocused = false
+        }
+
+        /// The system's picker runs outside the app, so it needs no access to the library.
+        private func openPhotos() {
+            // The picker would cover the keyboard as soon as it is back.
+            closePanel(restoresFocus: false)
+            isPickingPhoto = true
         }
 
         private func closePanel(restoresFocus: Bool = true) {
-            guard panel != nil else { return }
+            guard model.mediaPanel.isOpen else { return }
             let returnsFocus = model.mediaPanel.returnsFocus
             model.mediaPanel.close()
-            #if os(iOS)
-                recents.clearSelection()
-            #endif
             if restoresFocus, returnsFocus { isFocused = true }
         }
 
         /// There is no room for it, also without the keyboard, which needs a moment to go.
         private func replacePanel() async {
             do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-            guard let missed = panel else { return }
+            guard model.mediaPanel.isOpen else { return }
             let wasShown = model.mediaPanel.wasShown
             closePanel(restoresFocus: false)
-            guard !wasShown else { return }
-            switch missed {
-            case .photos: isPickingPhoto = true
-            case .camera: model.sheet = .camera
-            }
-        }
-
-        private var markedCount: Int {
-            #if os(iOS)
-                panel == .photos ? recents.selection.count : 0
-            #else
-                0
-            #endif
-        }
-
-        private func attachMarked() {
-            #if os(iOS)
-                // The grid still takes taps while it fades out.
-                guard panel == .photos else { return }
-                let picks = recents.takeSelection()
-                if !picks.isEmpty { model.attach(picks) }
-            #endif
+            if !wasShown { model.sheet = .camera }
         }
 
         #if os(iOS)
             private var panelActions: MediaPanelView.Actions {
                 MediaPanelView.Actions(
                     close: { closePanel() },
-                    add: {
-                        attachMarked()
-                        closePanel()
-                    },
-                    openPhotos: { open(.photos) },
-                    openSystemPicker: {
-                        if PhotoLibrary.access.needsSystemPicker {
-                            closePanel(restoresFocus: false)
-                        }
-                        isPickingPhoto = true
-                    },
+                    openPhotos: { openPhotos() },
                     openFullCamera: {
                         closePanel(restoresFocus: false)
                         model.sheet = .camera
@@ -558,14 +509,13 @@
         private var attachMenu: some View {
             Menu("Attach", systemImage: "plus") {
                 #if os(iOS)
-                    Button("Camera", systemImage: "camera") { open(.camera) }
+                    Button("Camera", systemImage: "camera") { openCamera() }
                         .accessibilityIdentifier("composer.camera")
                 #endif
-                Button("Photos", systemImage: "photo.on.rectangle") { open(.photos) }
+                Button("Photos", systemImage: "photo.on.rectangle") { openPhotos() }
                     .accessibilityIdentifier("composer.photo")
                 Button("Files", systemImage: "paperclip") {
-                    // What is marked in the photos waits, but the camera must not.
-                    if panel == .camera { closePanel(restoresFocus: false) }
+                    closePanel(restoresFocus: false)
                     isPickingFile = true
                 }
                 .accessibilityIdentifier("composer.file")
@@ -601,15 +551,13 @@
             guard text.allSatisfy(\.isWhitespace), model.recording == nil else { return false }
             // A caption can be taken away, and a message cannot.
             if let target = model.editTarget { return target.attachment == nil }
-            return model.attachments.isEmpty && markedCount == 0
+            return model.attachments.isEmpty
         }
 
         /// A message leaves at once, and `OutgoingRow` shows how far it is. An edit stays until the
         /// core has taken it, and its end brings the draft back.
         private func send() {
             guard model.editTarget != nil else {
-                // What is marked shows its number already, so it is part of the message.
-                attachMarked()
                 if model.submit(text) != nil {
                     text = ""
                     closePanel(restoresFocus: false)

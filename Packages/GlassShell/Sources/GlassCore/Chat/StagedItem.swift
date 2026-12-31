@@ -10,6 +10,9 @@ public struct StagedItem: Identifiable, Sendable {
         case ready(StagedFile)
     }
 
+    /// The most the composer holds.
+    public static let limit = 10
+
     public let id: Int
     var stage: Stage
     /// What the picker showed, until there is a better one.

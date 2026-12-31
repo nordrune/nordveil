@@ -271,7 +271,7 @@ private let json = PasteType(
         case .noFiles: break
         case .recording: model.recording = .starting
         case .full:
-            await model.attach(Array(repeating: photo, count: MediaSelection.limit)).value
+            await model.attach(Array(repeating: photo, count: StagedItem.limit)).value
         case .noChat: model.select(nil)
         }
         #expect(!model.canAttach)
@@ -280,7 +280,7 @@ private let json = PasteType(
         #expect(await backend.stagedURLs.isEmpty)
         #expect((model.editTarget != nil) == (reason == .editing))
         #expect((model.recording != nil) == (reason == .recording))
-        #expect(model.attachments.count == (reason == .full ? MediaSelection.limit : 0))
+        #expect(model.attachments.count == (reason == .full ? StagedItem.limit : 0))
         #expect(!model.isStaging)
     }
 
@@ -362,7 +362,7 @@ private let json = PasteType(
     }
 }
 
-/// Reads the way `PhotoLibrary` does: beside state that must not leave its actor.
+/// Reads beside state that must not leave its actor.
 private actor Shelf {
     private final class Box { var starts = 0 }
     private let box = Box()
@@ -386,39 +386,4 @@ private actor Shelf {
         endless.cancel()
         await #expect(throws: CancellationError.self) { try await endless.value }
     }
-}
-
-@Suite struct ChunkWriterTests {
-    private func emptyFile() throws -> URL {
-        let file = URL.temporaryDirectory.appending(path: "chunks-\(UUID().uuidString)")
-        try Data().write(to: file)
-        return file
-    }
-
-    @Test func piecesArriveInOrderAndLateOnesAreIgnored() throws {
-        let file = try emptyFile()
-        defer { try? FileManager.default.removeItem(at: file) }
-        let writer = try ChunkWriter(to: file)
-        #expect(writer.append(Data([1, 2])) && writer.append(Data([3])))
-        try writer.finish()
-        #expect(!writer.append(Data([4])))
-        writer.close()
-        #expect(try Data(contentsOf: file) == Data([1, 2, 3]))
-    }
-
-    @Test func fileHasToBeThere() {
-        #expect(throws: (any Error).self) {
-            try ChunkWriter(to: URL(filePath: "/tmp/none/\(UUID().uuidString)"))
-        }
-    }
-
-    #if os(Linux)
-        @Test func fullDiskIsReportedAtTheEnd() throws {
-            let writer = try ChunkWriter(to: URL(filePath: "/dev/full"))
-            #expect(!writer.append(Data([1])))
-            #expect(throws: (any Error).self) { try writer.finish() }
-            writer.close()
-            #expect(throws: (any Error).self) { try writer.finish() }
-        }
-    #endif
 }

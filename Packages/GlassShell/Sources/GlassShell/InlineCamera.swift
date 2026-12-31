@@ -100,7 +100,7 @@
             .runs(camera, for: model)
         }
 
-        private static let full = "You can send \(MediaSelection.limit) attachments at a time."
+        private static let full = "You can send \(StagedItem.limit) attachments at a time."
 
         private var isFull: Bool { model.attachmentRoom == 0 }
 

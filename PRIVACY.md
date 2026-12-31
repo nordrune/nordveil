@@ -34,7 +34,9 @@ Links you open, including the ones in this policy, go to your browser and follow
 
 ## Permissions
 
-The camera, microphone, photo library, local network, Face ID, and notifications are used only for the feature that asks for them. You can refuse or withdraw each one in iOS Settings.
+The camera, microphone, local network, Face ID, and notifications are used only for the feature that asks for them. You can refuse or withdraw each one in iOS Settings.
+
+The app never reads your photo library and never asks to. Photos and videos come from the system's picker, which hands over only the ones you choose. If you save a photo from the share sheet, iOS may ask to let the app add it to your library.
 
 ## Apple
 
