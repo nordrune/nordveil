@@ -12,15 +12,19 @@
             /// Here, because each posture has a composer of its own.
             @State private var recents = RecentMedia()
         #endif
+        private let topBanner: AnyView?
         private let settingsAccessory: AnyView?
         private let callVideo: CallVideo?
 
-        /// `settingsAccessory` floats over the end of the settings.
+        /// `topBanner` floats above the bars of the chats and brings its own margins, so it takes no
+        /// room while it is empty. `settingsAccessory` floats over the end of the settings.
         public init(
-            model: ShellModel, callVideo: CallVideo? = nil, settingsAccessory: AnyView? = nil
+            model: ShellModel, callVideo: CallVideo? = nil, topBanner: AnyView? = nil,
+            settingsAccessory: AnyView? = nil
         ) {
             self.model = model
             self.callVideo = callVideo
+            self.topBanner = topBanner
             self.settingsAccessory = settingsAccessory
         }
 
@@ -39,6 +43,14 @@
             }
             .onLayoutMetricsChange { metrics = $0 }
             .background(.canvas)
+            // An inset and no overlay, which would cover the buttons of the navigation bar.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                // Keeps its room while hidden, so the chats do not jump when a sheet closes.
+                topBanner
+                    .opacity(showsTopBanner ? 1 : 0)
+                    .allowsHitTesting(showsTopBanner)
+                    .accessibilityHidden(!showsTopBanner)
+            }
             .shellAlert(model, isActive: !isCovered && !needsAnswer)
             .privacyShield(model)
             .callLayer(model, video: callVideo)
@@ -73,6 +85,10 @@
         }
 
         private func uncover() { isCovered = false }
+
+        private var showsTopBanner: Bool {
+            model.gate.showsContent && !isCovered && !needsAnswer
+        }
 
         /// A photo or a video gets the whole screen, and everything else a sheet.
         private func sheet(fullScreen: Bool) -> Binding<ShellModel.Sheet?> {

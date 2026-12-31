@@ -18,6 +18,9 @@ struct NordveilApp: App {
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: ShellModel
+    #if PERSONAL_OTA
+        @State private var personalUpdater = PersonalUpdateChecker()
+    #endif
     private let lifecycle: CoreLifecycle?
     private let refreshTask: RefreshTask?
     private let notifications = NotificationBridge()
@@ -112,7 +115,8 @@ struct NordveilApp: App {
         #if PERSONAL_OTA
             ShellRootView(
                 model: model, callVideo: callVideo,
-                settingsAccessory: AnyView(PersonalUpdatePill()))
+                topBanner: AnyView(PersonalUpdateBanner(checker: personalUpdater)),
+                settingsAccessory: AnyView(PersonalUpdatePill(checker: personalUpdater)))
         #else
             ShellRootView(model: model, callVideo: callVideo)
         #endif
@@ -137,6 +141,9 @@ struct NordveilApp: App {
                         model.syncAppIcon(
                             AppIcon.current,
                             isSupported: UIApplication.shared.supportsAlternateIcons)
+                        #if PERSONAL_OTA
+                            Task { await personalUpdater.checkIfNeeded() }
+                        #endif
                     case .background: refreshTask?.schedule()
                     default: break
                     }
