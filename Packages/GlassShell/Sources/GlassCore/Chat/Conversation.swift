@@ -102,6 +102,8 @@ public struct Conversation: Identifiable, Equatable, Sendable {
     public var tags: [ChatTag.ID]
     /// The user compared the security code.
     public var isVerified: Bool
+    /// A bot, or a group with one, so `/words` are commands.
+    public var hasCommands: Bool
 
     public init(
         ref: ConversationRef,
@@ -123,7 +125,8 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         canResumeCalls: Bool = false,
         image: ProfileImage? = nil,
         tags: [ChatTag.ID] = [],
-        isVerified: Bool = false
+        isVerified: Bool = false,
+        hasCommands: Bool = false
     ) {
         self.ref = ref
         self.name = name
@@ -145,6 +148,7 @@ public struct Conversation: Identifiable, Equatable, Sendable {
         self.image = image
         self.tags = tags
         self.isVerified = isVerified
+        self.hasCommands = hasCommands
     }
 
     public var id: String { ref.id }
@@ -219,10 +223,12 @@ public struct GroupAccess: Equatable, Sendable {
     /// The core refuses to delete a group while we are an ordinary member of it.
     public let mustLeaveBeforeDelete: Bool
     public let memberCount: Int
+    /// Our own `GroupMember.memberID`.
+    public let memberID: String?
 
     public init(
         role: GroupRole, isActive: Bool = true, isIncognito: Bool = false, usesRelays: Bool = false,
-        mustLeaveBeforeDelete: Bool, memberCount: Int
+        mustLeaveBeforeDelete: Bool, memberCount: Int, memberID: String? = nil
     ) {
         self.role = role
         self.isActive = isActive
@@ -230,6 +236,7 @@ public struct GroupAccess: Equatable, Sendable {
         self.usesRelays = usesRelays
         self.mustLeaveBeforeDelete = mustLeaveBeforeDelete
         self.memberCount = memberCount
+        self.memberID = memberID
     }
 
     private var isAdmin: Bool { isActive && role >= .admin }
@@ -268,6 +275,8 @@ public struct GroupAccess: Equatable, Sendable {
 public struct GroupMember: Identifiable, Equatable, Sendable {
     public let id: Int64
     public let name: String
+    /// What the member is called for everyone. `name` can be our own word for a contact.
+    public let displayName: String
     public let role: GroupRole
     public let contactID: Int64?
     public let isCurrent: Bool
@@ -281,10 +290,11 @@ public struct GroupMember: Identifiable, Equatable, Sendable {
     public init(
         id: Int64, name: String, role: GroupRole, contactID: Int64?, isCurrent: Bool,
         isInvited: Bool, isBlocked: Bool = false, image: ProfileImage? = nil,
-        memberID: String? = nil
+        memberID: String? = nil, displayName: String? = nil
     ) {
         self.id = id
         self.name = name
+        self.displayName = displayName ?? name
         self.role = role
         self.contactID = contactID
         self.isCurrent = isCurrent

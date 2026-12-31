@@ -71,6 +71,8 @@ public struct OutgoingMessage: Identifiable, Sendable {
     public let id: Int
     public let chat: Conversation.ID
     public let text: String
+    /// Whom the text names.
+    let mentions: Mentions.Names
     public let quote: Message.Quote?
     public let attachment: Message.Attachment?
     public internal(set) var state = State.queued

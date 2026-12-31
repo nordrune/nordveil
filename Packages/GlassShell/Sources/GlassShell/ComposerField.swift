@@ -13,6 +13,9 @@
         let model: ShellModel
         @Binding var text: String
         @Binding var isFocused: Bool
+        /// The caret, or what is selected. Follows the text view, and `editor` moves it.
+        @Binding var selection: NSRange
+        let editor: ComposerEditor
         let maxLines: Int
 
         private static let prompt = "Message"
@@ -20,8 +23,8 @@
         #if os(iOS)
             var body: some View {
                 ComposerInput(
-                    model: model, text: $text, isFocused: $isFocused, maxLines: maxLines,
-                    label: Self.prompt
+                    model: model, text: $text, isFocused: $isFocused, selection: $selection,
+                    editor: editor, maxLines: maxLines, label: Self.prompt
                 )
                 .privacySensitive()
                 .overlay(alignment: .topLeading) {
@@ -49,11 +52,30 @@
         #endif
     }
 
+    /// Changes the text where the user works, so that the caret stays there and Undo takes it back.
+    @MainActor
+    final class ComposerEditor {
+        #if os(iOS)
+            fileprivate weak var view: ComposerTextView?
+        #endif
+
+        /// False when there is no text view.
+        func apply(_ edit: TextEdit) -> Bool {
+            #if os(iOS)
+                view?.apply(edit) == true
+            #else
+                false
+            #endif
+        }
+    }
+
     #if os(iOS)
         private struct ComposerInput: UIViewRepresentable {
             let model: ShellModel
             @Binding var text: String
             @Binding var isFocused: Bool
+            @Binding var selection: NSRange
+            let editor: ComposerEditor
             let maxLines: Int
             let label: String
 
@@ -62,7 +84,6 @@
             func makeUIView(context: Context) -> ComposerTextView {
                 let view = ComposerTextView()
                 view.model = model
-                view.delegate = context.coordinator
                 view.text = text
                 view.font = .preferredFont(forTextStyle: .body)
                 view.adjustsFontForContentSizeCategory = true
@@ -75,13 +96,23 @@
                 view.scrollsToTop = false
                 view.accessibilityLabel = label
                 view.accessibilityIdentifier = "composer.text"
+                // Last, because the lines above move the caret while SwiftUI updates.
+                view.delegate = context.coordinator
+                editor.view = view
+                context.coordinator.reportSelection(of: view)
                 return view
             }
 
             func updateUIView(_ view: ComposerTextView, context: Context) {
                 context.coordinator.input = self
                 view.model = model
-                if view.text != text { view.replaceAll(with: text) }
+                editor.view = view
+                if view.text != text {
+                    view.delegate = nil
+                    view.replaceAll(with: text)
+                    view.delegate = context.coordinator
+                    context.coordinator.reportSelection(of: view)
+                }
                 view.wantsFocus = isFocused
                 view.settleFocus()
             }
@@ -110,6 +141,58 @@
                 func textViewDidChange(_ view: UITextView) {
                     input.text = view.text
                     view.invalidateIntrinsicContentSize()
+                }
+
+                /// Comes before `textViewDidChange`. Both have to agree, or SwiftUI would put the old
+                /// text back.
+                func textViewDidChangeSelection(_ view: UITextView) {
+                    guard let next = (view as? ComposerTextView)?.selectedUnits else { return }
+                    if input.text != view.text { input.text = view.text }
+                    if input.selection != next { input.selection = next }
+                }
+
+                /// Not at once, because SwiftUI is updating.
+                func reportSelection(of view: UITextView) {
+                    Task { [weak self, weak view] in
+                        if let self, let view { textViewDidChangeSelection(view) }
+                    }
+                }
+
+                /// Formats beside Cut, Copy, and Paste.
+                func textView(
+                    _ view: UITextView, editMenuForTextInRanges ranges: [NSValue],
+                    suggestedActions: [UIMenuElement]
+                ) -> UIMenu? {
+                    guard let first = ranges.first?.rangeValue, view.isEditable,
+                        let view = view as? ComposerTextView
+                    else { return nil }
+                    // Text in two directions is selected in pieces.
+                    let range = ranges.reduce(first) { NSUnionRange($0, $1.rangeValue) }
+                    guard range.length > 0 else { return nil }
+                    let format = UIMenu(
+                        title: "Format", image: UIImage(systemName: "textformat"),
+                        children: MarkdownStyle.allCases.map { action($0, view, range) })
+                    let edit = suggestedActions.firstIndex {
+                        ($0 as? UIMenu)?.identifier == .standardEdit
+                    }
+                    var actions = suggestedActions
+                    actions.insert(format, at: edit.map { $0 + 1 } ?? actions.count)
+                    return UIMenu(children: actions)
+                }
+
+                private func action(
+                    _ style: MarkdownStyle, _ view: ComposerTextView, _ range: NSRange
+                ) -> UIAction {
+                    let text = view.text ?? ""
+                    let edit = style.toggle(in: text, selection: range)
+                    return UIAction(
+                        title: style.title, image: UIImage(systemName: style.symbol),
+                        identifier: UIAction.Identifier("composer.format.\(style)"),
+                        attributes: edit == nil ? .disabled : [],
+                        state: style.isOn(in: text, selection: range) ? .on : .off
+                    ) { [weak view] _ in
+                        if let edit { _ = view?.apply(edit) }
+                    }
                 }
 
                 func textViewDidBeginEditing(_ view: UITextView) { focusChanged(view, true) }
@@ -183,6 +266,31 @@
             }
 
             // MARK: Text and focus
+
+            /// The caret, or what is selected, the way `TextEdit` counts.
+            var selectedUnits: NSRange? {
+                selectedTextRange.map {
+                    NSRange(
+                        location: offset(from: beginningOfDocument, to: $0.start),
+                        length: offset(from: $0.start, to: $0.end))
+                }
+            }
+
+            private func textRange(_ range: NSRange) -> UITextRange? {
+                guard let start = position(from: beginningOfDocument, offset: range.location),
+                    let end = position(from: start, offset: range.length)
+                else { return nil }
+                return textRange(from: start, to: end)
+            }
+
+            /// The way of the keyboard, which keeps the steps for Undo.
+            func apply(_ edit: TextEdit) -> Bool {
+                guard let range = textRange(edit.range) else { return false }
+                replace(range, withText: edit.replacement)
+                selectedTextRange = textRange(edit.selection)
+                delegate?.textViewDidChange?(self)
+                return true
+            }
 
             /// For a text the user did not type here, so there is nothing to undo.
             func replaceAll(with text: String) {

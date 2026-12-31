@@ -71,6 +71,8 @@ enum WireDate {
 /// Keeps the elements this app understands, so one new item kind never hides a whole chat.
 struct Lossy<Element: Decodable>: Decodable {
     let elements: [Element]
+    /// False when something was left out.
+    let isComplete: Bool
 
     private struct Slot: Decodable {
         let element: Element?
@@ -81,7 +83,9 @@ struct Lossy<Element: Decodable>: Decodable {
     }
 
     init(from decoder: any Decoder) throws {
-        elements = try [Slot](from: decoder).compactMap(\.element)
+        let slots = try [Slot](from: decoder)
+        elements = slots.compactMap(\.element)
+        isComplete = elements.count == slots.count
     }
 }
 

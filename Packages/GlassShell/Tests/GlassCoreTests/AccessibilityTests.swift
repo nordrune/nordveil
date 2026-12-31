@@ -76,6 +76,24 @@ import Testing
         }
     }
 
+    @Test(arguments: traits)
+    func colouredTextStaysReadableInBubbles(traits: SurfaceTraits) {
+        let canvas = [Double](repeating: traits.canvas, count: 3)
+        let blues: [[Double]] = [[0, 136, 255], [0, 145, 255], [30, 110, 244], [92, 184, 255]]
+            .map { blue in blue.map { $0 / 255 } }
+        let bubbles =
+            blues.map { blend($0, traits.ownBubble, over: canvas) }
+            + [[Double](repeating: traits.raised, count: 3)]
+        for ink in TextInk.allCases {
+            let shade = ink.shade(isDark: traits.isDark)
+            let primary = [Double](repeating: traits.isDark ? 1 : 0, count: 3)
+            let washed = bubbles.map { blend(primary, GlassTint.text, over: $0) }
+            for ground in bubbles + washed {
+                #expect(contrast([shade.red, shade.green, shade.blue], ground) >= 4.5, "\(ink)")
+            }
+        }
+    }
+
     @Test(arguments: [false, true])
     func increasedContrastSeparatesSurfacesFurther(isDark: Bool) {
         let standard = SurfaceTraits(isDark: isDark)

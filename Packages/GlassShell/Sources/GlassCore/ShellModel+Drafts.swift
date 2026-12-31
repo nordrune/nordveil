@@ -30,7 +30,9 @@ extension ShellModel {
         if let selection, let composerDraft { held[selection] = composerDraft }
         let texts = drafts.filter { !$0.value.allSatisfy(\.isWhitespace) }
         guard !texts.isEmpty || !held.isEmpty else { return nil }
-        return SavedDrafts(owner: owner, texts: texts, held: held)
+        let named = draftMentions.filter { texts[$0.key] != nil && !$0.value.isEmpty }
+        return SavedDrafts(
+            owner: owner, texts: texts, held: held, mentions: named.isEmpty ? nil : named)
     }
 
     private var composerDraft: HeldDraft? {
@@ -51,7 +53,9 @@ extension ShellModel {
         draftOwner = owner
         guard let saved else { return }
         guard saved.owner == owner else { return saveDrafts() }
+        let named = (saved.mentions ?? [:]).filter { drafts[$0.key] == nil }
         drafts.merge(saved.texts) { mine, _ in mine }
+        draftMentions.merge(named) { mine, _ in mine }
         held.merge(saved.held) { mine, _ in mine }
         if !privacy.keepsDrafts { forgetDrafts() }
     }

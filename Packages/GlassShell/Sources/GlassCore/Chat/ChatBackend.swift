@@ -35,13 +35,14 @@ public protocol MessageBackend: Sendable {
     func page(
         of ref: ConversationRef, before cursor: Int64?, matching text: String?
     ) async throws -> MessagePage
-    /// `asGroup` writes in the name of a channel.
+    /// `asGroup` writes in the name of a channel. Every name in `mentions` has to be in the text.
     func send(
-        _ text: String, file: StagedFile?, to ref: ConversationRef, asGroup: Bool, quoting: Int64?
+        _ text: String, mentions: Mentions.Names, file: StagedFile?, to ref: ConversationRef,
+        asGroup: Bool, quoting: Int64?
     ) async throws -> [ChatEntry]
     /// Changes the text or the caption, and nothing else.
     func update(
-        _ message: Message, in ref: ConversationRef, text: String
+        _ message: Message, in ref: ConversationRef, text: String, mentions: Mentions.Names
     ) async throws -> ChatEntry?
     func react(
         _ emoji: String, _ isOn: Bool, to id: Int64, in ref: ConversationRef

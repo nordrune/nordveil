@@ -87,8 +87,10 @@ public struct Message: Identifiable, Equatable, Sendable {
     var content: JSONValue?
     /// The user is named in it.
     public var mentionsUser: Bool
-    /// Part of the text is hidden until someone taps it.
-    var hasSecret: Bool
+    /// The text or caption as it is shown. Empty when it has no format.
+    public var spans: [MessageSpan]
+    /// Whom it names, for an edit that keeps them. Members we do not know are left out.
+    var mentions: Mentions.Names
     public var isForwarded: Bool
     /// The other side has it under the same ID, which reactions need.
     public var isShared: Bool
@@ -119,7 +121,8 @@ public struct Message: Identifiable, Equatable, Sendable {
         isEditable: Bool = false,
         content: JSONValue? = nil,
         mentionsUser: Bool = false,
-        hasSecret: Bool = false,
+        spans: [MessageSpan] = [],
+        mentions: [String: Int64] = [:],
         isForwarded: Bool = false,
         isShared: Bool = false,
         reactions: [Reaction] = [],
@@ -145,7 +148,8 @@ public struct Message: Identifiable, Equatable, Sendable {
         self.isEditable = isEditable
         self.content = content
         self.mentionsUser = mentionsUser
-        self.hasSecret = hasSecret
+        self.spans = spans
+        self.mentions = mentions
         self.isForwarded = isForwarded
         self.isShared = isShared
         self.reactions = reactions
@@ -181,6 +185,9 @@ public struct Message: Identifiable, Equatable, Sendable {
         return file.size <= MessageFile.voiceLimit
     }
 
+    /// Part of the text is hidden until someone taps it.
+    public var hasSecret: Bool { spans.contains { $0.format == .spoiler } }
+
     /// What the composer starts an edit with. A photo without a caption starts empty.
     public var editText: String { copyText ?? "" }
 
@@ -191,6 +198,12 @@ public struct Message: Identifiable, Equatable, Sendable {
         case .text(let text), .attachment(_, caption: let text): return text.isEmpty ? nil : text
         case .notice, .setting, .call: return nil
         }
+    }
+
+    /// What someone wrote, for places that show it without its formats. Hidden text stays hidden.
+    public var plainText: String? {
+        guard let copyText else { return nil }
+        return spans.isEmpty ? copyText : MessageSpan.covered(spans)
     }
 
     public var isBubble: Bool {
@@ -204,9 +217,9 @@ public struct Message: Identifiable, Equatable, Sendable {
         if isDeleted { return "Deleted message" }
         let line =
             switch body {
-            case .text(let text), .notice(let text), .setting(let text): text
-            case .attachment(let attachment, let caption):
-                caption.isEmpty ? attachment.label : caption
+            case .text(let text): plainText ?? text
+            case .notice(let text), .setting(let text): text
+            case .attachment(let attachment, _): plainText ?? attachment.label
             case .call(let record): record.label(isOutgoing: isOutgoing)
             }
         if let sender, isBubble, !isOutgoing { return "\(sender): \(line)" }

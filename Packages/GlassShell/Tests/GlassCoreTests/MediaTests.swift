@@ -54,7 +54,8 @@ private func object(_ command: String) throws -> JSONValue {
         let edit = command("/_update item @3 9")
         let video = try updated(Fixture.media("/_update item @3 9"))
         #expect(video.isEditable && video.isEdited && video.editText == "look again")
-        _ = try await ChatClient(link: link).update(video, in: .contact(3), text: "look again")
+        _ = try await ChatClient(link: link).update(
+            video, in: .contact(3), text: "look again", mentions: [:])
         let ours = try #require(await link.sent.last)
         #expect(ours.hasPrefix("/_update item @3 9 live=off json "))
         #expect(try object(ours) == object(edit))

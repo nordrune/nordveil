@@ -20,6 +20,7 @@ struct WireProfile: Decodable {
     let localAlias: String?
     let contactLink: String?
     let image: String?
+    let peerType: String?
 
     var name: String {
         if let localAlias, !localAlias.isEmpty { localAlias } else { displayName }
@@ -173,7 +174,7 @@ struct WireContact: Decodable {
             canSendVoice: allows(.voice), canCall: allows(.calls),
             canResumeCalls: (connection?.peerVersion ?? 0) >= Self.callResumeVersion,
             image: ProfileImage(profile.image), tags: try fields.optional("chatTags") ?? [],
-            isVerified: connection?.isVerified ?? false)
+            isVerified: connection?.isVerified ?? false, hasCommands: profile.peerType == "bot")
     }
 }
 
@@ -200,7 +201,8 @@ struct WireMember: Decodable {
             id: groupMemberId, name: memberProfile.name, role: role,
             contactID: memberContactId, isCurrent: Self.current.contains(memberStatus),
             isInvited: memberStatus == "invited", isBlocked: blockedByAdmin,
-            image: ProfileImage(memberProfile.image), memberID: memberId)
+            image: ProfileImage(memberProfile.image), memberID: memberId,
+            displayName: memberProfile.displayName)
     }
 
     /// A role newer than this app gets no rights here.
@@ -261,7 +263,8 @@ struct WireGroup: Decodable {
                 && WireMember.current.union(WireMember.pending).contains(memberStatus),
             // The relays of a channel are members too, and only the other count leaves them out.
             memberCount: try summary.optional("publicMemberCount")
-                ?? summary.value("currentMembers"))
+                ?? summary.value("currentMembers"),
+            memberID: membership.memberId)
         self.membership = membership
         settings = ChatSettings(raw: try fields.value("chatSettings"))
         preferences = GroupPreferences(raw: try fields.value("fullGroupPreferences"))
@@ -278,7 +281,15 @@ struct WireGroup: Decodable {
             canReact: preferences.allows(.reactions, for: access.role),
             canSendFiles: preferences.allows(.files, for: access.role),
             canSendVoice: preferences.allows(.voice, for: access.role),
-            image: ProfileImage(profile.image), tags: try fields.optional("chatTags") ?? [])
+            image: ProfileImage(profile.image), tags: try fields.optional("chatTags") ?? [],
+            hasCommands: Self.hasCommands(record))
+    }
+
+    private static func hasCommands(_ profile: JSONValue) -> Bool {
+        guard case .array(let commands)? = profile["groupPreferences"]?["commands"] else {
+            return false
+        }
+        return !commands.isEmpty
     }
 }
 
@@ -396,7 +407,8 @@ struct WireItem: Decodable {
         let status = try meta.sum("itemStatus").tag
         let reactions: Lossy<WireReaction>? = try fields.optional("reactions")
         let isEditable = try written?.canChangeText == true && meta.value("editable")
-        let format: Lossy<WireFormat>? = try? fields.optional("formattedText")
+        let mentions = (try? fields.optional("mentions", as: [String: WireMention].self)) ?? [:]
+        let segments: Lossy<WireSegment>? = try? fields.optional("formattedText")
         message = Message(
             id: id,
             body: body,
@@ -416,7 +428,10 @@ struct WireItem: Decodable {
             content: isEditable && written?.type != "text"
                 ? try content.value("msgContent") : nil,
             mentionsUser: try meta.optional("userMention") ?? false,
-            hasSecret: format?.elements.contains(where: \.isSecret) ?? false,
+            spans: written.map {
+                WireSegment.spans(segments, of: $0.text, mentions: mentions)
+            } ?? [],
+            mentions: mentions.compactMapValues(\.memberRef?.groupMemberId),
             isForwarded: meta.has("itemForwarded"),
             isShared: meta.has("itemSharedMsgId"),
             reactions: reactions?.elements.map(\.reaction) ?? [],
@@ -448,16 +463,6 @@ struct WireItem: Decodable {
         case "sndErrorAuth", "sndError", "sndWarning": .failed
         default: nil
         }
-    }
-}
-
-/// One piece of `formattedText`.
-private struct WireFormat: Decodable {
-    let isSecret: Bool
-
-    init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: WireKey.self)
-        isSecret = fields.has("format") && (try? fields.sum("format").tag) == "secret"
     }
 }
 
@@ -594,10 +599,12 @@ private struct WireQuote: Decodable {
         let fields = try decoder.container(keyedBy: WireKey.self)
         let direction: WireDirection? = try fields.optional("chatDir")
         let content: WireMessageContent = try fields.value("content")
+        let segments: Lossy<WireSegment>? = try? fields.optional("formattedText")
+        let spans = WireSegment.spans(segments, of: content.text)
         let text =
             switch content.body(fileName: nil) {
             case .attachment(let attachment, caption: ""): attachment.label
-            default: content.text
+            default: spans.isEmpty ? content.text : MessageSpan.covered(spans)
             }
         quote = Message.Quote(
             messageID: try fields.optional("itemId"),

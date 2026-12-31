@@ -37,10 +37,12 @@ public enum WireCommand: Equatable, Sendable {
     /// `asGroup` is how an owner writes in a channel. In any other chat the core refuses it.
     case send(
         ConversationRef, text: String, quoting: Int64?, file: StagedFile? = nil,
-        asGroup: Bool = false)
+        asGroup: Bool = false, mentions: Mentions.Names = [:])
     /// `content` is the record of an attachment, which goes back with the new caption. The core takes
     /// plain text instead, and then the picture is gone.
-    case updateMessage(ConversationRef, id: Int64, text: String, content: JSONValue? = nil)
+    case updateMessage(
+        ConversationRef, id: Int64, text: String, content: JSONValue? = nil,
+        mentions: Mentions.Names = [:])
     case react(ConversationRef, id: Int64, emoji: String, Bool)
     case reactionMembers(user: Int64, group: Int64, id: Int64, emoji: String)
     case forward(to: ConversationRef, from: ConversationRef, ids: [Int64], asGroup: Bool = false)
@@ -176,15 +178,17 @@ public enum WireCommand: Equatable, Sendable {
         case .chat(let ref, let before, let count, let text):
             "/_get chat \(ref.id) " + (before.map { "before=\($0) " } ?? "") + "count=\(count)"
                 + (text.map { " search=\($0)" } ?? "")
-        case .send(let ref, let text, let quoting, let file, let asGroup):
+        case .send(let ref, let text, let quoting, let file, let asGroup, let mentions):
             (ref.isNotes
                 ? "/_create \(ref.id) json "
                 : "/_send \(ref.id)\(asGroup ? "(as_group=on)" : "") "
                     + "live=off ttl=default sign=off json ")
-                + Self.json([ComposedMessage(text: text, quoting: quoting, file: file)])
-        case .updateMessage(let ref, let id, let text, let content):
+                + Self.json([
+                    ComposedMessage(text: text, quoting: quoting, file: file, mentions: mentions)
+                ])
+        case .updateMessage(let ref, let id, let text, let content, let mentions):
             "/_update item \(ref.id) \(id) live=off json "
-                + Self.json(UpdatedMessage(text: text, content: content))
+                + Self.json(UpdatedMessage(text: text, content: content, mentions: mentions))
         case .react(let ref, let id, let emoji, let on):
             "/_reaction \(ref.id) \(id) \(Self.onOff(on)) \(Self.json(EmojiReaction(emoji: emoji)))"
         case .reactionMembers(let user, let group, let id, let emoji):
@@ -442,9 +446,10 @@ private struct ComposedMessage: Encodable {
     let fileSource: FileSource?
     let quotedItemId: Int64?
     let msgContent: MessageContent
-    let mentions: [String: Int64] = [:]
+    let mentions: Mentions.Names
 
-    init(text: String, quoting: Int64?, file: StagedFile?) {
+    init(text: String, quoting: Int64?, file: StagedFile?, mentions: Mentions.Names) {
+        self.mentions = mentions
         fileSource = file?.source
         quotedItemId = quoting
         msgContent = MessageContent(text: text, file: file)
@@ -453,9 +458,10 @@ private struct ComposedMessage: Encodable {
 
 private struct UpdatedMessage: Encodable {
     let msgContent: JSONValue
-    let mentions: [String: Int64] = [:]
+    let mentions: Mentions.Names
 
-    init(text: String, content: JSONValue?) {
+    init(text: String, content: JSONValue?, mentions: Mentions.Names) {
+        self.mentions = mentions
         var content = content ?? .object(["type": .string("text")])
         content["text"] = .string(text)
         msgContent = content

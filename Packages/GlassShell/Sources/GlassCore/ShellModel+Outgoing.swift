@@ -34,8 +34,9 @@ extension ShellModel: OutgoingQueue {
             replyTarget.map {
                 Message.Quote(
                     messageID: $0.id, sender: $0.isOutgoing ? "You" : $0.sender ?? chat.name,
-                    text: $0.copyText ?? $0.summary)
+                    text: $0.plainText ?? $0.summary)
             } ?? awaitedReply.map { Message.Quote(messageID: $0, sender: nil, text: "") }
+        let mentions = Mentions.used(draftMentions[chat.id] ?? [:], in: text)
         let files = voiceParts.map { ($0.file, $0.job) } + [(attachment, staging)]
         let ids = files.enumerated().map { place, piece in
             // A long recording reads like one message, so the text and the reply are at its start.
@@ -44,6 +45,7 @@ extension ShellModel: OutgoingQueue {
             outgoing.append(
                 OutgoingMessage(
                     id: lastOutgoingID, chat: chat.id, text: place == 0 ? text : "",
+                    mentions: place == 0 ? mentions : [:],
                     quote: place == 0 ? quote : nil,
                     attachment: file?.attachment ?? job?.kind, picture: attachmentPicture,
                     ref: chat.ref, asGroup: chat.sendsAsGroup, owner: profile?.userID, job: job,
@@ -113,8 +115,8 @@ extension ShellModel: OutgoingQueue {
         do {
             guard let message = try await prepared(id) else { return }
             let entries = try await backend.send(
-                message.text, file: message.file, to: message.ref, asGroup: message.asGroup,
-                quoting: message.quote?.messageID)
+                message.text, mentions: message.mentions, file: message.file, to: message.ref,
+                asGroup: message.asGroup, quoting: message.quote?.messageID)
             outgoing.removeAll { $0.id == id }
             // Dropped while the chats are purged. The next load reads it from the core.
             receive(CoreEvent(userID: message.owner, event: .newMessages(entries)))

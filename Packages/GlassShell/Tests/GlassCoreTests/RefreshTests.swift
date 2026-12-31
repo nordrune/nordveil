@@ -42,7 +42,7 @@ private func alerts(_ preview: PreviewMode, _ events: CoreEvent...) -> [MessageA
         var timed = message(5, "gone soon", unread: true)
         timed.timer = 30
         var covered = message(5, "covered", unread: true)
-        covered.hasSecret = true
+        covered.spans = [MessageSpan("covered", .spoiler)]
         for message in [timed, covered] {
             #expect(
                 alerts(.message, news(message)).map(\.content) == [

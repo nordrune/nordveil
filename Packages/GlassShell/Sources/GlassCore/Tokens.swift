@@ -53,6 +53,8 @@ public enum GlassTint {
     public static let selected: Double = 0.12
     /// Accent wash of content that is ours or chosen, such as our bubbles in Dark Mode.
     public static let bubble: Double = 0.24
+    /// Behind code, hidden text, and the user's own name in a message.
+    public static let text: Double = 0.08
 }
 
 public enum CallSize {

@@ -316,8 +316,8 @@
                             .frame(maxHeight: .infinity, alignment: .top)
                     }
                     MessageBubble(
-                        model: model, message: message, showsSender: showsSender,
-                        showsRouting: model.showsRouting
+                        model: model, message: message, chat: model.selected,
+                        showsSender: showsSender, showsRouting: model.showsRouting
                     )
                     .equatable()
                     .allowsHitTesting(false)
@@ -389,7 +389,7 @@
                     .accessibilityIdentifier("sender.\(message.id)")
                 }
                 MessageBubble(
-                    model: model, message: message,
+                    model: model, message: message, chat: model.selected,
                     showsSender: showsSender && model.senderSheet(of: message) == nil,
                     showsRouting: model.showsRouting
                 )
@@ -499,12 +499,27 @@
         @Environment(\.accessibilityDifferentiateWithoutColor) private var needsShapes
         let model: ShellModel
         let message: Message
+        let ownMemberID: String?
+        let hasCommands: Bool
         let showsSender: Bool
         let showsRouting: Bool
+
+        init(
+            model: ShellModel, message: Message, chat: Conversation?, showsSender: Bool,
+            showsRouting: Bool
+        ) {
+            self.model = model
+            self.message = message
+            ownMemberID = chat?.group?.memberID
+            hasCommands = chat?.hasCommands == true && chat?.canSend == true
+            self.showsSender = showsSender
+            self.showsRouting = showsRouting
+        }
 
         nonisolated static func == (left: MessageBubble, right: MessageBubble) -> Bool {
             left.message == right.message && left.showsSender == right.showsSender
                 && left.showsRouting == right.showsRouting
+                && left.ownMemberID == right.ownMemberID && left.hasCommands == right.hasCommands
         }
 
         var body: some View {
@@ -545,12 +560,17 @@
                 switch message.body {
                 case .attachment(let attachment, let caption):
                     AttachmentView(model: model, message: message, attachment: attachment)
-                    if !caption.isEmpty { Text(Links.attributed(caption)) }
-                case .text(let text), .notice(let text), .setting(let text):
-                    Text(Links.attributed(text))
+                    if !caption.isEmpty { written(caption) }
+                case .text(let text), .notice(let text), .setting(let text): written(text)
                 case .call: Text(message.summary)
                 }
             }
+        }
+
+        private func written(_ text: String) -> some View {
+            MessageText(
+                model: model, text: text, spans: message.spans, ownMemberID: ownMemberID,
+                hasCommands: hasCommands)
         }
 
         private var footer: some View {

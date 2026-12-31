@@ -142,6 +142,9 @@ public final class ShellModel {
     public internal(set) var thread: ChatThread?
     /// Nil until the core has answered, and for anything but a connected contact.
     public internal(set) var threadEncryption: ContactDetails.Encryption?
+    /// Everyone in the open group, for mentions. Empty in any other chat.
+    public internal(set) var threadMembers: [GroupMember] = []
+    @ObservationIgnored var isReadingMembers = false
     @ObservationIgnored var encryptionRead: Task<Void, Never>?
     /// The search in the open chat. Nil while there is none.
     public internal(set) var search: ThreadSearch?
@@ -188,7 +191,9 @@ public final class ShellModel {
     /// The reply of a draft, until the core has given its message back.
     @ObservationIgnored var awaitedReply: Message.ID?
     /// The message the composer replaces.
-    public var editTarget: Message?
+    public var editTarget: Message? {
+        didSet { if editTarget?.id != oldValue?.id { editMentions = editTarget?.mentions ?? [:] } }
+    }
     /// Encrypted and ready to send. It waits with the draft when the chat or the app is left.
     public internal(set) var attachment: StagedFile? {
         didSet { draftsChanged() }
@@ -245,8 +250,17 @@ public final class ShellModel {
     /// Text the user typed and has not sent, by conversation. It stays until an explicit lock, and
     /// `DraftStore` has a copy for the next launch.
     @ObservationIgnored public var drafts: [Conversation.ID: String] = [:] {
-        didSet { draftsChanged() }
+        didSet {
+            if !draftMentions.isEmpty {
+                draftMentions = draftMentions.filter { drafts[$0.key] != nil }
+            }
+            draftsChanged()
+        }
     }
+    /// Members chosen for the drafts. They go with the text.
+    @ObservationIgnored var draftMentions: [Conversation.ID: Mentions.Names] = [:]
+    /// Members named in the message that is being edited.
+    @ObservationIgnored var editMentions: Mentions.Names = [:]
     /// Drafts of the chats that are not open, for the list.
     public internal(set) var draftLines: [Conversation.ID: String] = [:]
     /// Changes when the open chat loses its draft without the composer.
@@ -467,6 +481,7 @@ public final class ShellModel {
         thread = nil
         encryptionRead?.cancel()
         threadEncryption = nil
+        threadMembers = []
         search = nil
         picked = nil
         revealed = []
@@ -828,6 +843,7 @@ public final class ShellModel {
                 self.thread?.hasOlder = page.hasOlder
             }
             if thread?.id == id { thread?.isLoading = false }
+            await loadThreadMembers()
         }
     }
 
@@ -898,9 +914,11 @@ public final class ShellModel {
             editTarget = nil
             return true
         }
+        let mentions = Mentions.used(editMentions, in: text)
         return await perform("Message not changed") {
             let entry = try await self.current {
-                try await self.backend.update(message, in: chat.ref, text: text)
+                try await self.backend.update(
+                    message, in: chat.ref, text: text, mentions: mentions)
             }
             if self.editTarget?.id == message.id { self.editTarget = nil }
             if let entry { self.apply(entry) }

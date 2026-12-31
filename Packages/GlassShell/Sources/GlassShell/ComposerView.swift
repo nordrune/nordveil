@@ -159,9 +159,12 @@
     private struct ComposerView: View {
         @Environment(\.layoutMetrics) private var metrics
         @Environment(\.dynamicTypeSize) private var textSize
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         let model: ShellModel
         let conversation: Conversation
         @State private var text: String
+        @State private var selection = NSRange(location: 0, length: 0)
+        @State private var editor = ComposerEditor()
         @State private var isSaving = false
         @State private var isPickingPhoto = false
         @State private var isPickingFile = false
@@ -191,23 +194,37 @@
             }
         }
 
+        private var query: MentionQuery? {
+            guard isFocused, model.recording == nil else { return nil }
+            return model.mentionQuery(in: text, selection: selection)
+        }
+
+        private func mention(_ member: GroupMember, for query: MentionQuery) {
+            guard let edit = model.mention(member, for: query, in: text), !editor.apply(edit),
+                let next = edit.applied(to: text)
+            else { return }
+            typedText.wrappedValue = next
+        }
+
         var body: some View {
-            HStack(alignment: .bottom, spacing: Space.sm) {
-                // Outside the container: the interactive glass in it takes the touches of a menu
-                // that opens above it.
-                if conversation.canSendFiles, model.editTarget == nil, model.recording == nil {
-                    attachMenu
-                }
-                GlassEffectContainer(spacing: Space.sm) {
-                    HStack(alignment: .bottom, spacing: Space.sm) {
-                        if let recording = model.recording {
-                            recordingBar(recording)
-                        } else {
-                            fields
-                        }
-                        if offersMicrophone { microphone } else { sendButton }
+            let query = self.query
+            let members = query.map { model.members(for: $0) } ?? []
+            VStack(spacing: Space.sm) {
+                // Not in the glass of the composer, which would melt into it.
+                if let query, !members.isEmpty {
+                    MentionPicker(
+                        model: model, members: members, mentioned: model.mentioned(in: text)
+                    ) {
+                        mention($0, for: query)
                     }
+                    .transition(pickerTransition)
                 }
+                bar
+            }
+            .animation(reduceMotion ? nil : .snappy, value: members.isEmpty)
+            // Someone may have joined since the chat was opened.
+            .task(id: query == nil) {
+                if query != nil { await model.loadThreadMembers() }
             }
             .onAppear {
                 if model.editTarget != nil { isFocused = true }
@@ -256,6 +273,31 @@
             }
         }
 
+        private var pickerTransition: AnyTransition {
+            reduceMotion
+                ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom))
+        }
+
+        private var bar: some View {
+            HStack(alignment: .bottom, spacing: Space.sm) {
+                // Outside the container: the interactive glass in it takes the touches of a menu
+                // that opens above it.
+                if conversation.canSendFiles, model.editTarget == nil, model.recording == nil {
+                    attachMenu
+                }
+                GlassEffectContainer(spacing: Space.sm) {
+                    HStack(alignment: .bottom, spacing: Space.sm) {
+                        if let recording = model.recording {
+                            recordingBar(recording)
+                        } else {
+                            fields
+                        }
+                        if offersMicrophone { microphone } else { sendButton }
+                    }
+                }
+            }
+        }
+
         /// Leaves room for the messages when the text is very large or the screen is low.
         private var maxLines: Int {
             textSize.isAccessibilitySize || metrics.posture == .compactLandscape ? 3 : 6
@@ -289,7 +331,8 @@
                     staged
                 }
                 ComposerField(
-                    model: model, text: typedText, isFocused: $isFocused, maxLines: maxLines)
+                    model: model, text: typedText, isFocused: $isFocused, selection: $selection,
+                    editor: editor, maxLines: maxLines)
             }
             .padding(.horizontal, Space.lg)
             .padding(.vertical, Space.md)
@@ -441,7 +484,7 @@
             _ message: Message, title: String?, cancel: String, action: @escaping () -> Void
         ) -> some View {
             HStack(alignment: .top, spacing: Space.sm) {
-                QuoteBar(sender: title, text: message.copyText ?? message.summary)
+                QuoteBar(sender: title, text: message.plainText ?? message.summary)
                     .privacySensitive()
                 Spacer(minLength: Space.sm)
                 CancelButton(title: cancel, action: action)

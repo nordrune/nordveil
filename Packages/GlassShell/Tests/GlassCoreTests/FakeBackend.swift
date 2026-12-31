@@ -72,6 +72,12 @@ actor FakeBackend: ChatBackend {
     private(set) var stagedURLs: [URL] = []
     /// The files of the messages, in the order they were sent.
     private(set) var sentFiles: [String] = []
+    /// Whom sent and edited messages name.
+    private(set) var sentMentions: [Mentions.Names] = []
+    fileprivate var crew = [
+        GroupMember(
+            id: 3, name: "Bo", role: .member, contactID: nil, isCurrent: true, isInvited: false)
+    ]
     enum Sweep { case exports, everything }
     /// What purges deleted.
     private(set) var sweeps: [Sweep] = []
@@ -185,16 +191,19 @@ actor FakeBackend: ChatBackend {
     }
 
     func send(
-        _ text: String, file: StagedFile?, to ref: ConversationRef, asGroup: Bool, quoting: Int64?
+        _ text: String, mentions: Mentions.Names, file: StagedFile?, to ref: ConversationRef,
+        asGroup: Bool, quoting: Int64?
     ) async throws -> [ChatEntry] {
+        sentMentions.append(mentions)
         if asGroup { calls.append(.change("as group")) }
         try await record(.send(text, ref.id, quoting))
         if let file { sentFiles.append(file.name) }
         return sent
     }
     func update(
-        _ message: Message, in ref: ConversationRef, text: String
+        _ message: Message, in ref: ConversationRef, text: String, mentions: Mentions.Names
     ) async throws -> ChatEntry? {
+        sentMentions.append(mentions)
         try await record(.change("update \(ref.id) \(message.id) \(text)"))
         return updated
     }
@@ -457,11 +466,10 @@ extension FakeBackend {
             names: ProfileNames(displayName: "Crew"), identity: .profile("me"), access: Self.owned)
     }
     func members(of group: Int64) async throws -> [GroupMember] {
-        [
-            GroupMember(
-                id: 3, name: "Bo", role: .member, contactID: nil, isCurrent: true, isInvited: false)
-        ]
+        try await read("members")
+        return crew
     }
+    func set(members: [GroupMember]) { crew = members }
     func invite(contact: Int64, to group: Int64) async throws { try await record(.invite(contact)) }
     func leave(group: Int64) async throws {}
     func rename(group: Int64, _ names: ProfileNames) async throws -> Conversation {

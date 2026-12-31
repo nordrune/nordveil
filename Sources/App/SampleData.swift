@@ -46,7 +46,8 @@ actor SampleBackend: ChatBackend {
     }
 
     func send(
-        _ text: String, file: StagedFile?, to ref: ConversationRef, asGroup: Bool, quoting: Int64?
+        _ text: String, mentions: Mentions.Names, file: StagedFile?, to ref: ConversationRef,
+        asGroup: Bool, quoting: Int64?
     ) async throws -> [ChatEntry] {
         guard let chat = chats.first(where: { $0.ref == ref }) else { throw ChatFailure.notFound }
         nextID += 1
@@ -66,7 +67,7 @@ actor SampleBackend: ChatBackend {
     func markRead(_ ref: ConversationRef) async throws {}
     func setUnread(_ isUnread: Bool, _ ref: ConversationRef) async throws {}
     func update(
-        _ message: Message, in ref: ConversationRef, text: String
+        _ message: Message, in ref: ConversationRef, text: String, mentions: Mentions.Names
     ) async throws -> ChatEntry? {
         throw Self.unavailable
     }
@@ -128,13 +129,44 @@ actor SampleBackend: ChatBackend {
             id: 2, body: .text("Nothing here was sent."), isOutgoing: true,
             sentAt: .now.addingTimeInterval(-60), delivery: .delivered,
             quote: .init(messageID: 1, sender: "Sample", text: "This is layout sample data.")),
+        formatted(3, isOutgoing: false), formatted(4, isOutgoing: true),
     ]
+
+    /// Every format on both kinds of bubbles.
+    private static func formatted(_ id: Int64, isOutgoing: Bool) -> Message {
+        let inks = TextInk.allCases.flatMap {
+            [MessageSpan($0.rawValue, .coloured($0)), MessageSpan(" ")]
+        }
+        var spans: [MessageSpan] =
+            [
+                MessageSpan("Bold", .bold), MessageSpan(" "), MessageSpan("italic", .italic),
+                MessageSpan(" "), MessageSpan("strike", .strikethrough), MessageSpan(" "),
+                MessageSpan("let code", .monospace), MessageSpan(" "),
+                MessageSpan("small", .small), MessageSpan(" "),
+            ]
+        spans += inks
+        spans += [
+            MessageSpan("\nHidden: "), MessageSpan("the sample secret", .spoiler),
+            MessageSpan("\n"), MessageSpan("web page", .link("https://sample.invalid")),
+            MessageSpan(" "), MessageSpan("a@sample.invalid", .link("mailto:a@sample.invalid")),
+            MessageSpan(" "),
+            MessageSpan("Contact address (via sample.invalid)", .connect(link.full)),
+            MessageSpan("\n"), MessageSpan("@You", .mention(memberID: "sample-own")),
+            MessageSpan(" "), MessageSpan("@Sample member", .mention(memberID: "sample-1")),
+            MessageSpan(" "), MessageSpan("/help", .command("/help")),
+        ]
+        return Message(
+            id: id, body: .text("Every format"), isOutgoing: isOutgoing,
+            sender: isOutgoing ? nil : "Sample", senderMemberID: isOutgoing ? nil : 1,
+            sentAt: .now.addingTimeInterval(Double(id) - 50),
+            delivery: isOutgoing ? .delivered : nil, spans: spans)
+    }
 
     #if DEBUG
         private static let fixtures = [
             Conversation(
                 ref: .contact(1), name: "Sample contact", lastActivity: .now, unread: 1,
-                preview: messages[1], lastItemID: 2),
+                preview: messages[1], lastItemID: 2, hasCommands: true),
             Conversation(
                 ref: .group(1), name: "Sample group",
                 lastActivity: .now.addingTimeInterval(-3_600), preview: messages[0], lastItemID: 2,
@@ -297,7 +329,7 @@ extension SampleBackend {
 
 extension SampleBackend {
     private static let access = GroupAccess(
-        role: .owner, mustLeaveBeforeDelete: false, memberCount: 2)
+        role: .owner, mustLeaveBeforeDelete: false, memberCount: 8, memberID: "sample-own")
 
     func contact(_ id: Int64) async throws -> ContactDetails { details }
     func setAlias(_ alias: String, contact: Int64) async throws -> Conversation {
@@ -344,11 +376,19 @@ extension SampleBackend {
         [
             GroupMember(
                 id: 1, name: "Sample member", role: .member, contactID: nil, isCurrent: true,
-                isInvited: false),
+                isInvited: false, memberID: "sample-1"),
+            GroupMember(
+                id: 3, name: "My own word", role: .member, contactID: nil, isCurrent: true,
+                isInvited: false, memberID: "sample-3", displayName: "Sample contact"),
             GroupMember(
                 id: 2, name: "Sample invitation", role: .member, contactID: nil, isCurrent: false,
                 isInvited: true),
         ]
+            + (4...8).map {
+                GroupMember(
+                    id: $0, name: "Member\($0)", role: .member, contactID: nil, isCurrent: true,
+                    isInvited: false, memberID: "sample-\($0)")
+            }
     }
     func invite(contact: Int64, to group: Int64) async throws { throw Self.unavailable }
     func leave(group: Int64) async throws { throw Self.unavailable }

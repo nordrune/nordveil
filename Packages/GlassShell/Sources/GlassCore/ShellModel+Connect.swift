@@ -47,8 +47,13 @@ extension ShellModel {
     public func openQueriedLink() async {
         guard let link = queriedLink else { return }
         query = ""
+        await openLink(link.value)
+    }
+
+    /// Shows where a link leads before anything is sent.
+    public func openLink(_ link: String) async {
         sheet = .connect
-        await lookUp(link.value)
+        await lookUp(link)
     }
 
     /// The people in the connect sheet. A pasted link hides them.

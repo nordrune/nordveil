@@ -29,6 +29,8 @@ struct SavedDrafts: Codable, Equatable, Sendable {
     let owner: Int64
     let texts: [Conversation.ID: String]
     let held: [Conversation.ID: HeldDraft]
+    /// Whom the texts name. Drafts of an older version have none.
+    var mentions: [Conversation.ID: Mentions.Names]?
 }
 
 /// Runs the store off the main actor, in the order it was asked. Failures stay quiet, because every

@@ -5,18 +5,22 @@ extension ChatClient {
     // MARK: Messages
 
     public func send(
-        _ text: String, file: StagedFile?, to ref: ConversationRef, asGroup: Bool, quoting: Int64?
+        _ text: String, mentions: Mentions.Names, file: StagedFile?, to ref: ConversationRef,
+        asGroup: Bool, quoting: Int64?
     ) async throws -> [ChatEntry] {
         try await ask(
-            .send(ref, text: text, quoting: quoting, file: file, asGroup: asGroup), ItemsReply.self
+            .send(
+                ref, text: text, quoting: quoting, file: file, asGroup: asGroup,
+                mentions: mentions), ItemsReply.self
         ).entries
     }
 
     public func update(
-        _ message: Message, in ref: ConversationRef, text: String
+        _ message: Message, in ref: ConversationRef, text: String, mentions: Mentions.Names
     ) async throws -> ChatEntry? {
         try await ask(
-            .updateMessage(ref, id: message.id, text: text, content: message.content),
+            .updateMessage(
+                ref, id: message.id, text: text, content: message.content, mentions: mentions),
             ItemReply.self
         ).entry
     }
