@@ -370,6 +370,11 @@
         /// Our turn with the audio session, while we have it.
         @ObservationIgnored private var soundTurn: Int?
         @ObservationIgnored private var isClosed = false
+        /// The one that has the camera. A view that goes away with a transition closes its camera only
+        /// after the next one has opened, so whoever opens closes the one before.
+        private static weak var current: CaptureModel?
+        /// Ends when every camera that was closed has let go of the hardware.
+        private static var teardown: Task<Void, Never>?
 
         var session: AVCaptureSession { service.session }
 
@@ -392,6 +397,10 @@
                 return
             }
             guard !isClosed else { return }
+            if Self.current !== self { Self.current?.stop() }
+            Self.current = self
+            await Self.teardown?.value
+            guard !isClosed else { return }
             preview.videoLayer?.videoGravity = .resizeAspectFill
             preview.videoLayer?.session = service.session
             do {
@@ -406,13 +415,15 @@
 
         /// A photo that is still being developed finishes first. A recording is thrown away.
         func stop() {
+            guard !isClosed else { return }
             isClosed = true
             rotationObserver = nil
             onVideo = nil
-            Task { [photos, service] in
+            Self.teardown = Task { [photos, service, earlier = Self.teardown] in
                 for photo in photos { _ = await photo.result }
                 await service.stop()
                 releaseSound()
+                await earlier?.value
             }
         }
 
@@ -461,6 +472,8 @@
             defer { isChanging = false }
             notice = nil
             if next == .video, soundTurn == nil { await openMicrophone() }
+            // Another lens or mode would take the output away from a photo that is being developed.
+            for photo in photos { _ = await photo.result }
             guard !isClosed else { return releaseSound() }
             do {
                 let source = try await service.use(

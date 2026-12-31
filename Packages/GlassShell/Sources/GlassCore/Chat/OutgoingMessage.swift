@@ -86,6 +86,8 @@ public struct OutgoingMessage: Identifiable, Sendable {
     let asGroup: Bool
     /// The profile that sends it.
     let owner: Int64?
+    /// What it was in the composer. Nil without an attachment.
+    let stagedID: StagedItem.ID?
     /// Nil once the file is ready.
     var job: StagingJob?
     var file: StagedFile?

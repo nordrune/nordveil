@@ -37,13 +37,15 @@ extension ShellModel: OutgoingQueue {
                     text: $0.plainText ?? $0.summary)
             } ?? awaitedReply.map { Message.Quote(messageID: $0, sender: nil, text: "") }
         let mentions = Mentions.used(draftMentions[chat.id] ?? [:], in: text)
-        typealias Piece = (file: StagedFile?, job: StagingJob?, picture: (any DecodedPicture)?)
-        var pieces: [Piece] = voiceParts.map { ($0.file, $0.job, nil) }
-        pieces += attachments.map { ($0.file, $0.job, $0.picture) }
-        if pieces.isEmpty { pieces = [(nil, nil, nil)] }
+        typealias Piece = (
+            id: StagedItem.ID?, file: StagedFile?, job: StagingJob?, picture: (any DecodedPicture)?
+        )
+        var pieces: [Piece] = voiceParts.map { (nil, $0.file, $0.job, nil) }
+        pieces += attachments.map { ($0.id, $0.file, $0.job, $0.picture) }
+        if pieces.isEmpty { pieces = [(nil, nil, nil, nil)] }
         let ids = pieces.enumerated().map { place, piece in
             // All of them read like one message, so the text and the reply are at the start.
-            let (file, job, picture) = piece
+            let (stagedID, file, job, picture) = piece
             lastOutgoingID += 1
             outgoing.append(
                 OutgoingMessage(
@@ -51,8 +53,8 @@ extension ShellModel: OutgoingQueue {
                     mentions: place == 0 ? mentions : [:],
                     quote: place == 0 ? quote : nil,
                     attachment: file?.attachment ?? job?.kind, picture: picture,
-                    ref: chat.ref, asGroup: chat.sendsAsGroup, owner: profile?.userID, job: job,
-                    file: file))
+                    ref: chat.ref, asGroup: chat.sendsAsGroup, owner: profile?.userID,
+                    stagedID: stagedID, job: job, file: file))
             return lastOutgoingID
         }
         voiceParts = []

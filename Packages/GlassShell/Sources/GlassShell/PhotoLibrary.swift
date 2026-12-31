@@ -39,7 +39,7 @@
         }
 
         /// The newest photos and videos, newest first.
-        func recent() -> [LibraryItem] {
+        func recent() -> [RecentItem] {
             let options = PHFetchOptions()
             options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
             options.predicate = NSPredicate(
@@ -50,14 +50,14 @@
             stopCaching()
             assets = found.objects(at: IndexSet(integersIn: 0..<found.count))
             return assets.map { asset in
-                LibraryItem(
+                RecentItem(
                     id: asset.localIdentifier,
                     seconds: asset.mediaType == .video ? Int(asset.duration.rounded()) : nil,
                     date: asset.creationDate)
             }
         }
 
-        private func asset(_ id: LibraryItem.ID) throws -> PHAsset {
+        private func asset(_ id: RecentItem.ID) throws -> PHAsset {
             let known =
                 assets.first { $0.localIdentifier == id }
                 ?? PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
@@ -76,7 +76,7 @@
         }
 
         /// A rough one at once, and then a good one. Ends with the task that reads it.
-        func thumbnails(of id: LibraryItem.ID, pixels: CGFloat) -> AsyncStream<UIImage> {
+        func thumbnails(of id: RecentItem.ID, pixels: CGFloat) -> AsyncStream<UIImage> {
             let (pictures, next) = AsyncStream<UIImage>.makeStream(
                 bufferingPolicy: .bufferingNewest(1))
             guard let asset = try? asset(id) else {
@@ -123,7 +123,7 @@
         // MARK: Originals
 
         /// For `ImageCleaner`, which takes the place and the camera out.
-        func photo(_ id: LibraryItem.ID) async throws -> Data {
+        func photo(_ id: RecentItem.ID) async throws -> Data {
             let asset = try asset(id)
             let options = PHImageRequestOptions()
             options.deliveryMode = .highQualityFormat
@@ -143,7 +143,7 @@
         }
 
         /// A protected copy, for `VideoReader`. The caller deletes it.
-        func movie(_ id: LibraryItem.ID) async throws -> URL {
+        func movie(_ id: RecentItem.ID) async throws -> URL {
             let resources = PHAssetResource.assetResources(for: try asset(id))
             // With the edits of the user where there are some.
             guard
@@ -151,24 +151,35 @@
                     ?? resources.first(where: { $0.type == .video })
             else { throw LibraryFailure.unreachable }
             let kind = UTType(movie.uniformTypeIdentifier)?.preferredFilenameExtension ?? "mov"
-            let file = try Captures.reserve(kind: kind)
+            let file = try Captures.create(kind: kind)
             let options = PHAssetResourceRequestOptions()
             options.isNetworkAccessAllowed = true
             do {
-                // The system cannot stop this. What it still writes goes with the folder.
+                let writer = try ChunkWriter(to: file)
+                defer { writer.close() }
                 try await PasteLoad<Void>.value { load in
-                    PHAssetResourceManager.default().writeData(
-                        for: movie, toFile: file, options: options
-                    ) { @Sendable problem in
-                        load.answer { if problem != nil { throw LibraryFailure.unreachable } }
+                    let progress = Progress(totalUnitCount: 1)
+                    let request = PHAssetResourceManager.default().requestData(
+                        for: movie, options: options
+                    ) { @Sendable data in
+                        guard !writer.append(data) else { return }
+                        load.answer { try writer.finish() }
+                        progress.cancel()
+                    } completionHandler: { @Sendable problem in
+                        load.answer {
+                            try writer.finish()
+                            if problem != nil { throw LibraryFailure.unreachable }
+                        }
                     }
-                    return Progress(totalUnitCount: 1)
+                    progress.cancellationHandler = {
+                        PHAssetResourceManager.default().cancelDataRequest(request)
+                    }
+                    return progress
                 }
             } catch {
                 Captures.remove(file)
                 throw error
             }
-            Captures.protect(file)
             return file
         }
     }
@@ -188,11 +199,12 @@
     final class RecentMedia {
         private(set) var access = LibraryAccess.unasked
         /// Nil until the library was read.
-        private(set) var items: [LibraryItem]?
+        private(set) var items: [RecentItem]?
         private(set) var selection = MediaSelection()
         /// Of what is marked, so the composer shows it at once.
-        @ObservationIgnored private var pictures: [LibraryItem.ID: ImagePicture] = [:]
+        @ObservationIgnored private var pictures: [RecentItem.ID: ImagePicture] = [:]
         @ObservationIgnored private var window = 0..<0
+        @ObservationIgnored private var windowPixels: CGFloat = 0
         @ObservationIgnored private let library = PhotoLibrary()
 
         /// Asks for access the first time, and reads again after each change until the task ends.
@@ -208,6 +220,8 @@
             change.yield()
             for await _ in changes {
                 let found = await library.recent()
+                // The panel may be closed by now, which has emptied everything.
+                guard !Task.isCancelled else { break }
                 window = 0..<0
                 if found != items { items = found }
                 selection.keep(Set(found.map(\.id)))
@@ -222,7 +236,7 @@
             Task { [library] in await library.stopCaching() }
         }
 
-        func toggle(_ item: LibraryItem, picture: ImagePicture?, room: Int) {
+        func toggle(_ item: RecentItem, picture: ImagePicture?, room: Int) {
             guard selection.toggle(item.id, room: room) else { return }
             pictures[item.id] = selection.place(of: item.id) == nil ? nil : picture
         }
@@ -240,7 +254,7 @@
             return picks
         }
 
-        private func pick(_ item: LibraryItem) -> MediaPick {
+        private func pick(_ item: RecentItem) -> MediaPick {
             let (id, picture, library) = (item.id, pictures[item.id], library)
             guard let seconds = item.seconds else {
                 return .photo(placeholder: picture) { try await library.photo(id) }
@@ -252,14 +266,14 @@
             }
         }
 
-        func thumbnails(of item: LibraryItem, pixels: CGFloat) async -> AsyncStream<UIImage> {
+        func thumbnails(of item: RecentItem, pixels: CGFloat) async -> AsyncStream<UIImage> {
             await library.thumbnails(of: item.id, pixels: pixels)
         }
 
         func preheat(around index: Int, pixels: CGFloat) {
             let next = MediaWindow.around(index, count: items?.count ?? 0)
-            guard next != window else { return }
-            window = next
+            guard next != window || pixels != windowPixels else { return }
+            (window, windowPixels) = (next, pixels)
             Task { [library] in await library.preheat(next, pixels: pixels) }
         }
 

@@ -234,9 +234,10 @@
                 !members.isEmpty && pickerRoom >= Space.touch && !model.isFilming
             let layout = MediaPanelLayout(
                 width: barSize.width, room: pickerRoom, fullHeight: metrics.fullHeight)
-            // A sheet covers the camera, which must not go on behind it.
+            // What covers the camera must not leave it on behind it.
+            let isCovered = model.sheet != nil || isPickingFile || isPickingPhoto
             let shownPanel =
-                showsPicker || layout.height == nil || (panel == .camera && model.sheet != nil)
+                showsPicker || layout.height == nil || (panel == .camera && isCovered)
                 ? nil : panel
             return pickers {
                 VStack(spacing: Space.sm) {
@@ -336,8 +337,11 @@
         private func open(_ next: MediaPanel) {
             if next == .camera { model.stopPlayback() }
             #if os(iOS)
+                // Nothing stays marked where nobody sees it.
+                if panel == .photos, next != .photos { recents.close() }
                 if next == .photos, PhotoLibrary.access.needsSystemPicker {
-                    closePanel()
+                    // The picker would cover the keyboard as soon as it is back.
+                    closePanel(restoresFocus: false)
                     isPickingPhoto = true
                     return
                 }
@@ -374,7 +378,7 @@
 
         private var markedCount: Int {
             #if os(iOS)
-                recents.selection.count
+                panel == .photos ? recents.selection.count : 0
             #else
                 0
             #endif
@@ -397,7 +401,9 @@
                     },
                     openPhotos: { open(.photos) },
                     openSystemPicker: {
-                        if PhotoLibrary.access.needsSystemPicker { closePanel() }
+                        if PhotoLibrary.access.needsSystemPicker {
+                            closePanel(restoresFocus: false)
+                        }
                         isPickingPhoto = true
                     },
                     openFullCamera: {
@@ -527,8 +533,12 @@
                 #endif
                 Button("Photos", systemImage: "photo.on.rectangle") { open(.photos) }
                     .accessibilityIdentifier("composer.photo")
-                Button("Files", systemImage: "paperclip") { isPickingFile = true }
-                    .accessibilityIdentifier("composer.file")
+                Button("Files", systemImage: "paperclip") {
+                    // What is marked in the photos waits, but the camera must not.
+                    if panel == .camera { closePanel(restoresFocus: false) }
+                    isPickingFile = true
+                }
+                .accessibilityIdentifier("composer.file")
             }
             // It opens upwards, which would turn the order around.
             .menuOrder(.fixed)

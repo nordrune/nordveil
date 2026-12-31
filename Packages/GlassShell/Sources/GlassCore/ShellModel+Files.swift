@@ -70,13 +70,18 @@ extension ShellModel {
         max(0, MediaSelection.limit - attachments.count { !$0.isVoice })
     }
 
-    func newItem(
-        _ stage: StagedItem.Stage, placeholder: (any DecodedPicture)? = nil,
-        photo: PhotoSource? = nil, isFullSize: Bool = false
-    ) -> StagedItem {
+    private func newStagedID() -> StagedItem.ID {
         lastStagedID += 1
-        return StagedItem(
-            id: lastStagedID, stage: stage, placeholder: placeholder, photo: photo,
+        return lastStagedID
+    }
+
+    func newItem(
+        _ stage: StagedItem.Stage, id: StagedItem.ID? = nil,
+        placeholder: (any DecodedPicture)? = nil, photo: PhotoSource? = nil,
+        isFullSize: Bool = false
+    ) -> StagedItem {
+        StagedItem(
+            id: id ?? newStagedID(), stage: stage, placeholder: placeholder, photo: photo,
             isFullSize: isFullSize)
     }
 
@@ -110,38 +115,41 @@ extension ShellModel {
     }
 
     private func item(for pick: MediaPick, isFullSize: Bool) -> StagedItem {
+        let id = newStagedID()
         switch pick.source {
         case .photo(let read):
             let photo = PhotoSource(read)
             return newItem(
-                .preparing(photoJob(photo, isFullSize: isFullSize)),
+                .preparing(photoJob(photo, isFullSize: isFullSize, for: id)), id: id,
                 placeholder: pick.placeholder, photo: photo, isFullSize: isFullSize)
         case .video(let seconds, let convert, let cleanUp):
-            let job = StagingJob(.video(seconds: seconds), cleanUp: cleanUp) { job in
-                try await self.lane.run { try await self.staged(convert, for: job) }
+            let job = StagingJob(.video(seconds: seconds), cleanUp: cleanUp) { _ in
+                try await self.lane.run { try await self.staged(convert, for: id) }
             }
-            return newItem(.preparing(job), placeholder: pick.placeholder)
+            return newItem(.preparing(job), id: id, placeholder: pick.placeholder)
         case .file(let url):
             let job = StagingJob(.file(name: url.lastPathComponent)) { _ in
                 try await self.lane.run { try await self.staged(url) }
             }
-            return newItem(.preparing(job))
+            return newItem(.preparing(job), id: id)
         }
     }
 
-    private func photoJob(_ photo: PhotoSource, isFullSize: Bool) -> StagingJob {
-        StagingJob(.photo) { job in
+    private func photoJob(
+        _ photo: PhotoSource, isFullSize: Bool, for id: StagedItem.ID
+    ) -> StagingJob {
+        StagingJob(.photo) { _ in
             try await self.lane.run {
-                try await self.staged(photo, isFullSize: isFullSize, for: job)
+                try await self.staged(photo, isFullSize: isFullSize, for: id)
             }
         }
     }
 
     private func staged(
-        _ photo: PhotoSource, isFullSize: Bool, for job: StagingJob
+        _ photo: PhotoSource, isFullSize: Bool, for id: StagedItem.ID
     ) async throws -> StagedFile {
         let data = try await photo.data()
-        Task { await self.show(data, for: job) }
+        Task { await self.show(data, for: id) }
         // The other size may be wanted by now.
         try Task.checkCancellation()
         let image = try await images.cleanPhoto(data, isFullSize: isFullSize)
@@ -167,7 +175,7 @@ extension ShellModel {
     }
 
     private func staged(
-        _ convert: @Sendable (URL) async throws -> VideoClip, for job: StagingJob
+        _ convert: @Sendable (URL) async throws -> VideoClip, for id: StagedItem.ID
     ) async throws -> StagedFile {
         let file = try await backend.reserveCapture(name: "video.mp4")
         let clip: VideoClip
@@ -177,7 +185,7 @@ extension ShellModel {
             await backend.removeCapture(file)
             throw error
         }
-        Task { await self.show(clip.frame, for: job) }
+        Task { await self.show(clip.frame, for: id) }
         return try await backend.stageVideo(at: file, clip)
     }
 
@@ -202,7 +210,7 @@ extension ShellModel {
         for index in attachments.indices where ids.contains(attachments[index].id) {
             guard let photo = attachments[index].photo else { continue }
             drop(attachments[index])
-            let job = photoJob(photo, isFullSize: isFullSize)
+            let job = photoJob(photo, isFullSize: isFullSize, for: attachments[index].id)
             attachments[index].isFullSize = isFullSize
             attachments[index].stage = .preparing(job)
             jobs.append(job)
@@ -227,7 +235,8 @@ extension ShellModel {
             reading.cancel()
             if let file = try? await reading.value.file { await backend.removeCapture(file) }
         }
-        let isFullSize = isFullSize
+        let id = newStagedID()
+        let wasFullSize = isFullSize
         let job = StagingJob(kind, cleanUp: cleanUp) { job in
             let content = try await withTaskCancellationHandler {
                 try await reading.value
@@ -238,13 +247,19 @@ extension ShellModel {
                 switch content {
                 case .photo(let data):
                     let photo = PhotoSource { data }
+                    // The choice can change during a long read. Once the message is submitted, the
+                    // composer has the choice for the next one.
+                    let isFullSize: Bool
                     if let index = self.place(of: job) {
+                        isFullSize = self.isFullSize
                         self.attachments[index].photo = photo
                         self.attachments[index].isFullSize = isFullSize
+                    } else {
+                        isFullSize = wasFullSize
                     }
-                    return try await self.staged(photo, isFullSize: isFullSize, for: job)
+                    return try await self.staged(photo, isFullSize: isFullSize, for: id)
                 case .video(let raw):
-                    return try await self.staged({ try await convert(raw, $0) }, for: job)
+                    return try await self.staged({ try await convert(raw, $0) }, for: id)
                 case .file(let file):
                     return try await self.staged(file)
                 }
@@ -254,7 +269,7 @@ extension ShellModel {
             job.dispose(in: backend)
             return await job.disposed()
         }
-        await stage([newItem(.preparing(job))]).value
+        await stage([newItem(.preparing(job), id: id)]).value
     }
 
     /// What does not fit is given up, and the user is told.
@@ -293,10 +308,14 @@ extension ShellModel {
     func follow(_ job: StagingJob) async {
         await perform("Could not attach this") {
             let result = await job.result()
-            if let index = self.place(of: job), self.attachments[index].decoded == nil,
+            if let index = self.place(of: job), self.attachments[index].picture == nil,
                 let preview = try? result.get().preview
             {
-                await self.show(preview, for: job)
+                // Small, so it only fills in until the original is decoded.
+                let picture = await self.decoded(preview, Self.bubblePixels)
+                if self.isLoaded, let index = self.place(of: job) {
+                    self.attachments[index].placeholder = picture
+                }
             }
             // The composer gave it up, or a submitted message has it now.
             guard let index = self.place(of: job) else {
@@ -323,14 +342,15 @@ extension ShellModel {
         }
     }
 
-    /// Shows a picture beside the attachment it belongs to, wherever that is by now.
-    private func show(_ data: Data, for job: StagingJob) async {
-        if let index = place(of: job), attachments[index].decoded != nil { return }
+    /// Shows a picture beside the attachment it belongs to, wherever that is by now. By its ID,
+    /// because the job is gone once the file is ready, which can be before the picture is.
+    private func show(_ data: Data, for id: StagedItem.ID) async {
+        if attachments.first(where: { $0.id == id })?.decoded != nil { return }
         let picture = await decoded(data, Self.bubblePixels)
         guard isLoaded, let picture else { return }
-        if let index = place(of: job) {
-            attachments[index].decoded = attachments[index].decoded ?? picture
-        } else if let index = outgoing.firstIndex(where: { $0.job === job }) {
+        if let index = attachments.firstIndex(where: { $0.id == id }) {
+            attachments[index].decoded = picture
+        } else if let index = outgoing.firstIndex(where: { $0.stagedID == id }) {
             // Better than the small one of the picker.
             outgoing[index].picture = picture
         }

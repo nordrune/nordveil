@@ -61,6 +61,7 @@
     }
 
     private struct StagedChip: View {
+        @Environment(\.dynamicTypeSize) private var textSize
         let model: ShellModel
         let item: StagedItem
         let side: CGFloat
@@ -132,9 +133,11 @@
                 .privacySensitive()
         }
 
-        /// The name has room beside the button that removes it.
+        /// The name has room beside the button that removes it. A low card has room for two lines of
+        /// larger text, and the name is worth more than the size.
         private func card(_ name: String) -> some View {
-            VStack(alignment: .leading, spacing: Space.xxs) {
+            let isLow = side <= PhotoSize.stagedLow
+            return VStack(alignment: .leading, spacing: Space.xxs) {
                 if item.isPreparing {
                     ProgressView().controlSize(.small)
                 } else {
@@ -142,14 +145,14 @@
                 }
                 Spacer(minLength: 0)
                 Text(name).lineLimit(1).truncationMode(.middle)
-                if let size = item.file?.size {
+                if let size = item.file?.size, !isLow || textSize < .xxLarge {
                     Text(size, format: .byteCount(style: .file))
                         .lineLimit(1)
                         .foregroundStyle(.secondary)
                 }
             }
             .font(.caption)
-            .fixedSymbol()
+            .dynamicTypeSize(...(isLow ? DynamicTypeSize.xxxLarge : .accessibility1))
             .padding(Space.sm)
             .frame(width: side * 1.5, height: side, alignment: .leading)
             .background(.quaternary, in: .rect(cornerRadius: Radius.card))

@@ -110,7 +110,8 @@
                     .disabled(!camera.isFilming && (!camera.isIdle || isFull))
                 Spacer(minLength: Space.sm)
                 // Outside a `GlassEffectContainer`, where its open menu would lose touches.
-                CameraOptions(camera: camera, openFullCamera: actions.openFullCamera)
+                CameraOptions(
+                    camera: camera, isFull: isFull, openFullCamera: actions.openFullCamera)
             }
         }
 
@@ -127,6 +128,8 @@
 
     private struct CameraOptions: View {
         @Bindable var camera: CaptureModel
+        /// The camera on the whole screen closes with its photo, so it needs room for one.
+        let isFull: Bool
         let openFullCamera: () -> Void
 
         var body: some View {
@@ -156,6 +159,7 @@
                     "Full screen", systemImage: "arrow.up.left.and.arrow.down.right",
                     action: openFullCamera
                 )
+                .disabled(isFull)
                 .accessibilityIdentifier("camera.fullScreen")
             } label: {
                 Label("Camera options", systemImage: "ellipsis")

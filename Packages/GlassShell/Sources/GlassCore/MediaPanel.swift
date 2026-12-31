@@ -28,7 +28,7 @@ public enum LibraryFailure: LocalizedError {
 }
 
 /// A photo or video of the library, without its content.
-public struct LibraryItem: Identifiable, Equatable, Sendable {
+public struct RecentItem: Identifiable, Equatable, Sendable {
     public let id: String
     /// Nil for a photo.
     public let seconds: Int?
@@ -50,7 +50,7 @@ public struct MediaSelection: Equatable, Sendable {
     /// The most the composer holds.
     public static let limit = 10
 
-    public private(set) var ids: [LibraryItem.ID] = []
+    public private(set) var ids: [RecentItem.ID] = []
 
     public init() {}
 
@@ -58,14 +58,14 @@ public struct MediaSelection: Equatable, Sendable {
     public var isEmpty: Bool { ids.isEmpty }
 
     /// Counts from one. Nil for what is not marked.
-    public func place(of id: LibraryItem.ID) -> Int? { ids.firstIndex(of: id).map { $0 + 1 } }
+    public func place(of id: RecentItem.ID) -> Int? { ids.firstIndex(of: id).map { $0 + 1 } }
 
     /// What can still be marked when the composer takes `room` more.
     public func remaining(in room: Int) -> Int { max(0, room - ids.count) }
 
     /// Marks it, or takes the mark back. False when there is no room for another one.
     @discardableResult
-    public mutating func toggle(_ id: LibraryItem.ID, room: Int) -> Bool {
+    public mutating func toggle(_ id: RecentItem.ID, room: Int) -> Bool {
         if let index = ids.firstIndex(of: id) {
             ids.remove(at: index)
             return true
@@ -76,7 +76,7 @@ public struct MediaSelection: Equatable, Sendable {
     }
 
     /// Drops what is not in the library any more, or not shared with the app.
-    public mutating func keep(_ known: Set<LibraryItem.ID>) {
+    public mutating func keep(_ known: Set<RecentItem.ID>) {
         ids.removeAll { !known.contains($0) }
     }
 

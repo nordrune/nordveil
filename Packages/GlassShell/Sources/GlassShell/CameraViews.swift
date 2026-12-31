@@ -22,6 +22,19 @@
         /// A place in a protected folder of its own, with nothing there yet.
         static func reserve(kind: String) throws -> URL { try reserve(name: "raw.\(kind)") }
 
+        /// The same with an empty file in it, which is protected before anything is written.
+        static func create(kind: String) throws -> URL {
+            let file = try reserve(kind: kind)
+            guard
+                FileManager.default.createFile(
+                    atPath: file.path(percentEncoded: false), contents: nil, attributes: protection)
+            else {
+                remove(file)
+                throw CocoaError(.fileWriteUnknown)
+            }
+            return file
+        }
+
         private static func reserve(name: String) throws -> URL {
             let folder = TemporaryExports.captureFolder.appending(path: UUID().uuidString)
             try FileManager.default.createDirectory(

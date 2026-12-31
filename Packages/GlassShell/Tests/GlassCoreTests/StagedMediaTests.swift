@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import Dispatch
 import Foundation
 import Synchronization
 import Testing
@@ -21,11 +22,12 @@ private final class FakeDrafts: DraftStore {
 @MainActor
 private func opened(
     _ backend: FakeBackend, images: FakeImages = FakeImages(), voice: VoiceTools? = nil,
-    drafts: (any DraftStore)? = nil
+    drafts: (any DraftStore)? = nil,
+    decode: @escaping DecodePicture = { _, _ in FakePicture() }
 ) async -> ShellModel {
     await backend.set(conversations: [conversation(1), conversation(2)])
     let model = ShellModel(
-        backend: backend, decode: { _, _ in FakePicture() }, images: images, voice: voice,
+        backend: backend, decode: decode, images: images, voice: voice,
         drafts: drafts)
     await model.send(.phase(.active, at: now))?.value
     model.select("@1")
@@ -77,9 +79,9 @@ private func sends(_ backend: FakeBackend) async -> [FakeBackend.Call] {
     }
 
     @Test func itemKnowsWhatItIs() {
-        let clip = LibraryItem(id: "v", seconds: 5, date: nil)
+        let clip = RecentItem(id: "v", seconds: 5, date: nil)
         #expect(clip.isVideo && clip.kind.label == "Video, 0:05")
-        #expect(LibraryItem(id: "p", seconds: nil, date: nil).kind == .photo)
+        #expect(RecentItem(id: "p", seconds: nil, date: nil).kind == .photo)
     }
 }
 
@@ -358,6 +360,48 @@ private func sends(_ backend: FakeBackend) async -> [FakeBackend.Call] {
         await work.value
         await model.drainOutgoing()
         #expect(model.outgoing.isEmpty)
+    }
+
+    /// Decodes the original only when `gate` opens, and the preview of the core at once or never.
+    private func slowDecoder(
+        _ original: FakePicture, preview: FakePicture?, gate: DispatchSemaphore
+    ) -> DecodePicture {
+        { data, _ in
+            guard data == Data([1]) else { return preview }
+            _ = gate.wait(timeout: .now() + 10)
+            return original
+        }
+    }
+
+    @Test(arguments: [photo, video], [true, false])
+    func pictureLandsWhenTheFileIsReadyFirst(pick: MediaPick, hasPreview: Bool) async {
+        let (original, small) = (FakePicture(), FakePicture())
+        let gate = DispatchSemaphore(value: 0)
+        let model = await opened(
+            backend,
+            decode: slowDecoder(original, preview: hasPreview ? small : nil, gate: gate))
+        await model.attach([pick]).value
+        #expect(model.attachments.first?.file != nil, "Ready before its picture")
+        #expect(model.attachments.first?.picture !== original)
+        gate.signal()
+        #expect(await model.settle { model.attachments.first?.picture === original })
+        #expect(model.attachments.first?.preview != nil)
+    }
+
+    @Test func pictureFollowsAReadyFileIntoItsMessage() async {
+        let original = FakePicture()
+        let gate = DispatchSemaphore(value: 0)
+        let model = await opened(
+            backend, decode: slowDecoder(original, preview: nil, gate: gate))
+        await model.attach([photo]).value
+        let hold = await backend.hold(.send("", "@1", nil))
+        model.submit("")
+        await hold.reached()
+        #expect(model.outgoing.count == 1 && model.outgoing.first?.picture == nil)
+        gate.signal()
+        #expect(await model.settle { model.outgoing.first?.picture === original })
+        hold.release()
+        await model.drainOutgoing()
     }
 
     @Test func viewerShowsTheTappedOneAndClosesOnlyWithIt() async throws {

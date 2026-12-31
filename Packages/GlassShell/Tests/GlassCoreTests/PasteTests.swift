@@ -313,6 +313,34 @@ private let json = PasteType(
         #expect(await backend.stagedURLs.isEmpty)
     }
 
+    /// `isSent` leaves with the choice at the time of the paste, and the composer has the next one.
+    @Test(arguments: [false, true])
+    func longReadTakesTheSizeOfItsMessage(isSent: Bool) async {
+        let model = await opened()
+        await model.attachPhoto { Data([1]) }
+        if isSent { await model.setFullSize(true)?.value }
+        let hold = Hold()
+        let reading = Task<PastedContent, any Error> {
+            await hold.pass()
+            return .photo(Data([1]))
+        }
+        let paste = Task {
+            await model.attachPaste(.photo, reading) { _, _ in throw ChatFailure.unreadableFile }
+        }
+        await hold.reached()
+        #expect(await model.settle { model.attachments.count == 2 })
+        if isSent { model.submit("") } else { await model.setFullSize(true)?.value }
+        hold.release()
+        await paste.value
+        if isSent {
+            await model.drainOutgoing()
+            #expect(await backend.sentFiles == ["HD.jpg", "HD.jpg"])
+        } else {
+            #expect(model.attachments.compactMap(\.file?.name) == ["HD.jpg", "HD.jpg"])
+            #expect(model.isFullSize)
+        }
+    }
+
     @Test func messageSentWhileReadingTakesItAlong() async {
         let model = await opened()
         let hold = Hold()
@@ -358,4 +386,39 @@ private actor Shelf {
         endless.cancel()
         await #expect(throws: CancellationError.self) { try await endless.value }
     }
+}
+
+@Suite struct ChunkWriterTests {
+    private func emptyFile() throws -> URL {
+        let file = URL.temporaryDirectory.appending(path: "chunks-\(UUID().uuidString)")
+        try Data().write(to: file)
+        return file
+    }
+
+    @Test func piecesArriveInOrderAndLateOnesAreIgnored() throws {
+        let file = try emptyFile()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let writer = try ChunkWriter(to: file)
+        #expect(writer.append(Data([1, 2])) && writer.append(Data([3])))
+        try writer.finish()
+        #expect(!writer.append(Data([4])))
+        writer.close()
+        #expect(try Data(contentsOf: file) == Data([1, 2, 3]))
+    }
+
+    @Test func fileHasToBeThere() {
+        #expect(throws: (any Error).self) {
+            try ChunkWriter(to: URL(filePath: "/tmp/none/\(UUID().uuidString)"))
+        }
+    }
+
+    #if os(Linux)
+        @Test func fullDiskIsReportedAtTheEnd() throws {
+            let writer = try ChunkWriter(to: URL(filePath: "/dev/full"))
+            #expect(!writer.append(Data([1])))
+            #expect(throws: (any Error).self) { try writer.finish() }
+            writer.close()
+            #expect(throws: (any Error).self) { try writer.finish() }
+        }
+    #endif
 }

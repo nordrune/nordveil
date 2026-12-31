@@ -150,7 +150,7 @@
             }
         }
 
-        private func grid(_ items: [LibraryItem]) -> some View {
+        private func grid(_ items: [RecentItem]) -> some View {
             let column = GridItem(.flexible(), spacing: Self.spacing)
             let pixels = (layout.side(width: width, spacing: Self.spacing) * displayScale)
                 .rounded(.up)
@@ -250,7 +250,7 @@
 
     private struct RecentTile: View {
         let recents: RecentMedia
-        let item: LibraryItem
+        let item: RecentItem
         let room: Int
         let pixels: CGFloat
         @State private var picture: ImagePicture?
