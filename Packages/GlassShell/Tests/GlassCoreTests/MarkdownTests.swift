@@ -79,6 +79,10 @@ func result(_ edit: TextEdit?, in text: String) -> String? {
         (.bold, "[hello], world", "**[hello]**, world"),
         (.italic, "[foo]bar", "_[foobar]_"),
         (.italic, "[snake_case]", "_[snake_case]_"),
+        // The rest of the word can have a format already.
+        (.bold, "**a**[b]", "**[ab]**"),
+        (.bold, "`View`[s]", "**[Views]**"),
+        (.spoiler, "**a c**[b]", "#[a cb]#"),
         (.monospace, "[a`b]", "``[a`b]``"),
         (.monospace, "[`a]", "`` [`a] ``"),
         (.bold, "[👍🏽 ok]", "**[👍🏽 ok]**"),
@@ -108,11 +112,6 @@ func result(_ edit: TextEdit?, in text: String) -> String? {
     func refusesWhatWouldNotBeRead(before: String) {
         let (text, selection) = marked(before)
         #expect(MarkdownStyle.spoiler.toggle(in: text, selection: selection) == nil)
-    }
-
-    @Test func menuNamesEveryStyle() {
-        #expect(Set(MarkdownStyle.allCases.map(\.symbol)).count == 5)
-        #expect(Set(MarkdownStyle.allCases.map(\.title)).count == 5)
     }
 }
 

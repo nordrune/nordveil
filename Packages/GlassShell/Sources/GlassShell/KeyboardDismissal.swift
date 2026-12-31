@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #if canImport(SwiftUI)
+    import GlassCore
     import SwiftUI
 
     #if os(iOS)
@@ -15,11 +16,12 @@
     }
 
     extension View {
-        /// A tap anywhere in this view puts the keyboard away. Whatever was tapped still gets the tap.
+        /// A tap anywhere in this view puts the keyboard away, unless it gave the keyboard to the
+        /// composer. Whatever was tapped still gets the tap.
         @ViewBuilder
-        func tapHidesKeyboard() -> some View {
+        func tapHidesKeyboard(_ model: ShellModel) -> some View {
             #if os(iOS)
-                gesture(KeyboardTap())
+                gesture(KeyboardTap(model: model))
             #else
                 self
             #endif
@@ -30,8 +32,10 @@
         /// A `TapGesture` would compete with the links and buttons in the messages. This one only
         /// watches, so it never takes a touch from them.
         private struct KeyboardTap: UIGestureRecognizerRepresentable {
+            let model: ShellModel
+
             func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
-                Coordinator()
+                Coordinator(model)
             }
 
             func makeUIGestureRecognizer(context: Context) -> UITapGestureRecognizer {
@@ -45,10 +49,20 @@
             func handleUIGestureRecognizerAction(
                 _ tap: UITapGestureRecognizer, context: Context
             ) {
-                if tap.state == .ended { hideKeyboard() }
+                guard tap.state == .ended else { return }
+                let claims = context.coordinator.claimsAtTouch
+                // The link under the finger can get the same tap after this.
+                DispatchQueue.main.async {
+                    if model.replyFocusClaims == claims { hideKeyboard() }
+                }
             }
 
             final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+                private let model: ShellModel
+                private(set) var claimsAtTouch = 0
+
+                init(_ model: ShellModel) { self.model = model }
+
                 func gestureRecognizer(
                     _ recognizer: UIGestureRecognizer,
                     shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
@@ -58,6 +72,7 @@
                 func gestureRecognizer(
                     _ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch
                 ) -> Bool {
+                    claimsAtTouch = model.replyFocusClaims
                     var view = touch.view
                     while let current = view {
                         if current is UIControl { return false }

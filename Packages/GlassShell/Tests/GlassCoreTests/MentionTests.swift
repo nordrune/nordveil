@@ -34,7 +34,7 @@ private func query(_ before: String, chosen: Mentions.Names = [:]) -> (String, N
         // The rest of the name goes with it, but not what follows.
         ("hi @bo|b, you", "bo", 3, 4), ("hi @|there", "", 3, 1),
         ("@'mary a|", "mary a", 0, 8), ("@'mary| ann' hi", "mary", 0, 11),
-        ("hi @mary a|", "mary a", 3, 7),
+        ("hi @mary a|", "mary a", 3, 7), ("hi @mary a|nn, you", "mary a", 3, 9),
     ])
     func followsTheCaret(before: String, text: String, start: Int, length: Int) {
         let found = query(before)
@@ -52,6 +52,7 @@ private func query(_ before: String, chosen: Mentions.Names = [:]) -> (String, N
         #expect(query("hi @bob| there", chosen: ["bob": 2]) == nil)
         #expect(query("hi @'Mary Ann|' there", chosen: ["Mary Ann": 1]) == nil)
         #expect(query("hi @bobb|", chosen: ["bob": 2])?.0 == "bobb")
+        #expect(query("hi @mary a|", chosen: ["mary": 9])?.0 == "mary a")
     }
 
     @Test func membersAreRankedWithoutOurselves() {
@@ -228,6 +229,33 @@ private func query(_ before: String, chosen: Mentions.Names = [:]) -> (String, N
         model.beginEditing(mine)
         model.editTarget = nil
         #expect(model.editMentions.isEmpty && model.drafts[group.id] == "waiting")
+    }
+
+    @Test func editCanOnlyAddAMember() async throws {
+        var mine = message(5, "hi @bob", outgoing: true)
+        mine.isEditable = true
+        let model = await opened([mine])
+        model.beginEditing(mine)
+        #expect(await model.send("hi @bob"))
+        #expect(await backend.sentMentions.isEmpty, "Nothing was changed")
+        model.beginEditing(mine)
+        model.editMentions = ["bob": 2]
+        #expect(await model.send("hi @bob"))
+        #expect(await backend.sentMentions == [["bob": 2]])
+    }
+
+    @Test func purgeDoesNotLeaveReadingMembersStuck() async {
+        let stale = await backend.hold(.change("members"))
+        await backend.set(conversations: [group])
+        await backend.set(members: crew)
+        let model = ShellModel(backend: backend)
+        await model.send(.phase(.active, at: now))?.value
+        model.select(group.id)
+        await stale.reached()
+        model.send(.phase(.background, at: now))
+        await model.send(.phase(.active, at: now))?.value
+        #expect(await model.settle { !model.threadMembers.isEmpty })
+        stale.release()
     }
 
     @Test func savedDraftOfAnOlderVersionStillOpens() throws {

@@ -208,4 +208,18 @@ private func received(
         ])
         #expect(try read().hasCommands)
     }
+
+    @Test func contactWithCommandsIsKnown() throws {
+        let json = try JSONDecoder().decode(JSONValue.self, from: Fixture.setting("/_info @"))
+        var contact = try #require(json["result"]?["contactInfo"]?["contact"])
+        func read() throws -> Conversation {
+            try JSONDecoder().decode(WireContact.self, from: JSONEncoder().encode(contact))
+                .conversation
+        }
+        #expect(try !read().hasCommands)
+        contact["mergedPreferences"]?["commands"] = .array([
+            .object(["type": .string("command")])
+        ])
+        #expect(try read().hasCommands)
+    }
 }

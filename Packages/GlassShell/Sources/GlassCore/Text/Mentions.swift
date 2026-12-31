@@ -36,9 +36,11 @@ public enum Mentions {
         guard let start else { return nil }
         let typed = String(decoding: units[start + 1..<caret], as: UTF16.self)
         let token = token(at: start, in: units)
-        guard chosen[token.name] == nil else { return nil }
+        guard chosen[caret <= token.end ? token.name : typed] == nil else { return nil }
 
         var query = typed
+        // An `@` before a word that is already there leaves that word alone.
+        var end = typed.isEmpty ? caret : max(caret, token.end)
         if typed.hasPrefix("'") {
             query.removeFirst()
             guard !query.contains("'") else { return nil }
@@ -46,9 +48,10 @@ public enum Mentions {
             guard typed.unicodeScalars.last?.isSpace == false,
                 names.contains(where: { matches($0, typed)?.isStart == true })
             else { return nil }
+            end += String(decoding: units[caret...], as: UTF16.self).unicodeScalars
+                .prefix { !$0.isSpace && !$0.isPunctuation }
+                .reduce(0) { $0 + UTF16.width($1) }
         }
-        // An `@` before a word that is already there leaves that word alone.
-        let end = typed.isEmpty ? caret : max(caret, token.end)
         return MentionQuery(text: query, range: NSRange(start..<end))
     }
 

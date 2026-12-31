@@ -187,7 +187,11 @@ public final class ShellModel {
     }
     /// The user has just chosen what to answer, and the composer has not taken the keyboard yet. A reply
     /// that comes back with a draft leaves it alone.
-    public var wantsReplyFocus = false
+    public var wantsReplyFocus = false {
+        didSet { if wantsReplyFocus { replyFocusClaims += 1 } }
+    }
+    /// Still tells of a claim after the composer has taken the keyboard.
+    @ObservationIgnored public private(set) var replyFocusClaims = 0
     /// The reply of a draft, until the core has given its message back.
     @ObservationIgnored var awaitedReply: Message.ID?
     /// The message the composer replaces.
@@ -314,7 +318,7 @@ public final class ShellModel {
     let forgetDevice: @MainActor () -> Void
     private let waitForCore: @MainActor () async -> Void
     /// Changes with a purge and with the active profile. Outdates everything about chats.
-    private var contentGeneration = 0
+    private(set) var contentGeneration = 0
     /// Changes when the sheet does. Outdates what the sheet was reading, but not a change it made.
     private(set) var sheetGeneration = 0
     /// Changes when nobody waits for a recording any more.
@@ -462,6 +466,7 @@ public final class ShellModel {
         backlog = nil
         mustReadAgain = false
         isMarkingRead = false
+        isReadingMembers = false
         conversations = []
         draftLines = [:]
         tags = []
@@ -910,11 +915,11 @@ public final class ShellModel {
         let text = privacy.outgoing(text.trimmingCharacters(in: .whitespacesAndNewlines))
         // Only a caption can go away.
         guard !text.isEmpty || message.attachment != nil else { return false }
-        guard text != message.editText else {
+        let mentions = Mentions.used(editMentions, in: text)
+        guard text != message.editText || mentions != message.mentions else {
             editTarget = nil
             return true
         }
-        let mentions = Mentions.used(editMentions, in: text)
         return await perform("Message not changed") {
             let entry = try await self.current {
                 try await self.backend.update(

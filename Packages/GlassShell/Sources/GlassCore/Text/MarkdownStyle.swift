@@ -51,7 +51,7 @@ public enum MarkdownStyle: CaseIterable, Sendable {
 
     /// Whether all of the selection has this format, so `toggle` takes it away.
     public func isOn(in text: String, selection: NSRange) -> Bool {
-        let pieces = Self.pieces(of: Array(text.utf16), text, selection)
+        let pieces = Self.pieces(of: Array(text.utf16), Self.formats(in: text), selection)
         return !pieces.isEmpty && pieces.allSatisfy { $0.style == self }
     }
 
@@ -59,12 +59,13 @@ public enum MarkdownStyle: CaseIterable, Sendable {
     /// format, so that nobody sends a spoiler that hides nothing.
     public func toggle(in text: String, selection: NSRange) -> TextEdit? {
         let units = Array(text.utf16)
-        var pieces = Self.pieces(of: units, text, selection)
+        let formats = Self.formats(in: text)
+        var pieces = Self.pieces(of: units, formats, selection)
         guard !pieces.isEmpty else { return nil }
         let removes = pieces.allSatisfy { $0.style == self }
         if !removes {
             pieces = Self.merged(
-                pieces.map { $0.style == nil ? widened($0, in: units) : $0 }, in: units)
+                pieces.map { $0.style == nil ? widened($0, formats, in: units) : $0 }, in: units)
         }
         let start = pieces[0].range.lowerBound
         let end = pieces[pieces.count - 1].range.upperBound
@@ -125,26 +126,33 @@ public enum MarkdownStyle: CaseIterable, Sendable {
         return first..<last + 1
     }
 
+    private static func formats(in text: String) -> [MarkdownScanner.Span] {
+        MarkdownScanner.spans(in: text).filter {
+            if case .style = $0.kind { true } else { false }
+        }
+    }
+
     private static func pieces(
-        of units: [UInt16], _ text: String, _ selection: NSRange
+        of units: [UInt16], _ formats: [MarkdownScanner.Span], _ selection: NSRange
     ) -> [Piece] {
         guard let selected = Range(selection), !selected.isEmpty, selected.lowerBound >= 0,
             selected.upperBound <= units.count
         else { return [] }
-        let formats = MarkdownScanner.spans(in: text).filter {
-            if case .style = $0.kind { true } else { false }
-        }
         let lines = units[selected].split(separator: newline).map {
             trimmed($0.startIndex..<$0.endIndex, in: units)
         }
         return merged(
-            lines.filter { !$0.isEmpty }.map { line in
-                let touched = formats.filter { $0.outer.overlaps(line) }
-                let start = touched.reduce(line.lowerBound) { min($0, $1.outer.lowerBound) }
-                let end = touched.reduce(line.upperBound) { max($0, $1.outer.upperBound) }
-                let range = start..<end
-                return piece(range, touched, in: units)
-            }, in: units)
+            lines.filter { !$0.isEmpty }.map { piece(covering: $0, formats, in: units) },
+            in: units)
+    }
+
+    private static func piece(
+        covering range: Range<Int>, _ formats: [MarkdownScanner.Span], in units: [UInt16]
+    ) -> Piece {
+        let touched = formats.filter { $0.outer.overlaps(range) }
+        let start = touched.reduce(range.lowerBound) { min($0, $1.outer.lowerBound) }
+        let end = touched.reduce(range.upperBound) { max($0, $1.outer.upperBound) }
+        return piece(start..<end, touched, in: units)
     }
 
     private static func piece(
@@ -178,7 +186,9 @@ public enum MarkdownStyle: CaseIterable, Sendable {
     }
 
     /// The core sees a format only where a word starts, and `_` only where one ends as well.
-    private func widened(_ piece: Piece, in units: [UInt16]) -> Piece {
+    private func widened(
+        _ piece: Piece, _ formats: [MarkdownScanner.Span], in units: [UInt16]
+    ) -> Piece {
         var (start, end) = (piece.range.lowerBound, piece.range.upperBound)
         let isInWord = start > 0 && !Self.isSpace(units[start - 1])
         while start > 0, !Self.isSpace(units[start - 1]) { start -= 1 }
@@ -186,8 +196,9 @@ public enum MarkdownStyle: CaseIterable, Sendable {
             end < units.count && self == .italic
             && Unicode.Scalar(units[end])?.isLetterOrNumber == true
         while isInWord || isCut, end < units.count, !Self.isSpace(units[end]) { end += 1 }
-        return start..<end == piece.range
-            ? piece : Self.piece(start..<end, piece.spans, in: units)
+        guard start..<end != piece.range else { return piece }
+        return widened(
+            Self.piece(covering: start..<end, formats, in: units), formats, in: units)
     }
 
     private func marks(around content: ArraySlice<UInt16>) -> ([UInt16], [UInt16]) {

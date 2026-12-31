@@ -24,11 +24,13 @@ extension ShellModel {
         guard case .group(let id)? = selected?.ref, selected?.canSend == true, !isReadingMembers
         else { return }
         let chat = selection
+        let generation = contentGeneration
         isReadingMembers = true
         await perform(nil) {
             let members = try await self.current { try await self.backend.members(of: id) }
             if self.selection == chat { self.threadMembers = members }
         }
+        guard generation == contentGeneration else { return }
         isReadingMembers = false
         if selection != chat { await loadThreadMembers() }
     }

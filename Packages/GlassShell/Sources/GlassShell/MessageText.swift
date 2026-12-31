@@ -21,21 +21,24 @@
         private static let scheme = "span"
 
         var body: some View {
-            if spans.isEmpty {
-                Text(Links.attributed(text))
-            } else if hasSpoiler {
-                formatted
-                    .accessibilityLabel(spoken)
-                    .accessibilityActions {
-                        Button(uncovered.isEmpty ? "Show hidden text" : "Hide text again") {
-                            uncovered = uncovered.isEmpty ? Set(spans.indices) : []
+            Group {
+                if spans.isEmpty {
+                    Text(Links.attributed(text))
+                } else if hasSpoiler {
+                    formatted
+                        .accessibilityLabel(spoken)
+                        .accessibilityActions {
+                            Button(uncovered.isEmpty ? "Show hidden text" : "Hide text again") {
+                                uncovered = uncovered.isEmpty ? spoilers : []
+                            }
                         }
-                    }
-                    .sensoryFeedback(.selection, trigger: uncovered)
-                    .onChange(of: spans) { uncovered = [] }
-            } else {
-                formatted
+                        .sensoryFeedback(.selection, trigger: uncovered)
+                } else {
+                    formatted
+                }
             }
+            // A group gives this to each branch, and a new branch sees no change.
+            .onChange(of: spans, initial: true) { uncovered = [] }
         }
 
         private var formatted: some View {
@@ -43,6 +46,10 @@
                 spans.indices.reduce(into: AttributedString()) { $0 += piece(spans[$1], at: $1) }
             )
             .environment(\.openURL, OpenURLAction(handler: open))
+        }
+
+        private var spoilers: Set<Int> {
+            Set(spans.indices.filter { spans[$0].format == .spoiler })
         }
 
         private var hasSpoiler: Bool { spans.contains { $0.format == .spoiler } }

@@ -174,7 +174,8 @@ struct WireContact: Decodable {
             canSendVoice: allows(.voice), canCall: allows(.calls),
             canResumeCalls: (connection?.peerVersion ?? 0) >= Self.callResumeVersion,
             image: ProfileImage(profile.image), tags: try fields.optional("chatTags") ?? [],
-            isVerified: connection?.isVerified ?? false, hasCommands: profile.peerType == "bot")
+            isVerified: connection?.isVerified ?? false,
+            hasCommands: profile.peerType == "bot" || merged?.hasCommands == true)
     }
 }
 
@@ -282,13 +283,14 @@ struct WireGroup: Decodable {
             canSendFiles: preferences.allows(.files, for: access.role),
             canSendVoice: preferences.allows(.voice, for: access.role),
             image: ProfileImage(profile.image), tags: try fields.optional("chatTags") ?? [],
-            hasCommands: Self.hasCommands(record))
+            hasCommands: record["groupPreferences"]?.hasCommands == true)
     }
+}
 
-    private static func hasCommands(_ profile: JSONValue) -> Bool {
-        guard case .array(let commands)? = profile["groupPreferences"]?["commands"] else {
-            return false
-        }
+extension JSONValue {
+    /// For the preferences of a contact or a group.
+    fileprivate var hasCommands: Bool {
+        guard case .array(let commands)? = self["commands"] else { return false }
         return !commands.isEmpty
     }
 }
