@@ -112,11 +112,13 @@
             atMost limit: Int
         ) throws -> CleanImage {
             var decoded: (pixels: Int, image: CGImage)?
-            let fit = try ImageRule.firstFit(attempts) { attempt -> CleanImage? in
+            let fit = try ImageRule.firstFit(ImageRule.bounded(attempts, to: header.side)) {
+                attempt -> CleanImage? in
                 try Task.checkCancellation()
-                let pixels = min(header.side ?? attempt.pixels, attempt.pixels)
-                if decoded?.pixels != pixels {
-                    decoded = ImagePicture.thumbnail(source, pixels: pixels).map { (pixels, $0) }
+                if decoded?.pixels != attempt.pixels {
+                    decoded = ImagePicture.thumbnail(source, pixels: attempt.pixels).map {
+                        (attempt.pixels, $0)
+                    }
                 }
                 guard let image = decoded?.image else { throw ChatFailure.unreadableFile }
                 let data = try PhotoReader.encoded(

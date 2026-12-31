@@ -203,7 +203,7 @@ public enum SystemVoice {
 
         /// False when there is nothing to go on with.
         private func moveOn() -> Bool {
-            guard recorded == nil, let next = following,
+            guard recorded == nil, elapsed >= Double(limit) - 1, let next = following,
                 next.isRecording || next.record(forDuration: TimeInterval(limit))
             else { return false }
             let seconds = elapsed

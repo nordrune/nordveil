@@ -44,7 +44,7 @@ extension ShellModel {
         RecorderEvents(
             nextFile: { [weak self] in await self?.reserveNextPart() },
             movedOn: { [weak self] in self?.beginNextPart(after: $0) },
-            ended: { [weak self] in Task { await self?.finishRecording() } })
+            ended: { [weak self] in self?.recordingDidEnd() })
     }
 
     /// Counts from one.
@@ -122,19 +122,41 @@ extension ShellModel {
         if let sound = stopRecorder() { await keep(sound) }
     }
 
-    func keep(_ sound: (file: URL, seconds: Double)) async {
-        if sound.seconds >= Double(VoiceRecording.limit - 1) {
+    private func recordingDidEnd() {
+        guard let sound = stopRecorder() else { return }
+        keepInBackground(sound, didEndAtLimit: sound.seconds >= Double(VoiceRecording.limit - 1))
+    }
+
+    func keepInBackground(_ sound: (file: URL, seconds: Double), didEndAtLimit: Bool = false) {
+        let (job, discardedFile) = startKeeping(sound, didEndAtLimit: didEndAtLimit)
+        Task {
+            if let discardedFile { await backend.removeCapture(discardedFile) }
+            if let job { await follow(job) }
+        }
+    }
+
+    func keep(_ sound: (file: URL, seconds: Double), didEndAtLimit: Bool = false) async {
+        let (job, discardedFile) = startKeeping(sound, didEndAtLimit: didEndAtLimit)
+        if let discardedFile { await backend.removeCapture(discardedFile) }
+        if let job { await follow(job) }
+    }
+
+    private func startKeeping(
+        _ sound: (file: URL, seconds: Double), didEndAtLimit: Bool
+    ) -> (job: StagingJob?, discardedFile: URL?) {
+        if didEndAtLimit {
             alert = ShellAlert(
                 title: "The recording has ended",
                 message: "It cannot get any longer. All of it waits in the chat until you send it.")
         }
         guard let job = voiceJob(sound) else {
-            let last = takeUpLastPart()
-            await backend.removeCapture(sound.file)
-            if let last { await follow(last) }
-            return
+            return (takeUpLastPart(), sound.file)
         }
-        await stage(job, isVoice: true)
+        attachmentGeneration += 1
+        editTarget = nil
+        photoSource = nil
+        staging = job
+        return (job, nil)
     }
 
     /// Nil when nothing is being recorded yet.

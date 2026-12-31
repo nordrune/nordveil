@@ -76,5 +76,7 @@ private func source(
             }
         }
         #expect(throws: ChatFailure.unreadableFile) { try VideoPlan(source(0, 0)) }
+        #expect(throws: ChatFailure.unreadableFile) { try VideoPlan(source(.infinity, 720)) }
+        #expect(throws: ChatFailure.unreadableFile) { try VideoPlan(source(1_280, .infinity)) }
     }
 }

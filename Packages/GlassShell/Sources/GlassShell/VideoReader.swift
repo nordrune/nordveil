@@ -85,8 +85,7 @@
                     kCVPixelBufferPixelFormatTypeKey as String:
                         kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
                 ])
-            pictures.videoComposition = try await composition(
-                of: asset, video, upright, plan, duration)
+            pictures.videoComposition = composition(of: video, upright, plan, duration)
 
             let reader = try AVAssetReader(asset: asset)
             let range = span(of: shown, in: duration)
@@ -145,31 +144,36 @@
         /// The microphone and the camera start and stop a moment apart. The picture decides, so a
         /// video never begins or ends in black.
         private static func span(of shown: CMTimeRange, in duration: CMTime) -> CMTimeRange {
+            guard duration.isValid, duration > .zero else {
+                return CMTimeRange(start: .zero, duration: .zero)
+            }
+            guard shown.isValid, !shown.isEmpty else {
+                return CMTimeRange(start: .zero, duration: duration)
+            }
             let moment = CMTime(value: 1, timescale: 2)
-            let isEarly = shown.start > .zero && shown.start < moment
-            let isLate = shown.end < duration && duration - shown.end < moment
-            return CMTimeRange(
-                start: isEarly ? shown.start : .zero, end: isLate ? shown.end : duration)
+            let start = shown.start > .zero && shown.start < moment ? shown.start : .zero
+            let end = shown.end < duration && duration - shown.end < moment ? shown.end : duration
+            guard start < end else { return CMTimeRange(start: .zero, duration: duration) }
+            return CMTimeRange(start: start, end: end)
         }
 
         private static func composition(
-            of asset: AVURLAsset, _ video: AVAssetTrack, _ upright: CGAffineTransform,
+            of video: AVAssetTrack, _ upright: CGAffineTransform,
             _ plan: VideoPlan, _ duration: CMTime
-        ) async throws -> AVVideoComposition {
+        ) -> AVVideoComposition {
             var layer = AVVideoCompositionLayerInstruction.Configuration(assetTrack: video)
             layer.setTransform(upright, at: .zero)
             let whole = AVVideoCompositionInstruction.Configuration(
                 layerInstructions: [AVVideoCompositionLayerInstruction(configuration: layer)],
                 timeRange: CMTimeRange(start: .zero, duration: duration))
-            var scene = try await AVVideoComposition.Configuration(for: asset)
-            scene.instructions = [AVVideoCompositionInstruction(configuration: whole)]
-            scene.renderSize = CGSize(width: plan.width, height: plan.height)
-            // The timing of the track would go before the frame rate.
-            scene.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid
-            scene.frameDuration = CMTime(value: 1, timescale: CMTimeScale(plan.frameRate))
-            scene.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
-            scene.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
-            scene.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+            let scene = AVVideoComposition.Configuration(
+                colorPrimaries: AVVideoColorPrimaries_ITU_R_709_2,
+                colorTransferFunction: AVVideoTransferFunction_ITU_R_709_2,
+                colorYCbCrMatrix: AVVideoYCbCrMatrix_ITU_R_709_2,
+                frameDuration: CMTime(value: 1, timescale: CMTimeScale(plan.frameRate)),
+                instructions: [AVVideoCompositionInstruction(configuration: whole)],
+                renderSize: CGSize(width: plan.width, height: plan.height),
+                sourceTrackIDForFrameTiming: kCMPersistentTrackID_Invalid)
             return AVVideoComposition(configuration: scene)
         }
 

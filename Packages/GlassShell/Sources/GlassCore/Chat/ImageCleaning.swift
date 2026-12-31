@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import Foundation
 
-public enum ImageFormat: Sendable {
+public enum ImageFormat: Hashable, Sendable {
     case jpeg
     case png
 }
@@ -40,7 +40,7 @@ public enum ImageRule {
     /// 256 KiB on the file servers, and every app fetches it without asking.
     public static let standardBytes = 261_120
 
-    public struct Attempt: Equatable, Sendable {
+    public struct Attempt: Hashable, Sendable {
         public let format: ImageFormat
         /// From 0 to 1, only for JPEG.
         public let quality: Double?
@@ -101,6 +101,18 @@ public enum ImageRule {
 
     /// Percent.
     private static let fair = 66
+
+    /// Clamps every attempt to `side` when known and drops duplicates while keeping order.
+    public static func bounded(_ attempts: [Attempt], to side: Int?) -> [Attempt] {
+        guard let side, side > 0 else { return attempts }
+        var seen: Set<Attempt> = []
+        return attempts.compactMap { attempt in
+            let clamped = Attempt(
+                format: attempt.format, quality: attempt.quality,
+                pixels: min(side, attempt.pixels))
+            return seen.insert(clamped).inserted ? clamped : nil
+        }
+    }
 
     /// The first attempt that `make` has a result for. Fewer calls than one for each, because a lower
     /// quality of the same size always takes fewer bytes.

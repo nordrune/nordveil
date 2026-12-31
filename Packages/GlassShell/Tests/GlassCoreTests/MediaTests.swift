@@ -424,11 +424,30 @@ private func opened(
 
     @Test func callInTheAppKeepsWhatWasSaid() async {
         let model = await inThirdPart()
+        voice.seconds = 299.5
         model.makeRoomForCall()
-        #expect(model.recording == nil && voice.log.last == "finish", "Off before the call begins")
+        #expect(model.recording == nil && model.isStaging && voice.log.last == "finish")
+        #expect(model.alert == nil)
         #expect(await model.settle { model.attachment != nil })
         #expect(model.voiceParts.count == 2)
         #expect(await sends().isEmpty)
+    }
+
+    @Test func manualStopNearTheLimitDoesNotAlert() async {
+        let model = await opened(backend, voice)
+        await model.startRecording()
+        voice.seconds = 299.5
+        await model.finishRecording()
+        #expect(model.attachment?.kind == .voice(seconds: 300) && model.alert == nil)
+    }
+
+    @Test func discardingOrSwitchingRightAfterCallDropsTheRecording() async {
+        let model = await inThirdPart()
+        model.makeRoomForCall()
+        #expect(model.isStaging)
+        model.select("@2")
+        #expect(await model.settle { !model.isStaging })
+        #expect(model.attachment == nil && model.voiceParts.isEmpty)
     }
 
     @Test func forgottenDraftDeletesAllParts() async {

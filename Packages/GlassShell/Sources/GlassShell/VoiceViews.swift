@@ -152,7 +152,7 @@
                     bar(clock)
                         .sensoryFeedback(.warning, trigger: clock.stage) { $1 != .running }
                 }
-                .sensoryFeedback(.success, trigger: model.recordingPart)
+                .sensoryFeedback(.success, trigger: model.recordingPart) { $1 > $0 }
             } else {
                 bar(nil)
             }

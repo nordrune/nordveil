@@ -99,6 +99,15 @@ private func opened(_ backend: FakeBackend, _ images: FakeImages = FakeImages())
         #expect(ImageRule.firstFit([]) { _ in 1 } == nil)
     }
 
+    @Test func boundedDeduplicatesClampedSizes() {
+        let attempts = ImageRule.standardAttempts(isPNG: true, hasAlpha: false, bytes: 100_000)
+        let bounded = ImageRule.bounded(attempts, to: 1_200)
+        #expect(bounded.allSatisfy { $0.pixels <= 1_200 })
+        #expect(Set(bounded).count == bounded.count)
+        let jpeg1200 = bounded.filter { $0.format == .jpeg && $0.pixels == 1_200 }
+        #expect(jpeg1200.count == 13)
+    }
+
     @Test(arguments: [100_000, 3_000_000])
     func transparencyStays(bytes: Int) {
         let clear = ImageRule.standardAttempts(isPNG: true, hasAlpha: true, bytes: bytes)

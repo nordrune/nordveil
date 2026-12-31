@@ -73,7 +73,8 @@ public struct VideoPlan: Equatable, Sendable {
 
     /// Throws for a video that would not fit into `limit` bytes in any size.
     public init(_ source: VideoSource, limit: Int64 = MessageFile.sizeLimit) throws {
-        guard source.width >= 1, source.height >= 1, source.seconds > 0, source.seconds.isFinite
+        guard source.width.isFinite, source.height.isFinite, source.width >= 1, source.height >= 1,
+            source.seconds > 0, source.seconds.isFinite
         else { throw ChatFailure.unreadableFile }
         sound = source.sound.map(Self.sound)
         frameRate = Self.frameRate(source.frameRate)

@@ -16,7 +16,7 @@ extension ShellModel {
     func makeRoomForCall() {
         // Off at once, and what was said stays, like when the phone rings.
         if let sound = stopRecorder() {
-            Task { await keep(sound) }
+            keepInBackground(sound)
         } else {
             cancelRecording()
         }
