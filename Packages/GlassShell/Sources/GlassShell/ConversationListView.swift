@@ -802,11 +802,9 @@
 
         var body: some View {
             Text(title)
-                .padding(.horizontal, Space.lg)
                 .padding(.vertical, Space.sm)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.canvas)
-                .listRowInsets(EdgeInsets())
+                .listRowBackground(Rectangle().fill(.canvas))
         }
     }
 
