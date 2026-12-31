@@ -6,6 +6,7 @@
     enum Symbols {
         static let incognito = "theatermasks"
         static let channel = "megaphone.fill"
+        static let group = "person.2.fill"
     }
 
     /// Which name the other side gets, chosen before anything is sent.

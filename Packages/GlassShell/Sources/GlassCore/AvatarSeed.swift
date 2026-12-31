@@ -59,3 +59,46 @@ public struct AvatarSeed: Hashable, Sendable {
         return rows.map { $0 + $0.reversed() }
     }
 }
+
+extension AvatarSeed {
+    /// The core's own address of a chat stays when its name changes.
+    public init(_ ref: ConversationRef) { self.init(ref.id) }
+
+    /// A contact in a call looks the same as in the list.
+    public init(_ peer: CallPeer) { self.init(.contact(peer.contactID)) }
+
+    public init(_ profile: ChatProfile) { self.init("profile \(profile.userID)") }
+
+    /// The random ID of a member is the same on every message of theirs.
+    public init(memberID: String?, name: String) { self.init(memberID ?? name) }
+}
+
+/// What a chat shows in the place of a photo.
+public enum AvatarStandIn: Equatable, Sendable {
+    /// A link or the notes, which are nobody.
+    case symbol(String)
+    /// Drawn from the seed in the style the user chose.
+    case drawing(AvatarSeed)
+
+    /// First letters of the first two words.
+    public static func initials(of name: String) -> String {
+        name.split(whereSeparator: \.isWhitespace).prefix(2).compactMap(\.first)
+            .map(String.init).joined().uppercased()
+    }
+}
+
+extension Conversation {
+    public var avatarStandIn: AvatarStandIn {
+        switch ref {
+        case .pending: .symbol("link")
+        case .notes: .symbol("note.text")
+        case .contact, .group, .request: .drawing(AvatarSeed(ref))
+        }
+    }
+
+    /// Unread messages where only a small mark fits.
+    public var unreadMark: String? {
+        guard unread > 0 else { return nil }
+        return unread > 99 ? "99+" : String(unread)
+    }
+}

@@ -193,3 +193,51 @@ extension Sequence {
         #expect(shown([from(1, nil), from(2, nil)]) == [true, false])
     }
 }
+
+@Suite struct AvatarStandInTests {
+    @Test func everyContactAndGroupHasADrawingOfItsOwn() {
+        let refs = (1...200).flatMap {
+            [ConversationRef.contact($0), .group($0), .request($0)]
+        }
+        let seeds = refs.map { AvatarSeed($0) }
+        #expect(Set(seeds).count == refs.count)
+        #expect(Set(seeds.prefix(60).map { $0.pick(0, of: 10) }).count == 10, "Every colour")
+    }
+
+    @Test(arguments: [ConversationRef.contact(4), .group(4), .request(4)])
+    func aNewNameKeepsTheDrawing(ref: ConversationRef) {
+        let before = Conversation(ref: ref, name: "Crew")
+        let after = Conversation(ref: ref, name: "Old crew")
+        #expect(before.avatarStandIn == .drawing(AvatarSeed(ref)))
+        #expect(before.avatarStandIn == after.avatarStandIn)
+    }
+
+    @Test func linksAndNotesKeepTheirSymbols() {
+        #expect(Conversation(ref: .pending(1), name: "").avatarStandIn == .symbol("link"))
+        #expect(Conversation(ref: .notes(1), name: "").avatarStandIn == .symbol("note.text"))
+    }
+
+    @Test func aCallLooksLikeItsContact() throws {
+        let peer = try #require(Conversation(ref: .contact(7), name: "Ann").callPeer)
+        #expect(AvatarSeed(peer) == AvatarSeed(.contact(7)))
+    }
+
+    @Test func membersGoByTheirRandomID() {
+        #expect(
+            AvatarSeed(memberID: "abc", name: "Bo") == AvatarSeed(memberID: "abc", name: "Bob"))
+        #expect(AvatarSeed(memberID: "abc", name: "Bo") != AvatarSeed(memberID: "abd", name: "Bo"))
+        #expect(AvatarSeed(memberID: nil, name: "Bo") == AvatarSeed("Bo"))
+    }
+
+    @Test(arguments: [
+        ("Ann", "A"), ("ann lee moss", "AL"), ("  Book\nclub ", "BC"), ("", ""),
+    ])
+    func initialsComeFromTwoWords(name: String, initials: String) {
+        #expect(AvatarStandIn.initials(of: name) == initials)
+    }
+
+    @Test(arguments: [(0, nil), (1, "1"), (99, "99"), (100, "99+")] as [(Int, String?)])
+    func unreadMarkStaysShort(unread: Int, mark: String?) {
+        #expect(Conversation(ref: .contact(1), name: "Ann", unread: unread).unreadMark == mark)
+    }
+}

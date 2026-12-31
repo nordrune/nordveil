@@ -317,58 +317,79 @@
         }
     }
 
-    /// A round picture. Without one, first letters or a symbol on a quiet disc.
+    /// A round picture. Without one, the drawing that the user chose or a symbol.
     struct Avatar: View {
         let model: ShellModel
         let name: String
         let image: ProfileImage?
-        var symbol: String?
+        let standIn: AvatarStandIn
+        /// Tells a group from a person where a drawing could be either.
+        var mark: String?
         var size = Space.control
 
         var body: some View {
-            Circle()
-                .fill(.quaternary)
-                .overlay {
-                    if let image, let picture = model.avatar(for: image) {
-                        PictureImage(picture: picture).scaledToFill()
-                    } else if let symbol {
-                        Image(systemName: symbol).font(.system(size: size * Self.letters))
-                    } else {
-                        Text(initials)
-                            .font(.system(size: size * Self.letters, weight: .semibold))
+            Group {
+                if let image, let picture = model.avatar(for: image) {
+                    Color.clear.overlay { PictureImage(picture: picture).scaledToFill() }
+                } else {
+                    switch standIn {
+                    case .symbol(let symbol):
+                        Image(systemName: symbol)
+                            .font(.system(size: size * GeneratedAvatar.letters))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(.quaternary)
+                    case .drawing(let seed):
+                        // Letters while a photo loads, so no face appears for a moment.
+                        GeneratedAvatar(
+                            style: image == nil ? model.appearance.fallback : .initials,
+                            seed: seed, name: name, size: size)
                     }
                 }
-                .clipShape(.circle)
-                .frame(width: size, height: size)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-                .privacySensitive()
-                .task(id: image) {
-                    if let image { await model.loadAvatar(image) }
-                }
-        }
-
-        /// Height of the letters as a part of the circle, which does not grow with the text size.
-        private static let letters = 0.4
-
-        private var initials: String {
-            name.split(separator: " ").prefix(2).compactMap(\.first)
-                .map(String.init).joined().uppercased()
+            }
+            .frame(width: size, height: size)
+            .clipShape(.circle)
+            .overlay(alignment: .bottomTrailing) {
+                if image == nil, let mark, size >= Space.control { AvatarMark(symbol: mark) }
+            }
+            .accessibilityHidden(true)
+            .privacySensitive()
+            .task(id: image) {
+                if let image { await model.loadAvatar(image) }
+            }
         }
     }
 
     extension Avatar {
         init(model: ShellModel, conversation: Conversation, size: CGFloat = Space.control) {
-            let symbol: String? =
-                switch conversation.ref {
-                case .group: conversation.isChannel ? Symbols.channel : "person.2.fill"
-                case .pending: "link"
-                case .notes: "note.text"
-                case .contact, .request: nil
-                }
+            var mark: String?
+            if case .group = conversation.ref {
+                mark = conversation.isChannel ? Symbols.channel : Symbols.group
+            }
             self.init(
-                model: model, name: conversation.name, image: conversation.image, symbol: symbol,
-                size: size)
+                model: model, name: conversation.name, image: conversation.image,
+                standIn: conversation.avatarStandIn, mark: mark, size: size)
+        }
+
+        init(model: ShellModel, peer: CallPeer, size: CGFloat = Space.control) {
+            self.init(
+                model: model, name: peer.name, image: peer.image,
+                standIn: .drawing(AvatarSeed(peer)), size: size)
+        }
+    }
+
+    private struct AvatarMark: View {
+        let symbol: String
+
+        var body: some View {
+            Image(systemName: symbol)
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(.secondary)
+                .padding(Space.xxs)
+                .frame(width: Space.lg, height: Space.lg)
+                .background(.black, in: .circle)
+                .offset(x: Space.xxs, y: Space.xxs)
         }
     }
 
@@ -387,8 +408,8 @@
             Section {
                 HStack(spacing: Space.lg) {
                     Avatar(
-                        model: model, name: name, image: image, symbol: symbol,
-                        size: AvatarSize.info)
+                        model: model, name: name, image: image, standIn: .drawing(seed),
+                        mark: mark, size: AvatarSize.info)
                     VStack(alignment: .leading, spacing: Space.sm) {
                         PhotosPicker(
                             image == nil ? "Choose a picture" : "Change picture", selection: $item,
@@ -437,8 +458,15 @@
             }
         }
 
-        private var symbol: String? {
-            if case .group = subject { "person.2.fill" } else { nil }
+        private var seed: AvatarSeed {
+            switch subject {
+            case .profile: model.profile.map { AvatarSeed($0) } ?? AvatarSeed(name)
+            case .group(let id): AvatarSeed(.group(id))
+            }
+        }
+
+        private var mark: String? {
+            if case .group = subject { Symbols.group } else { nil }
         }
     }
 

@@ -67,7 +67,9 @@
 
         var body: some View {
             HStack(spacing: Space.md) {
-                Avatar(model: model, name: profile.displayName, image: profile.image)
+                Avatar(
+                    model: model, name: profile.displayName, image: profile.image,
+                    standIn: .drawing(AvatarSeed(profile)))
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(profile.displayName).font(.headline)
                     if !detail.isEmpty {

@@ -78,7 +78,7 @@
         private func panel(_ call: IncomingCall, _ calls: CallCenter) -> some View {
             HStack(spacing: Space.md) {
                 if !isAnonymous {
-                    Avatar(model: model, name: call.peer.name, image: call.peer.image)
+                    Avatar(model: model, peer: call.peer)
                 }
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(isAnonymous ? "Incoming call" : call.peer.name)
@@ -209,9 +209,7 @@
             } else {
                 VStack(spacing: Space.lg) {
                     if showsPictures {
-                        Avatar(
-                            model: model, name: call.peer.name, image: call.peer.image,
-                            size: CallSize.avatar)
+                        Avatar(model: model, peer: call.peer, size: CallSize.avatar)
                     }
                     Text(name).font(.title2.weight(.semibold)).privacySensitive()
                     CallStatusText(call: call)

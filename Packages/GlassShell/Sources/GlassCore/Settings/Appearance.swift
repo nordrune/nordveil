@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import Foundation
 
-/// What a group member without a photo looks like.
+/// What a contact, group, channel, or member without a photo looks like.
 public enum FallbackAvatar: String, CaseIterable, Sendable {
     case initials
     case geometricFace

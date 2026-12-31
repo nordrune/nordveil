@@ -12,25 +12,43 @@
         var size = Space.control
 
         var body: some View {
-            let options = model.appearance
-            if image != nil || !options.showsGroupAvatars || options.fallback == .initials {
-                Avatar(model: model, name: name, image: image, size: size)
-            } else {
-                GeneratedAvatar(
-                    style: options.fallback, seed: AvatarSeed(memberID ?? name), size: size)
-            }
+            Avatar(
+                model: model, name: name, image: image,
+                standIn: .drawing(AvatarSeed(memberID: memberID, name: name)), size: size)
         }
     }
 
-    /// Draws one of the styles other than initials.
+    /// The same colours belong to a seed in every style.
     struct GeneratedAvatar: View {
+        /// Height of the letters as a part of the circle, which does not grow with the text size.
+        static let letters = 0.4
+
         let style: FallbackAvatar
         let seed: AvatarSeed
+        let name: String
         let size: CGFloat
 
         var body: some View {
+            let palette = Palette.all[seed.pick(0, of: Palette.all.count)]
+            Group {
+                if style == .initials {
+                    Text(verbatim: AvatarStandIn.initials(of: name))
+                        .font(.system(size: size * Self.letters, weight: .semibold))
+                        .foregroundStyle(palette.main)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(palette.back)
+                } else {
+                    drawing(palette)
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(.circle)
+            .accessibilityHidden(true)
+            .privacySensitive()
+        }
+
+        private func drawing(_ palette: Palette) -> some View {
             Canvas { context, canvas in
-                let palette = Palette.all[seed.pick(0, of: Palette.all.count)]
                 context.fill(Path(CGRect(origin: .zero, size: canvas)), with: .color(palette.back))
                 switch style {
                 case .initials: break
@@ -39,10 +57,6 @@
                 case .pixelIdenticon: drawIdenticon(context, canvas.width, palette)
                 }
             }
-            .frame(width: size, height: size)
-            .clipShape(.circle)
-            .accessibilityHidden(true)
-            .privacySensitive()
         }
 
         /// All measures are parts of the width, so it looks the same at every size.
