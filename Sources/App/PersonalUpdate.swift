@@ -96,21 +96,20 @@
         var showsBanner: Bool { availableUpdate != nil && !isBannerDismissed }
 
         func checkIfNeeded(force: Bool = false) async {
-            #if targetEnvironment(simulator)
-                return
+            #if !targetEnvironment(simulator)
+                guard !isChecking else { return }
+                if !force, let nextCheck, .now < nextCheck { return }
+                isChecking = true
+                defer { isChecking = false }
+                do {
+                    availableUpdate = try await PersonalUpdate.find()
+                    nextCheck = .now + Self.minimumCheckInterval
+                } catch {
+                    // Closing the settings cancels their check, which says nothing about the page.
+                    guard !Task.isCancelled else { return }
+                    nextCheck = .now + Self.failureBackoffInterval
+                }
             #endif
-            guard !isChecking else { return }
-            if !force, let nextCheck, .now < nextCheck { return }
-            isChecking = true
-            defer { isChecking = false }
-            do {
-                availableUpdate = try await PersonalUpdate.find()
-                nextCheck = .now + Self.minimumCheckInterval
-            } catch {
-                // Closing the settings cancels their check, which says nothing about the page.
-                guard !Task.isCancelled else { return }
-                nextCheck = .now + Self.failureBackoffInterval
-            }
         }
 
         /// The settings still offer the build.
