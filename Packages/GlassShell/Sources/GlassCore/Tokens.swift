@@ -17,6 +17,8 @@ public enum Space {
 /// Sides of the round pictures of people and groups. Lists use `Space.control`.
 public enum AvatarSize {
     public static let title: CGFloat = 28
+    /// In the list that shows nothing else, where it is also what the user taps.
+    public static let rail: CGFloat = 44
     public static let info: CGFloat = 88
 }
 
@@ -32,6 +34,11 @@ public enum Radius {
     public static let field: CGFloat = 10
     public static let card: CGFloat = 16
     public static let panel: CGFloat = 24
+}
+
+public enum Stroke {
+    /// Around the avatar of the open chat, and the gap inside it.
+    public static let ring: CGFloat = 2
 }
 
 public enum GlassTint {

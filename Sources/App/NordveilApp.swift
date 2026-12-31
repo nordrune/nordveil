@@ -14,8 +14,6 @@ struct NordveilApp: App {
     private static let developerKey = "showsDeveloperOptions"
     private static let deliveryKey = "deliveryMode"
     private static let alertPreviewKey = "alertPreview"
-    private static let listWidthKey = "chatListWidth"
-    private static let listHiddenKey = "chatListHidden"
     private static let callsKey = "callsEnabled"
 
     @Environment(\.scenePhase) private var scenePhase
@@ -75,10 +73,8 @@ struct NordveilApp: App {
             showsDeveloperOptions: defaults.bool(forKey: Self.developerKey),
             appearance: AppearanceOptions(defaults: defaults),
             alerts: alerts,
-            split: SplitState(
-                preferredWidth: (defaults.object(forKey: Self.listWidthKey) as? Double)
-                    .map { CGFloat($0) },
-                isCollapsed: defaults.bool(forKey: Self.listHiddenKey)),
+            split: SplitState(defaults: defaults),
+            saveSplit: { $0.save(to: .standard) },
             // The sample chats have no store, and their drafts must not wait for real ones.
             drafts: lifecycle == nil ? nil : DraftKeychain(),
             voice: SystemVoice.tools(),
@@ -159,11 +155,6 @@ struct NordveilApp: App {
                 }
                 .onChange(of: model.calls?.isEnabled) { _, isOn in
                     UserDefaults.standard.set(isOn ?? true, forKey: Self.callsKey)
-                }
-                .onChange(of: model.split) { _, split in
-                    UserDefaults.standard.set(
-                        split.preferredWidth.map { Double($0) }, forKey: Self.listWidthKey)
-                    UserDefaults.standard.set(split.isCollapsed, forKey: Self.listHiddenKey)
                 }
         }
     }

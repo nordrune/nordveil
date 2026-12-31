@@ -41,11 +41,11 @@ private let duo: CGFloat = 867
     }
 
     @Test(arguments: [
-        (CGFloat(-20), CGFloat(280)), (-130, 220), (-159, 220), (60, 360), (500, 440),
+        (CGFloat(-20), CGFloat(280)), (-100, 220), (-130, 220), (60, 360), (500, 440),
     ])
     func dragStaysInRange(distance: CGFloat, width: CGFloat) {
         let next = SplitState(preferredWidth: 300).dragged(by: distance, in: duo)
-        #expect(!next.isCollapsed && next.width(in: duo) == width)
+        #expect(next.mode == .expanded && next.width(in: duo) == width)
     }
 
     @Test func threadStaysUsableInANarrowContainer() {
@@ -56,14 +56,29 @@ private let duo: CGFloat = 867
         #expect(wide.width(in: 300) == 220)
     }
 
-    @Test func dragPastTheThresholdHidesTheListAndRemembersItsWidth() {
+    @Test func dragInwardSnapsToTheRailAndThenHidesTheList() {
         let start = SplitState(preferredWidth: 380)
-        let hidden = start.dragged(by: -241, in: duo)
-        #expect(hidden.isCollapsed && hidden.width(in: duo) == 0)
+        #expect(start.dragged(by: -210, in: duo).mode == .expanded)
+        let rail = start.dragged(by: -211, in: duo)
+        #expect(rail.mode == .rail && rail.width(in: duo) == SplitState.railWidth)
+        #expect(rail.preferredWidth == 380)
+        #expect(start.dragged(by: -340, in: duo).mode == .rail)
+        let hidden = start.dragged(by: -341, in: duo)
+        #expect(hidden.mode == .collapsed && hidden.width(in: duo) == 0)
         #expect(hidden.listWidth(in: duo) == 380)
         #expect(hidden.toggled() == start)
-        #expect(!start.dragged(by: -240, in: duo).isCollapsed)
         #expect(start.dragged(by: -100, in: duo).width(in: duo) == 280, "The finger came back")
+    }
+
+    @Test func dragFromTheRailGoesBothWays() {
+        let rail = SplitState(preferredWidth: 380, isRail: true)
+        #expect(rail.dragged(by: 89, in: duo) == rail)
+        #expect(rail.dragged(by: 90, in: duo) == SplitState(preferredWidth: 220))
+        #expect(rail.dragged(by: 220, in: duo) == SplitState(preferredWidth: 300))
+        #expect(rail.dragged(by: -40, in: duo) == rail)
+        let hidden = rail.dragged(by: -41, in: duo)
+        #expect(hidden.mode == .collapsed)
+        #expect(hidden.dragged(by: 44, in: duo) == rail, "It comes back as the rail it was")
     }
 
     @Test func swipeFromTheEdgeBringsItBackAsItWas() {
@@ -80,18 +95,99 @@ private let duo: CGFloat = 867
         #expect(hidden.toggled() == SplitState())
     }
 
-    @Test func stepsStayInRangeAndOnlyAWiderOneShowsTheList() {
-        let narrow = SplitState(preferredWidth: 220)
-        #expect(narrow.stepped(wider: false, in: duo) == narrow)
-        #expect(narrow.stepped(wider: true, in: duo).width(in: duo) == 260)
-        let hidden = narrow.toggled()
-        #expect(hidden.stepped(wider: false, in: duo) == hidden)
-        #expect(hidden.stepped(wider: true, in: duo) == narrow)
+    @Test func toggleBringsTheRailBackWithTheWidthOfTheFullList() {
+        let rail = SplitState(preferredWidth: 380, isRail: true)
+        #expect(rail.toggled().mode == .collapsed)
+        #expect(rail.toggled().listWidth(in: duo) == SplitState.railWidth, "Its rows stay as is")
+        #expect(rail.toggled().toggled() == rail)
+        #expect(rail.expanded() == SplitState(preferredWidth: 380))
+        #expect(rail.toggled().expanded().mode == .expanded)
+    }
+
+    @Test func stepsGoThroughEveryModeAndBack() {
+        var split = SplitState(preferredWidth: 270)
+        var widths: [CGFloat] = []
+        for wider in [false, false, false, false, false, true, true, true, true] {
+            split = split.stepped(wider: wider, in: duo)
+            widths.append(split.width(in: duo))
+        }
+        #expect(widths == [230, 220, 80, 0, 0, 80, 220, 260, 300])
+        #expect(SplitState(preferredWidth: 440).stepped(wider: true, in: duo).width(in: duo) == 440)
+        let tight = SplitState(preferredWidth: 440).stepped(wider: false, in: 760)
+        #expect(tight.width(in: 760) == 320, "From the width that shows")
     }
 
     @Test(arguments: [(CGFloat(9), CGFloat(220)), (9_000, 440), (.nan, 381), (.infinity, 381)])
     func savedWidthIsChecked(saved: CGFloat, width: CGFloat) {
         #expect(SplitState(preferredWidth: saved).width(in: duo) == width)
+    }
+
+    @Test func everyStateSurvivesALaunch() throws {
+        try withDefaults { defaults in
+            #expect(SplitState(defaults: defaults) == SplitState())
+            for width in [nil, CGFloat(220), 381, 440] {
+                for isRail in [false, true] {
+                    for isCollapsed in [false, true] {
+                        let split = SplitState(
+                            preferredWidth: width, isRail: isRail, isCollapsed: isCollapsed)
+                        split.save(to: defaults)
+                        #expect(SplitState(defaults: defaults) == split)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func settingsOfAnOlderVersionStay() throws {
+        try withDefaults { defaults in
+            defaults.set(300.0, forKey: "chatListWidth")
+            defaults.set(true, forKey: "chatListHidden")
+            #expect(
+                SplitState(defaults: defaults)
+                    == SplitState(preferredWidth: 300, isCollapsed: true))
+        }
+    }
+
+    @Test func damagedSettingsFallBack() throws {
+        try withDefaults { defaults in
+            for key in ["chatListWidth", "chatListRail", "chatListHidden"] {
+                defaults.set("damaged", forKey: key)
+            }
+            #expect(SplitState(defaults: defaults) == SplitState())
+            defaults.set(9_000.0, forKey: "chatListWidth")
+            #expect(SplitState(defaults: defaults).width(in: duo) == 440)
+        }
+    }
+
+    private func withDefaults(_ body: (UserDefaults) throws -> Void) throws {
+        let name = "SplitStateTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        try body(defaults)
+    }
+}
+
+@MainActor
+@Suite struct SplitModelTests {
+    @Test func onlyAChangeIsSaved() {
+        var saved: [SplitState] = []
+        let model = ShellModel(
+            isCoreLinked: true, requiresAuthentication: false, saveSplit: { saved.append($0) },
+            backend: FakeBackend(), authenticate: { true }, images: FakeImages())
+        #expect(saved.isEmpty)
+        model.split = model.split.toggled()
+        model.split = SplitState(isCollapsed: true)
+        #expect(saved == [SplitState(isCollapsed: true)])
+    }
+
+    @Test func railShowsAllChats() {
+        let model = ShellModel(backend: FakeBackend())
+        model.query = "ann"
+        model.filter = .groups
+        model.split = SplitState(preferredWidth: 300)
+        #expect(model.query == "ann" && model.filter == .groups)
+        model.split = SplitState(preferredWidth: 300, isRail: true)
+        #expect(model.query.isEmpty && model.filter == .all)
     }
 }
 

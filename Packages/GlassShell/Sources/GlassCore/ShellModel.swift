@@ -254,7 +254,14 @@ public final class ShellModel {
     let draftKeeper: DraftKeeper?
 
     /// The chat list beside the thread.
-    public var split: SplitState
+    public var split: SplitState {
+        didSet {
+            guard split != oldValue else { return }
+            saveSplit(split)
+            if split.mode == .rail { showAllChats() }
+        }
+    }
+    @ObservationIgnored private let saveSplit: @MainActor (SplitState) -> Void
 
     /// What the microphone writes. Nil until it does.
     @ObservationIgnored var capture: URL?
@@ -314,6 +321,7 @@ public final class ShellModel {
         appearance: AppearanceOptions = AppearanceOptions(),
         alerts: AlertOptions = AlertOptions(),
         split: SplitState = SplitState(),
+        saveSplit: @escaping @MainActor (SplitState) -> Void = { _ in },
         drafts: (any DraftStore)? = nil,
         voice: VoiceTools? = nil,
         calls: CallCenter? = nil,
@@ -333,6 +341,7 @@ public final class ShellModel {
         self.appearance = appearance
         self.alerts = alerts
         self.split = split
+        self.saveSplit = saveSplit
         draftKeeper = drafts.map(DraftKeeper.init)
         self.voice = voice
         self.calls = calls
@@ -354,6 +363,12 @@ public final class ShellModel {
     public var gap: ChatList.Gap? {
         guard queriedLink == nil else { return nil }
         return ChatList.gap(in: conversations, showing: sections, query: query, filter: filter)
+    }
+
+    /// The avatars alone have no place that tells of a search or a filter.
+    public func showAllChats() {
+        if !query.isEmpty { query = "" }
+        if filter != .all { filter = .all }
     }
 
     public var selected: Conversation? {

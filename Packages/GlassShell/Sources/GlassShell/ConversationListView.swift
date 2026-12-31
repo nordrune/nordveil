@@ -5,7 +5,11 @@
 
     struct ConversationListView: View {
         @Environment(\.layoutMetrics) private var metrics
+        @Environment(\.isListRail) private var isRail
         @Bindable var model: ShellModel
+        @State private var isSearching = false
+        /// Search was tapped where there is no field. It opens as soon as the full list is there.
+        @State private var wantsSearch = false
         /// Only the ID, so no name outlives a purge.
         @State private var removalID: Conversation.ID?
         /// Outlives the first question, because the second one names the group and deletes it.
@@ -14,22 +18,21 @@
 
         var body: some View {
             List {
-                if model.queriedLink != nil { linkRow }
+                if model.queriedLink != nil, !isRail { linkRow }
                 if !model.sections.requests.isEmpty {
                     Section {
                         ForEach(model.sections.requests) { chat in
-                            RequestRow(model: model, conversation: chat)
-                                .listRowBackground(Color.clear)
+                            request(chat)
                         }
                     } header: {
-                        Text("Requests")
+                        if !isRail { Text("Requests") }
                     }
                 }
                 ForEach(model.sections.chats) { chat in
                     row(chat)
                 }
                 // A row of its own, so it never covers the notes above it.
-                if model.stage == .ready, model.gap == .noChats {
+                if model.stage == .ready, model.gap == .noChats, !isRail {
                     noChats
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
@@ -37,13 +40,34 @@
                 }
             }
             .oledList()
-            .safeAreaBar(edge: .top) { if showsFilters { FilterBar(model: model) } }
+            .scrollIndicators(isRail ? .hidden : .automatic)
+            .safeAreaBar(edge: .top) {
+                if isRail {
+                    RailControls(model: model) {
+                        wantsSearch = true
+                        model.split = model.split.expanded()
+                    }
+                } else if showsFilters {
+                    FilterBar(model: model)
+                }
+            }
             .shellSoftTopEdge()
             .refreshable { await model.refresh() }
             .overlay { placeholder }
-            .searchable(text: $model.query, prompt: "Search or paste a link")
+            // Stays in the rail, where only its bar is hidden. Without it the list would be a new one
+            // and start at the top.
+            .searchable(
+                text: $model.query, isPresented: $isSearching, prompt: "Search or paste a link"
+            )
             .toolbar { toolbar }
             .inlineTitle("Chats")
+            #if os(iOS)
+                .toolbarVisibility(isRail ? .hidden : .automatic, for: .navigationBar, .bottomBar)
+            #endif
+            .onChange(of: isRail) { _, isRail in
+                isSearching = !isRail && wantsSearch
+                wantsSearch = false
+            }
             .confirmationDialog(
                 removalTitle, isPresented: isRemoving, titleVisibility: .visible
             ) {
@@ -103,34 +127,81 @@
             Button {
                 model.select(chat.id)
             } label: {
-                ConversationRow(
-                    model: model,
-                    conversation: chat,
-                    draft: model.draftLines[chat.id],
-                    hidesMessage: !model.privacy.showsPreviews && chat.summaryQuotesMessage,
-                    hidesDraft: !model.privacy.showsPreviews,
-                    isSelected: metrics.allowsSplit && model.selection == chat.id,
-                    isBusy: model.busy.contains(chat.id)
-                )
-                .equatable()
+                if isRail {
+                    railRow(chat)
+                } else {
+                    ConversationRow(
+                        model: model,
+                        conversation: chat,
+                        draft: model.draftLines[chat.id],
+                        hidesMessage: !model.privacy.showsPreviews && chat.summaryQuotesMessage,
+                        hidesDraft: !model.privacy.showsPreviews,
+                        isSelected: metrics.allowsSplit && model.selection == chat.id,
+                        isBusy: model.busy.contains(chat.id)
+                    )
+                    .equatable()
+                }
             }
             .buttonStyle(.plain)
             .listRowBackground(Color.clear)
             .listRowSeparator(
-                chat.id == model.sections.chats.first?.id ? .hidden : .automatic, edges: .top
+                isRail || chat.id == model.sections.chats.first?.id ? .hidden : .automatic,
+                edges: isRail ? .all : .top
             )
-            .swipeActions(edge: .leading) { unreadButton(chat).tint(.accentColor) }
+            // Too narrow to swipe there, and the menu has the same.
+            .swipeActions(edge: .leading) {
+                if !isRail { unreadButton(chat).tint(.accentColor) }
+            }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                removeButton(chat)
-                muteButton(chat).tint(.gray)
+                if !isRail {
+                    removeButton(chat)
+                    muteButton(chat).tint(.gray)
+                }
             }
             .contextMenu {
-                unreadButton(chat)
-                muteButton(chat)
-                tagsButton(chat)
-                removeButton(chat)
+                if isRail {
+                    Section(chat.name) { actions(chat) }
+                } else {
+                    actions(chat)
+                }
             }
             .accessibilityIdentifier("shell.conversation.\(chat.id)")
+        }
+
+        @ViewBuilder
+        private func actions(_ chat: Conversation) -> some View {
+            unreadButton(chat)
+            muteButton(chat)
+            tagsButton(chat)
+            removeButton(chat)
+        }
+
+        private func railRow(_ chat: Conversation) -> some View {
+            RailRow(
+                model: model, conversation: chat, isSelected: model.selection == chat.id,
+                isBusy: model.busy.contains(chat.id)
+            )
+            .equatable()
+        }
+
+        /// In the rail the thread asks for the answer, because the buttons have no room here.
+        @ViewBuilder
+        private func request(_ chat: Conversation) -> some View {
+            Group {
+                if isRail {
+                    Button {
+                        model.select(chat.id)
+                    } label: {
+                        railRow(chat)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("shell.request.\(chat.id)")
+                } else {
+                    RequestRow(model: model, conversation: chat)
+                }
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(isRail ? .hidden : .automatic)
         }
 
         @ViewBuilder
@@ -210,21 +281,30 @@
             ToolbarItem(placement: .primaryAction) {
                 ConnectionButton(model: model).disabled(model.stage != .ready)
             }
-            ToolbarItem(placement: .primaryAction) {
-                Menu("New", systemImage: "plus") {
-                    Button("Connect", systemImage: "qrcode") { model.sheet = .connect }
-                    Button("New group", systemImage: "person.2") { model.sheet = .newGroup }
-                    Button("New public channel", systemImage: "megaphone") {
-                        model.sheet = .newChannel
-                    }
-                }
-                .disabled(model.stage != .ready)
-                .accessibilityIdentifier("shell.new")
-            }
+            ToolbarItem(placement: .primaryAction) { NewMenu(model: model) }
         }
 
         @ViewBuilder
         private var placeholder: some View {
+            if isRail { railPlaceholder } else { fullPlaceholder }
+        }
+
+        @ViewBuilder
+        private var railPlaceholder: some View {
+            switch model.stage {
+            case .starting, .needsProfile, .moveUnconfirmed: ProgressView()
+            case .failed:
+                Button("Show what went wrong", systemImage: "exclamationmark.triangle") {
+                    model.split = model.split.expanded()
+                }
+                .railButton()
+                .accessibilityIdentifier("shell.failure")
+            case .ready: EmptyView()
+            }
+        }
+
+        @ViewBuilder
+        private var fullPlaceholder: some View {
             switch model.stage {
             case .starting, .needsProfile, .moveUnconfirmed:
                 ProgressView()
@@ -297,6 +377,55 @@
                 action: "Delete \(kind)",
                 confirmation: "Delete “\(name)” for everyone?",
                 finalAction: "Delete for everyone")
+        }
+    }
+
+    private struct NewMenu: View {
+        let model: ShellModel
+
+        var body: some View {
+            Menu("New", systemImage: "plus") {
+                Button("Connect", systemImage: "qrcode") { model.sheet = .connect }
+                Button("New group", systemImage: "person.2") { model.sheet = .newGroup }
+                Button("New public channel", systemImage: "megaphone") {
+                    model.sheet = .newChannel
+                }
+            }
+            .disabled(model.stage != .ready)
+            .accessibilityIdentifier("shell.new")
+        }
+    }
+
+    extension View {
+        /// Round glass over the avatars.
+        fileprivate func railButton() -> some View {
+            labelStyle(.iconOnly)
+                .font(.headline)
+                .buttonBorderShape(.circle)
+                .controlSize(.large)
+                .shellGlassButton()
+        }
+    }
+
+    /// Takes the place of the bar, which has no room for two buttons side by side.
+    private struct RailControls: View {
+        let model: ShellModel
+        let search: () -> Void
+
+        var body: some View {
+            GlassEffectContainer(spacing: Space.sm) {
+                VStack(spacing: Space.sm) {
+                    Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
+                        .railButton()
+                        .accessibilityIdentifier("shell.settings")
+                    NewMenu(model: model).railButton()
+                    Button("Search", systemImage: "magnifyingglass", action: search)
+                        .railButton()
+                        .accessibilityIdentifier("shell.search")
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, Space.sm)
         }
     }
 
@@ -471,6 +600,97 @@
             let label = Text("Draft:").foregroundStyle(.tint)
             return hidesDraft
                 ? Text("Draft").foregroundStyle(.tint) : Text("\(label) \(Text(verbatim: draft))")
+        }
+    }
+
+    /// A chat as its avatar. As high as the row of the full list, so the list stays where it was
+    /// scrolled to when one takes the place of the other.
+    private struct RailRow: View, Equatable {
+        let model: ShellModel
+        let conversation: Conversation
+        let isSelected: Bool
+        let isBusy: Bool
+
+        nonisolated static func == (left: RailRow, right: RailRow) -> Bool {
+            left.conversation == right.conversation && left.isSelected == right.isSelected
+                && left.isBusy == right.isBusy
+        }
+
+        var body: some View {
+            lines
+                .frame(maxWidth: .infinity, minHeight: Space.control)
+                .padding(.vertical, Space.xs)
+                // Wider than what the margins of the row leave, so it must not take part in the layout.
+                .overlay { avatar.fixedSize() }
+                .contentShape(.rect.inset(by: -Space.md))
+                .privacySensitive()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(conversation.name)
+                .accessibilityValue(value)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
+
+        /// The two lines of `ConversationRow`, for their height at any text size.
+        private var lines: some View {
+            VStack(spacing: Space.xxs) {
+                Text(verbatim: " ").font(.headline)
+                Text(verbatim: " ").font(.subheadline)
+            }
+            .hidden()
+        }
+
+        private var avatar: some View {
+            Avatar(model: model, conversation: conversation, size: AvatarSize.rail)
+                .overlay {
+                    if isSelected {
+                        Circle()
+                            .inset(by: -Stroke.ring * 2)
+                            .strokeBorder(.tint, lineWidth: Stroke.ring)
+                    }
+                }
+                .overlay(alignment: .topTrailing) { badge.offset(x: Space.xs, y: -Space.xs) }
+        }
+
+        @ViewBuilder
+        private var badge: some View {
+            if isBusy {
+                ProgressView()
+                    .controlSize(.mini)
+                    .padding(Space.xxs)
+                    .background(.black, in: .circle)
+            } else if conversation.pendingRequest != nil {
+                Image(systemName: "plus")
+                    .font(.caption2.bold())
+                    .badgeCapsule()
+            } else if let unread = conversation.unreadMark {
+                Text(verbatim: unread)
+                    .font(.caption2.monospacedDigit().bold())
+                    .badgeCapsule()
+            } else if conversation.isMarkedUnread {
+                Circle().fill(.tint)
+                    .frame(width: Space.md, height: Space.md)
+                    .padding(Space.xxs)
+                    .background(.black, in: .circle)
+            }
+        }
+
+        private var value: String {
+            if conversation.pendingRequest != nil { return conversation.summary }
+            if conversation.unread > 0 { return "\(conversation.unread) unread" }
+            return conversation.isMarkedUnread ? "Marked unread" : ""
+        }
+    }
+
+    extension View {
+        /// Black around it keeps it apart from the avatar below.
+        fileprivate func badgeCapsule() -> some View {
+            foregroundStyle(.black)
+                .padding(.horizontal, Space.xs)
+                .frame(minWidth: Space.lg, minHeight: Space.lg)
+                .background(.tint, in: .capsule)
+                .padding(Space.xxs)
+                .background(.black, in: .capsule)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
         }
     }
 

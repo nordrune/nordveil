@@ -4,7 +4,7 @@
     import SwiftUI
 
     public struct ShellRootView: View {
-        @Bindable private var model: ShellModel
+        private let model: ShellModel
         @State private var metrics = LayoutMetrics.initial
         /// Stays true until a closing sheet is gone, because UIKit drops an alert over one.
         @State private var isCovered = false
@@ -21,7 +21,7 @@
         }
 
         public var body: some View {
-            AdaptiveSplitView(split: $model.split) {
+            AdaptiveSplitView(model: model) {
                 NavigationStack {
                     ConversationListView(model: model)
                         .navigationDestination(item: pushedSelection) { _ in
