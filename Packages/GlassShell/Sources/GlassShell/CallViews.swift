@@ -3,10 +3,6 @@
     import GlassCore
     import SwiftUI
 
-    #if os(iOS)
-        import UIKit
-    #endif
-
     /// The pictures of a call. The app makes them, because this package has no WebRTC.
     public struct CallVideo {
         let remote: @MainActor (_ source: CallSource, _ fills: Bool) -> AnyView
@@ -273,13 +269,6 @@
             .padding(Space.lg)
             .frame(maxWidth: metrics.readableWidth)
             .shellGlassSurface(in: .rect(cornerRadius: Radius.panel))
-        }
-
-        private func hideKeyboard() {
-            #if os(iOS)
-                UIApplication.shared.sendAction(
-                    #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-            #endif
         }
     }
 

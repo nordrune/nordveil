@@ -275,6 +275,7 @@
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .tapHidesKeyboard()
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.visibleRect.minY < geometry.containerSize.height
             } action: { _, isNearTop in
