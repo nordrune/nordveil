@@ -57,6 +57,8 @@ extension ShellModel: OutgoingQueue {
                     stagedID: stagedID, job: job, file: file))
             return lastOutgoingID
         }
+        let isFullSize = isFullSize
+        for item in attachments { item.job?.isFullSize = isFullSize }
         voiceParts = []
         attachments = []
         replyTarget = nil

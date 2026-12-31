@@ -9,6 +9,8 @@ final class StagingJob {
     let kind: Message.Attachment
     /// The source is still there after a failure.
     let canRepeat: Bool
+    /// The choice when the message was submitted, for a photo that was still being read.
+    var isFullSize = false
     private let work: Work
     private let cleanUp: @Sendable () async -> Void
     private var attempt: Task<StagedFile, any Error>?

@@ -313,7 +313,7 @@ private let json = PasteType(
         #expect(await backend.stagedURLs.isEmpty)
     }
 
-    /// `isSent` leaves with the choice at the time of the paste, and the composer has the next one.
+    /// `isSent` leaves with the choice at the time of the submit, and the composer has the next one.
     @Test(arguments: [false, true])
     func longReadTakesTheSizeOfItsMessage(isSent: Bool) async {
         let model = await opened()

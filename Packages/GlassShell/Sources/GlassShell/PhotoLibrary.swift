@@ -174,6 +174,10 @@
                     progress.cancellationHandler = {
                         PHAssetResourceManager.default().cancelDataRequest(request)
                     }
+                    // A failed write can cancel before the handler is there.
+                    if progress.isCancelled {
+                        PHAssetResourceManager.default().cancelDataRequest(request)
+                    }
                     return progress
                 }
             } catch {
@@ -201,14 +205,23 @@
         /// Nil until the library was read.
         private(set) var items: [RecentItem]?
         private(set) var selection = MediaSelection()
-        /// Of what is marked, so the composer shows it at once.
-        @ObservationIgnored private var pictures: [RecentItem.ID: ImagePicture] = [:]
+        /// What is marked, with its picture, so the composer shows it at once. Apart from `items`,
+        /// because the grid makes way for the mention picker and the marks stay.
+        @ObservationIgnored private var marked:
+            [RecentItem.ID: (item: RecentItem, picture: ImagePicture?)] = [:]
+        /// A grid that fades out can still be here when the next one comes.
+        @ObservationIgnored private var followers = 0
         @ObservationIgnored private var window = 0..<0
         @ObservationIgnored private var windowPixels: CGFloat = 0
         @ObservationIgnored private let library = PhotoLibrary()
 
         /// Asks for access the first time, and reads again after each change until the task ends.
         func follow() async {
+            followers += 1
+            defer {
+                followers -= 1
+                if followers == 0 { release() }
+            }
             access = PhotoLibrary.access
             if access == .unasked { access = await PhotoLibrary.ask() }
             guard !access.needsSystemPicker, !Task.isCancelled else { return }
@@ -220,42 +233,40 @@
             change.yield()
             for await _ in changes {
                 let found = await library.recent()
-                // The panel may be closed by now, which has emptied everything.
                 guard !Task.isCancelled else { break }
                 window = 0..<0
                 if found != items { items = found }
                 selection.keep(Set(found.map(\.id)))
-                pictures = pictures.filter { selection.place(of: $0.key) != nil }
+                marked = marked.filter { selection.place(of: $0.key) != nil }
             }
         }
 
-        func close() {
+        private func release() {
             items = nil
             window = 0..<0
-            clearSelection()
             Task { [library] in await library.stopCaching() }
         }
 
         func toggle(_ item: RecentItem, picture: ImagePicture?, room: Int) {
             guard selection.toggle(item.id, room: room) else { return }
-            pictures[item.id] = selection.place(of: item.id) == nil ? nil : picture
+            marked[item.id] = selection.place(of: item.id) == nil ? nil : (item, picture)
         }
 
-        private func clearSelection() {
+        func clearSelection() {
             selection.clear()
-            pictures = [:]
+            marked = [:]
         }
 
         /// What is marked, in its order. Nothing is marked afterwards.
         func takeSelection() -> [MediaPick] {
-            let known = Dictionary((items ?? []).map { ($0.id, $0) }) { $1 }
-            let picks = selection.ids.compactMap { known[$0] }.map(pick)
+            let picks = selection.ids.compactMap { marked[$0] }
+                .map { pick($0.item, picture: $0.picture) }
             clearSelection()
             return picks
         }
 
-        private func pick(_ item: RecentItem) -> MediaPick {
-            let (id, picture, library) = (item.id, pictures[item.id], library)
+        private func pick(_ item: RecentItem, picture: ImagePicture?) -> MediaPick {
+            let (id, library) = (item.id, library)
             guard let seconds = item.seconds else {
                 return .photo(placeholder: picture) { try await library.photo(id) }
             }

@@ -236,7 +236,6 @@ extension ShellModel {
             if let file = try? await reading.value.file { await backend.removeCapture(file) }
         }
         let id = newStagedID()
-        let wasFullSize = isFullSize
         let job = StagingJob(kind, cleanUp: cleanUp) { job in
             let content = try await withTaskCancellationHandler {
                 try await reading.value
@@ -255,7 +254,7 @@ extension ShellModel {
                         self.attachments[index].photo = photo
                         self.attachments[index].isFullSize = isFullSize
                     } else {
-                        isFullSize = wasFullSize
+                        isFullSize = job.isFullSize
                     }
                     return try await self.staged(photo, isFullSize: isFullSize, for: id)
                 case .video(let raw):

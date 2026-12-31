@@ -341,6 +341,30 @@ private func sends(_ backend: FakeBackend) async -> [FakeBackend.Call] {
         #expect(model.alert?.title == "Could not attach this")
     }
 
+    @Test(arguments: [true, false])
+    func pasteThatIsStillReadTakesTheSizeOfTheSubmit(isFullSize: Bool) async {
+        let model = await opened(backend)
+        await model.attach([photo]).value
+        if !isFullSize { await model.setFullSize(true)?.value }
+        let hold = Hold()
+        let reading = Task<PastedContent, any Error> {
+            await hold.pass()
+            return .photo(Data([1]))
+        }
+        let paste = Task {
+            await model.attachPaste(.photo, reading) { _, _ in throw ChatFailure.unreadableFile }
+        }
+        await hold.reached()
+        #expect(await model.settle { model.attachments.count == 2 })
+        await model.setFullSize(isFullSize)?.value
+        model.submit("")
+        hold.release()
+        await paste.value
+        await model.drainOutgoing()
+        let name = isFullSize ? "HD.jpg" : "IMG.jpg"
+        #expect(await backend.sentFiles == [name, name])
+    }
+
     // MARK: Pictures and the viewer
 
     @Test func pictureOfThePickerShowsAtOnceAndGoesAlong() async {

@@ -338,7 +338,7 @@
             if next == .camera { model.stopPlayback() }
             #if os(iOS)
                 // Nothing stays marked where nobody sees it.
-                if panel == .photos, next != .photos { recents.close() }
+                if (panel == .photos) != (next == .photos) { recents.clearSelection() }
                 if next == .photos, PhotoLibrary.access.needsSystemPicker {
                     // The picker would cover the keyboard as soon as it is back.
                     closePanel(restoresFocus: false)
@@ -357,7 +357,7 @@
             guard panel != nil else { return }
             panel = nil
             #if os(iOS)
-                recents.close()
+                recents.clearSelection()
             #endif
             if restoresFocus, returnsFocus { isFocused = true }
             returnsFocus = false
@@ -386,6 +386,8 @@
 
         private func attachMarked() {
             #if os(iOS)
+                // The grid still takes taps while it fades out.
+                guard panel == .photos else { return }
                 let picks = recents.takeSelection()
                 if !picks.isEmpty { model.attach(picks) }
             #endif
