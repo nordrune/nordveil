@@ -50,15 +50,12 @@
     }
 
     enum PhotoReader {
-        /// The bytes of a picked photo as JPEG or PNG, the two formats the core reads.
+        /// The original of a picked photo, for `ImageCleaner`.
         static func read(_ item: PhotosPickerItem) async throws -> Data {
             guard let data = try await item.loadTransferable(type: Data.self) else {
                 throw ChatFailure.unreadableFile
             }
-            if data.starts(with: [0xFF, 0xD8]) || data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
-                return data
-            }
-            return try await ImageStripper().cleanPhoto(data).data
+            return data
         }
 
         /// The middle of a picked photo for a profile. Other apps stretch what is not square.

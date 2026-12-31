@@ -38,7 +38,7 @@ private func opened(_ backend: FakeBackend, _ images: FakeImages = FakeImages())
 
     @Test func photoGetsWorseOnlyWhenItHasTo() {
         let photo = ImageRule.photoAttempts(isPNG: false, hasAlpha: false)
-        #expect(photo.first == .jpeg(0.9, 4_096) && photo.allSatisfy { $0.pixels == 4_096 })
+        #expect(photo.first == .jpeg(0.84, 4_096) && photo.allSatisfy { $0.pixels == 4_096 })
         #expect(photo.compactMap(\.quality) == photo.compactMap(\.quality).sorted(by: >))
         let opaque = ImageRule.photoAttempts(isPNG: true, hasAlpha: false)
         #expect(opaque.first == .png(4_096) && Array(opaque.dropFirst()) == photo)
@@ -47,6 +47,65 @@ private func opened(_ backend: FakeBackend, _ images: FakeImages = FakeImages())
         let last = clear.last?.pixels ?? .max
         #expect(last * last * 4 < ImageRule.photoBytes, "Fits even without compression")
         #expect(ImageRule.photoBytes < Int(MessageFile.photoLimit))
+    }
+
+    /// The file servers take 262,144 bytes at a time. The core adds the length, the seal, and a
+    /// header with the name.
+    @Test func standardPhotoFillsOneChunk() {
+        let name = FileName.photo(isPNG: false).utf8.count
+        let framed = ImageRule.standardBytes + 8 + 16 + (1 + name + 1)
+        #expect(framed <= 262_144 && framed > 262_144 * 3 / 4, "Less would go in chunks of 64 KiB")
+    }
+
+    @Test func cameraPhotoLosesPixelsBeforeItLooksBad() {
+        let photo = ImageRule.standardAttempts(isPNG: false, hasAlpha: false, bytes: 3_000_000)
+        #expect(photo.first == .jpeg(0.9, 2_048) && photo.allSatisfy { $0.format == .jpeg })
+        #expect(photo.map(\.pixels) == photo.map(\.pixels).sorted(by: >))
+        #expect(photo.allSatisfy { $0.quality! >= 0.66 || $0.pixels <= 1_024 })
+        for (first, next) in zip(photo, photo.dropFirst()) where first.pixels == next.pixels {
+            #expect(first.quality! > next.quality!)
+        }
+        let last = photo.last?.pixels ?? .max
+        #expect(last * last / 2 < ImageRule.standardBytes, "Even noise, at 4 bits for a pixel")
+    }
+
+    @Test func screenshotKeepsItsSizeWhenItFits() {
+        let small = ImageRule.standardAttempts(isPNG: true, hasAlpha: false, bytes: 200_000)
+        #expect(small.first == .png(4_096), "Nothing is lost")
+        let large = ImageRule.standardAttempts(isPNG: true, hasAlpha: false, bytes: 3_000_000)
+        #expect(large.first == .jpeg(0.9, 4_096) && Array(small.dropFirst()) == large)
+        let jpeg = ImageRule.standardAttempts(isPNG: false, hasAlpha: false, bytes: 200_000)
+        #expect(jpeg == large, "A small JPEG is no camera photo either")
+        let photo = ImageRule.standardAttempts(isPNG: false, hasAlpha: false, bytes: 3_000_000)
+        #expect(Array(large.suffix(photo.count)) == photo)
+    }
+
+    /// Stands in for an encoder: more pixels and more quality take more bytes.
+    @Test(arguments: [2_000, 40_000, 90_000, 150_000, 400_000, 1_200_000])
+    func searchFindsTheSameAsTryingAll(detail: Double) throws {
+        let attempts = ImageRule.standardAttempts(isPNG: true, hasAlpha: false, bytes: 100_000)
+        var calls = 0
+        func make(_ attempt: ImageRule.Attempt) -> ImageRule.Attempt? {
+            calls += 1
+            let part = pow(Double(attempt.pixels) / 2_048, 2) * pow(attempt.quality ?? 3, 3)
+            return part * detail * 4 <= Double(ImageRule.standardBytes) ? attempt : nil
+        }
+        let first = try #require(attempts.first { make($0) != nil })
+        let tried = calls
+        calls = 0
+        #expect(ImageRule.firstFit(attempts, make) == first)
+        #expect(calls <= min(tried + 1, 25))
+        #expect(ImageRule.firstFit(attempts) { _ in Int?.none } == nil)
+        #expect(ImageRule.firstFit([]) { _ in 1 } == nil)
+    }
+
+    @Test(arguments: [100_000, 3_000_000])
+    func transparencyStays(bytes: Int) {
+        let clear = ImageRule.standardAttempts(isPNG: true, hasAlpha: true, bytes: bytes)
+        #expect(clear.allSatisfy { $0.format == .png }, "A JPEG would turn it black")
+        #expect(clear.first?.pixels == (bytes < 200_000 ? 4_096 : 2_048))
+        let last = clear.last?.pixels ?? .max
+        #expect(last * last * 4 < ImageRule.standardBytes, "Fits even without compression")
     }
 }
 
@@ -192,11 +251,11 @@ private func opened(_ backend: FakeBackend, _ images: FakeImages = FakeImages())
         #expect(model.attachment?.name == "IMG.jpg" && model.canChooseSize)
     }
 
-    @Test func fullPhotoKeepsItsBytesAndGetsAPreview() async throws {
+    @Test func photoKeepsItsBytesAndGetsAPreview() async throws {
         let link = ScriptedLink()
         let client = ChatClient(link: link)
         let bytes = Data(count: 3_000_000)
-        let staged = try await client.stageFullPhoto(CleanImage(data: bytes, format: .png))
+        let staged = try await client.stagePhoto(CleanImage(data: bytes, format: .png))
         #expect(staged.size == 3_000_000 && staged.preview != nil)
         #expect(staged.name.hasPrefix("IMG_") && staged.name.hasSuffix(".png"))
         #expect(await link.sent == ["store 3000000"])
@@ -204,7 +263,7 @@ private func opened(_ backend: FakeBackend, _ images: FakeImages = FakeImages())
         #expect(command.contains(#""type":"image""#) && command.contains(staged.name))
         let large = CleanImage(
             data: Data(count: Int(MessageFile.photoLimit) + 1), format: .jpeg)
-        await #expect(throws: ChatFailure.fileTooLarge) { try await client.stageFullPhoto(large) }
+        await #expect(throws: ChatFailure.fileTooLarge) { try await client.stagePhoto(large) }
         #expect(await link.sent.count == 1)
     }
 }

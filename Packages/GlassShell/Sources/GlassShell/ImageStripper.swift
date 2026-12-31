@@ -28,30 +28,27 @@
         }
 
         @concurrent
-        public func cleanPhoto(_ data: Data) async throws -> CleanImage {
+        public func cleanPhoto(_ data: Data, isFullSize: Bool) async throws -> CleanImage {
             guard let source = CGImageSourceCreateWithData(data as CFData, Self.uncached) else {
                 throw ChatFailure.unreadableFile
             }
             let header = Header(source)
+            let attempts =
+                isFullSize
+                ? ImageRule.photoAttempts(isPNG: header.isPNG, hasAlpha: header.hasAlpha)
+                : ImageRule.standardAttempts(
+                    isPNG: header.isPNG, hasAlpha: header.hasAlpha, bytes: data.count)
             return try Self.encode(
-                source, header,
-                ImageRule.photoAttempts(isPNG: header.isPNG, hasAlpha: header.hasAlpha),
-                atMost: ImageRule.photoBytes)
+                source, header, attempts,
+                atMost: isFullSize ? ImageRule.photoBytes : ImageRule.standardBytes)
         }
 
-        /// A pasted picture in a format and size the core reads. Nil for anything but a still image,
-        /// which goes as a file.
-        @concurrent
-        static func photo(_ data: Data) async throws -> Data? {
-            guard let source = CGImageSourceCreateWithData(data as CFData, uncached) else {
-                return nil
-            }
-            let header = Header(source)
-            guard let type = header.type,
-                ImageRule.needsCleaning(type: type, frames: CGImageSourceGetCount(source))
-            else { return nil }
-            if ImageRule.coreReads(type: type, side: header.side) { return data }
-            return try await ImageStripper().cleanPhoto(data).data
+        /// Whether a pasted picture goes as a photo. Anything but a still image goes as a file.
+        static func isPhoto(_ data: Data) -> Bool {
+            guard let source = CGImageSourceCreateWithData(data as CFData, uncached),
+                let type = CGImageSourceGetType(source) as String?
+            else { return false }
+            return ImageRule.needsCleaning(type: type, frames: CGImageSourceGetCount(source))
         }
 
         private static func clean(_ file: URL, into copy: URL) throws -> ImageFormat? {
@@ -80,9 +77,29 @@
                 type = CGImageSourceGetType(source) as String?
                 let record =
                     CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-                hasAlpha = record?[kCGImagePropertyHasAlpha] as? Bool ?? false
+                hasAlpha =
+                    record?[kCGImagePropertyHasAlpha] as? Bool == true && Self.isClear(source)
                 let sides = [kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight]
                 side = sides.compactMap { record?[$0] as? Int }.max()
+            }
+
+            /// Screenshots have room for transparency and use none. As a PNG they would have to get
+            /// very small, so the pixels decide.
+            private static func isClear(_ source: CGImageSource) -> Bool {
+                guard let image = ImagePicture.thumbnail(source, pixels: 1_024),
+                    let canvas = CGContext(
+                        data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                        bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue)
+                else { return true }
+                canvas.draw(
+                    image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                return withExtendedLifetime(canvas) {
+                    guard let data = canvas.data else { return true }
+                    let bytes = UnsafeRawBufferPointer(
+                        start: data, count: image.width * image.height * 4)
+                    return stride(from: 0, to: bytes.count, by: 4).contains { bytes[$0] < 255 }
+                }
             }
         }
 
@@ -95,7 +112,7 @@
             atMost limit: Int
         ) throws -> CleanImage {
             var decoded: (pixels: Int, image: CGImage)?
-            for attempt in attempts {
+            let fit = try ImageRule.firstFit(attempts) { attempt -> CleanImage? in
                 try Task.checkCancellation()
                 let pixels = min(header.side ?? attempt.pixels, attempt.pixels)
                 if decoded?.pixels != pixels {
@@ -104,9 +121,10 @@
                 guard let image = decoded?.image else { throw ChatFailure.unreadableFile }
                 let data = try PhotoReader.encoded(
                     image, as: attempt.format == .png ? .png : .jpeg, quality: attempt.quality)
-                if data.count <= limit { return CleanImage(data: data, format: attempt.format) }
+                return data.count <= limit ? CleanImage(data: data, format: attempt.format) : nil
             }
-            throw ChatFailure.fileTooLarge
+            guard let fit else { throw ChatFailure.fileTooLarge }
+            return fit
         }
     }
 #endif

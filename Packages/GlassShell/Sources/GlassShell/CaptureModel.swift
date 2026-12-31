@@ -239,7 +239,7 @@
             }
         }
 
-        /// The angle becomes the Exif orientation, which the core turns into upright pixels.
+        /// The angle becomes the Exif orientation, which `ImageStripper` turns into upright pixels.
         /// `onExposed` says that the phone may move again.
         func capture(
             flash: CameraFlash, angle: CGFloat, onExposed: @escaping @Sendable () -> Void
@@ -248,7 +248,6 @@
                 connection.isActive
             else { throw CameraFailure.photo }
             level(connection, angle)
-            // JPEG is what the core reads, so nothing converts it on the way.
             guard photos.availablePhotoCodecTypes.contains(.jpeg) else { throw CameraFailure.photo }
             let settings = AVCapturePhotoSettings(
                 format: [AVVideoCodecKey: AVVideoCodecType.jpeg])

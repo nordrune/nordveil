@@ -61,10 +61,8 @@ public protocol MessageBackend: Sendable {
 }
 
 public protocol FileBackend: Sendable {
-    /// Shrinks and encrypts a photo for the next message.
-    func stagePhoto(_ data: Data) async throws -> StagedFile
     /// Encrypts a photo as it is. Only the picture inside the message is made smaller.
-    func stageFullPhoto(_ photo: CleanImage) async throws -> StagedFile
+    func stagePhoto(_ photo: CleanImage) async throws -> StagedFile
     /// `name` is what the other side sees.
     func stageFile(at url: URL, name: String) async throws -> StagedFile
     /// An empty protected file for the microphone or a video on its way to `stageVoice` or

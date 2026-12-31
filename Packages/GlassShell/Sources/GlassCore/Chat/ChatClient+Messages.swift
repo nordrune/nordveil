@@ -69,18 +69,8 @@ extension ChatClient {
 
     // MARK: Files
 
-    /// The core makes both pictures again from the pixels, so nothing the camera wrote about the
-    /// place and the device is sent.
-    public func stagePhoto(_ data: Data) async throws -> StagedFile {
-        let photo = try await link.resizeImage(data, limit: Self.photoBytes)
-        let preview = try await link.imageURI(data, limit: Self.previewCharacters)
-        let isPNG = photo.starts(with: [0x89, 0x50, 0x4E, 0x47])
-        let source = try await link.storeFile(photo, name: FileName.photo(isPNG: isPNG))
-        return StagedFile(
-            source: source, kind: .photo(preview: preview), size: Int64(photo.count))
-    }
-
-    public func stageFullPhoto(_ photo: CleanImage) async throws -> StagedFile {
+    /// The core reads only the clean picture, so it never sees what a camera or another app wrote.
+    public func stagePhoto(_ photo: CleanImage) async throws -> StagedFile {
         guard photo.data.count <= MessageFile.photoLimit else { throw ChatFailure.fileTooLarge }
         let preview = try await link.imageURI(photo.data, limit: Self.previewCharacters)
         try Task.checkCancellation()

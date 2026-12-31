@@ -180,17 +180,6 @@ enum UpstreamCore {
             if problem != nil { throw CoreError.fileFailed }
         }
 
-        func resizeImage(_ data: Data, limit: Int32) async throws -> Data {
-            let length = try Self.length(of: data)
-            let text = await run(on: files) {
-                Self.withBytes(of: data) { Self.take(chat_resize_image($0, length, limit, -1)) }
-            }
-            guard let text, let image = Data(base64Encoded: text) else {
-                throw CoreError.fileFailed
-            }
-            return image
-        }
-
         func imageURI(_ data: Data, limit: Int32) async throws -> String {
             let length = try Self.length(of: data)
             let text = await run(on: files) {

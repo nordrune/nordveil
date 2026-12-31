@@ -257,10 +257,6 @@ actor CoreHost: CoreLink {
     func reserveCapture(name: String) async throws -> URL { try await captures.reserve(name: name) }
     func removeCapture(_ file: URL) async { await captures.remove(file) }
 
-    func resizeImage(_ data: Data, limit: Int32) async throws -> Data {
-        try await session.resizeImage(data, limit: limit)
-    }
-
     func imageURI(_ data: Data, limit: Int32) async throws -> String {
         try await session.imageURI(data, limit: limit)
     }

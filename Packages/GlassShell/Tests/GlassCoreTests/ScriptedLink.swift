@@ -106,9 +106,6 @@ actor ScriptedLink: CoreLink {
         (isClosed, isPaused) = (false, false)
     }
 
-    /// What `resizeImage` returns.
-    static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D])
-
     func storeFile(_ data: Data, name: String) async throws -> FileSource {
         await log("store \(data.count)")
         return FileSource(name: name, key: "k", nonce: "n")
@@ -131,7 +128,6 @@ actor ScriptedLink: CoreLink {
     func hasFiles(_ sources: [FileSource]) async throws -> Bool { true }
     func fileUsage() async throws -> FileUsage { FileUsage(count: 0, bytes: 0) }
     func removeAllFiles() async throws { await log("remove files") }
-    func resizeImage(_ data: Data, limit: Int32) async throws -> Data { Self.png }
     func imageURI(_ data: Data, limit: Int32) async throws -> String {
         "data:image/jpg;base64,AAAA"
     }

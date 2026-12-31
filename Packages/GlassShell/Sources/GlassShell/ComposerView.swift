@@ -216,7 +216,8 @@
             .photosPicker(
                 isPresented: $isPickingPhoto, selection: $picked,
                 matching: .any(of: [.images, .videos]),
-                preferredItemEncoding: .compatible
+                // Anything else makes the system convert it first, and quality is lost twice.
+                preferredItemEncoding: .current
             )
             .onChange(of: picked) { _, item in
                 guard let item else { return }

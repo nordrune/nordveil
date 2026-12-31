@@ -78,10 +78,9 @@ extension ShellModel {
         Task { await self.show(data, for: job) }
         // The other size may be wanted by now.
         try Task.checkCancellation()
-        guard isFullSize else { return try await backend.stagePhoto(data) }
-        let image = try await images.cleanPhoto(data)
+        let image = try await images.cleanPhoto(data, isFullSize: isFullSize)
         try Task.checkCancellation()
-        return try await backend.stageFullPhoto(image)
+        return try await backend.stagePhoto(image)
     }
 
     /// Photos can go in full size. For anything else there is no choice.

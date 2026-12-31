@@ -44,15 +44,13 @@ public protocol CoreLink: ImportLink {
     func hasFiles(_ sources: [FileSource]) async throws -> Bool
     func fileUsage() async throws -> FileUsage
     func removeAllFiles() async throws
-    func resizeImage(_ data: Data, limit: Int32) async throws -> Data
     func imageURI(_ data: Data, limit: Int32) async throws -> String
 }
 
 /// `ChatBackend` on the real core. Holds the user ID and nothing else.
 public actor ChatClient: ChatBackend {
     static let pageSize = 60
-    /// Sizes of upstream's apps: the photo, and the picture inside the message.
-    static let photoBytes: Int32 = 261_120
+    /// Upstream's size of the picture inside the message.
     static let previewCharacters: Int32 = 14_000
     /// Upstream's app gives sends and receipts the same time to finish.
     static let suspendGraceMicroseconds = 15_000_000

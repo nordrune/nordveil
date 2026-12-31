@@ -24,8 +24,9 @@ public protocol ImageCleaner: Sendable {
     /// else, which then goes as it is. Throws for an image it cannot read, because that could hold a
     /// place.
     func cleanFile(at url: URL, into copy: URL) async throws -> ImageFormat?
-    /// A photo in full size, for `FileBackend.stageFullPhoto`.
-    func cleanPhoto(_ data: Data) async throws -> CleanImage
+    /// A photo for `FileBackend.stagePhoto`, made from the original in one step. Without
+    /// `isFullSize` it is no larger than `ImageRule.standardBytes`.
+    func cleanPhoto(_ data: Data, isFullSize: Bool) async throws -> CleanImage
 }
 
 /// What `ImageCleaner` decides from the header of a file, and how it writes the picture.
@@ -35,6 +36,9 @@ public enum ImageRule {
     static let filePixels = 8_192
     /// Leaves room below what this app still opens as a photo.
     public static let photoBytes = Int(MessageFile.photoLimit / 10 * 9)
+    /// The limit of upstream's apps. With the name, the length, and the seal it fills one chunk of
+    /// 256 KiB on the file servers, and every app fetches it without asking.
+    public static let standardBytes = 261_120
 
     public struct Attempt: Equatable, Sendable {
         public let format: ImageFormat
@@ -62,11 +66,7 @@ public enum ImageRule {
         }
     }
 
-    /// Whether the core takes a still image as it is. Any other has to be made again first.
-    public static func coreReads(type: String, side: Int?) -> Bool {
-        ["public.jpeg", "public.png"].contains(type) && side.map { $0 <= photoPixels } == true
-    }
-
+    /// Someone who sends a picture as a file wants all of it, so this stays above the best photo.
     public static func fileAttempt(isPNG: Bool, hasAlpha: Bool) -> Attempt {
         isPNG || hasAlpha ? .png(filePixels) : .jpeg(0.9, filePixels)
     }
@@ -74,8 +74,57 @@ public enum ImageRule {
     /// In the order to try them, until one is no larger than `photoBytes`. The last one always is.
     public static func photoAttempts(isPNG: Bool, hasAlpha: Bool) -> [Attempt] {
         if hasAlpha { return [photoPixels, 2_896, 2_048, 1_448].map(Attempt.png) }
-        let photos = [0.9, 0.8, 0.65, 0.5].map { Attempt.jpeg($0, photoPixels) }
+        let photos = [0.84, 0.76, 0.65, 0.5].map { Attempt.jpeg($0, photoPixels) }
         return isPNG ? [.png(photoPixels)] + photos : photos
+    }
+
+    /// In the order to try them, until one is no larger than `standardBytes`. The last one always is.
+    /// `bytes` is the size of the original.
+    ///
+    /// A picture with fewer pixels looks better than one with a quality below `fair`, so the size
+    /// goes down first. Screenshots, and pictures that are small already, may fit as they are, and
+    /// their text would suffer most from a smaller size.
+    public static func standardAttempts(isPNG: Bool, hasAlpha: Bool, bytes: Int) -> [Attempt] {
+        let mayFit = bytes <= 2 * standardBytes
+        if hasAlpha {
+            let sides = [2_048, 1_448, 1_024, 724, 512, 362, 240]
+            return ((mayFit ? [photoPixels] : []) + sides).map(Attempt.png)
+        }
+        let sides =
+            (isPNG || mayFit ? [photoPixels, 2_880, 2_432] : [])
+            + [2_048, 1_792, 1_600, 1_440, 1_280, 1_152, 1_024]
+        return (isPNG && mayFit ? [.png(photoPixels)] : [])
+            + sides.flatMap { side in
+                stride(from: 90, through: fair, by: -2).map { .jpeg(Double($0) / 100, side) }
+            } + [.jpeg(0.5, 1_024), .jpeg(0.5, 640)]
+    }
+
+    /// Percent.
+    private static let fair = 66
+
+    /// The first attempt that `make` has a result for. Fewer calls than one for each, because a lower
+    /// quality of the same size always takes fewer bytes.
+    public static func firstFit<Result>(
+        _ attempts: [Attempt], _ make: (Attempt) throws -> Result?
+    ) rethrows -> Result? {
+        var rest = attempts[...]
+        while let top = rest.first {
+            let group = rest.prefix { $0.format == top.format && $0.pixels == top.pixels }
+            rest = rest.dropFirst(group.count)
+            if let best = try make(top) { return best }
+            var (tooLarge, fitting) = (group.startIndex, group.endIndex - 1)
+            guard fitting > tooLarge, var found = try make(group[fitting]) else { continue }
+            while fitting - tooLarge > 1 {
+                let middle = (tooLarge + fitting) / 2
+                if let better = try make(group[middle]) {
+                    (found, fitting) = (better, middle)
+                } else {
+                    tooLarge = middle
+                }
+            }
+            return found
+        }
+        return nil
     }
 }
 

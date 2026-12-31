@@ -144,12 +144,6 @@ private func transfers(_ who: String) -> [MessageFile] {
     func rewrittenImageKeepsItsStem(name: String, format: ImageFormat, expected: String) {
         #expect(FileName.image(name, as: format) == expected)
     }
-
-    @Test func stagedPhotoGetsItsKindFromTheCore() async throws {
-        let photo = try await ChatClient(link: ScriptedLink()).stagePhoto(Data([1]))
-        #expect(photo.name.hasSuffix(".png") && photo.size == Int64(ScriptedLink.png.count))
-        #expect(photo.preview != nil)
-    }
 }
 
 @Suite struct TemporaryExportTests {

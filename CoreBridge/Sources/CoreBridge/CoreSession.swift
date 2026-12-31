@@ -86,10 +86,6 @@ public actor CoreSession {
         try await openTransport().decryptFile(at: path, key: key, to: target)
     }
 
-    public func resizeImage(_ data: Data, limit: Int32) async throws -> Data {
-        try await openTransport().resizeImage(data, limit: limit)
-    }
-
     public func imageURI(_ data: Data, limit: Int32) async throws -> String {
         try await openTransport().imageURI(data, limit: limit)
     }

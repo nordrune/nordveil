@@ -192,14 +192,6 @@ private let json = PasteType(
         }
         #expect(value == 1)
     }
-
-    @Test(arguments: [
-        ("public.jpeg", 4_096, true), ("public.png", 100, true), ("public.png", 4_097, false),
-        ("public.heic", 100, false), ("public.jpeg", nil, false),
-    ])
-    func coreReadsSmallJPEGAndPNG(type: String, side: Int?, isRead: Bool) {
-        #expect(ImageRule.coreReads(type: type, side: side) == isRead)
-    }
 }
 
 @MainActor

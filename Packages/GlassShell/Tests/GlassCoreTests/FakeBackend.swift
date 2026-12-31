@@ -219,13 +219,10 @@ actor FakeBackend: ChatBackend {
         try await record(.change("unread \(ref.id) \(isUnread)"))
     }
 
-    func stagePhoto(_ data: Data) async throws -> StagedFile {
-        try await record(.attach)
-        return staged("IMG.jpg", photo: true)
-    }
-    func stageFullPhoto(_ photo: CleanImage) async throws -> StagedFile {
-        try await record(.change("full size"))
-        return staged("HD.jpg", photo: true)
+    func stagePhoto(_ photo: CleanImage) async throws -> StagedFile {
+        let isFullSize = photo.data == FakeImages.fullSize
+        try await record(isFullSize ? .change("full size") : .attach)
+        return staged(isFullSize ? "HD.jpg" : "IMG.jpg", photo: true)
     }
     func stageFile(at url: URL, name: String) async throws -> StagedFile {
         stagedURLs.append(url)
@@ -603,14 +600,16 @@ extension CallCommand {
 /// Takes every file for something else than an image, unless it is told otherwise.
 struct FakeImages: ImageCleaner {
     var file: @Sendable (URL) async throws -> ImageFormat? = { _ in nil }
+    /// Before a photo is made in full size.
     var photo: @Sendable () async throws -> Void = {}
+    static let fullSize = Data("full size".utf8)
 
     func cleanFile(at url: URL, into copy: URL) async throws -> ImageFormat? {
         try await file(url)
     }
-    func cleanPhoto(_ data: Data) async throws -> CleanImage {
-        try await photo()
-        return CleanImage(data: data, format: .jpeg)
+    func cleanPhoto(_ data: Data, isFullSize: Bool) async throws -> CleanImage {
+        if isFullSize { try await photo() }
+        return CleanImage(data: isFullSize ? Self.fullSize : data, format: .jpeg)
     }
 }
 

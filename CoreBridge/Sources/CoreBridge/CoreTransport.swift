@@ -86,9 +86,8 @@ public protocol CoreTransport: Sendable {
     func readFile(at path: String, key: FileKey) async throws -> Data
     /// Decrypts a file into another one. The caller protects and deletes that one.
     func decryptFile(at path: String, key: FileKey, to target: String) async throws
-    /// A JPEG or PNG of at most `limit` bytes, without the metadata of the original.
-    func resizeImage(_ data: Data, limit: Int32) async throws -> Data
-    /// The same as a data URI of at most `limit` characters.
+    /// A smaller JPEG or PNG as a data URI of at most `limit` characters, without the metadata of the
+    /// original.
     func imageURI(_ data: Data, limit: Int32) async throws -> String
 
     /// Encrypts and decrypts the frames of one call. It outlives a closed store.

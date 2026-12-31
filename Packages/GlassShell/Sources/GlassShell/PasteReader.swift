@@ -124,7 +124,7 @@
         /// Animations and drawings go as files.
         @concurrent
         private static func content(of data: Data, name: String) async throws -> PastedContent {
-            if let photo = try await ImageStripper.photo(data) { return .photo(photo) }
+            if ImageStripper.isPhoto(data) { return .photo(data) }
             return .file(try Captures.write(data, name: name))
         }
 
@@ -137,11 +137,10 @@
             case .file, .link: return .file(file)
             case .image:
                 do {
-                    guard let photo = try await ImageStripper.photo(Data(contentsOf: file)) else {
-                        return .file(file)
-                    }
+                    let data = try Data(contentsOf: file)
+                    guard ImageStripper.isPhoto(data) else { return .file(file) }
                     Captures.remove(file)
-                    return .photo(photo)
+                    return .photo(data)
                 } catch {
                     Captures.remove(file)
                     throw error
