@@ -5,31 +5,54 @@ import Testing
 @testable import GlassCore
 
 @Suite struct ReplySwipeTests {
-    private func pulled(_ points: CGFloat) -> ReplySwipe {
+    /// Pulled in `direction`, or against it when negative.
+    private func pulled(
+        _ points: CGFloat, _ direction: ReplySwipeDirection = .leftToRight
+    ) -> ReplySwipe {
         var swipe = ReplySwipe()
-        swipe.move(to: -points)
+        swipe.move(to: direction == .leftToRight ? points : -points, direction: direction)
         return swipe
     }
 
     @Test(arguments: [
-        (CGPoint(x: -300, y: 0), true), (CGPoint(x: -300, y: 190), true),
-        (CGPoint(x: -300, y: -190), true),
+        (CGPoint(x: 300, y: 0), true), (CGPoint(x: 300, y: 190), true),
+        (CGPoint(x: 300, y: -190), true),
         // Scrolling, also when it is slanted.
-        (CGPoint(x: -300, y: 210), false), (CGPoint(x: -300, y: -210), false),
+        (CGPoint(x: 300, y: 210), false), (CGPoint(x: 300, y: -210), false),
         (CGPoint(x: 0, y: 500), false),
-        // Going back to the chat list.
-        (CGPoint(x: 300, y: 0), false), (CGPoint.zero, false),
+        // The other way.
+        (CGPoint(x: -300, y: 0), false), (CGPoint.zero, false),
     ])
-    func onlyAPullToTheLeftBegins(velocity: CGPoint, begins: Bool) {
-        #expect(ReplySwipe.begins(velocity: velocity) == begins)
+    func onlyAPullInItsDirectionBegins(velocity: CGPoint, begins: Bool) {
+        let mirrored = CGPoint(x: -velocity.x, y: velocity.y)
+        #expect(ReplySwipe.begins(velocity: velocity, direction: .leftToRight) == begins)
+        #expect(ReplySwipe.begins(velocity: mirrored, direction: .rightToLeft) == begins)
     }
 
-    @Test func messageFollowsTheFingerThenResists() {
-        #expect(pulled(0).offset == 0 && pulled(30).offset == 30 && pulled(56).offset == 56)
-        let further = [60, 80, 120, 400, 4_000].map { pulled($0).offset }
+    @Test func leftEdgeStaysWithTheSystem() {
+        for x: CGFloat in [-1, 0, 12, 32] {
+            #expect(!ReplySwipe.accepts(touchAt: x, direction: .leftToRight))
+            #expect(ReplySwipe.accepts(touchAt: x, direction: .rightToLeft))
+        }
+        for x: CGFloat in [33, 200, 900] {
+            #expect(ReplySwipe.accepts(touchAt: x, direction: .leftToRight))
+            #expect(ReplySwipe.accepts(touchAt: x, direction: .rightToLeft))
+        }
+    }
+
+    @Test(arguments: ReplySwipeDirection.allCases)
+    func messageFollowsTheFingerThenResists(direction: ReplySwipeDirection) {
+        func offset(_ points: CGFloat) -> CGFloat { pulled(points, direction).offset }
+        #expect(offset(0) == 0 && offset(30) == 30 && offset(56) == 56)
+        let further = [60, 80, 120, 400, 4_000].map(offset)
         #expect(further == further.sorted() && Set(further).count == further.count)
         #expect(further.allSatisfy { $0 > 56 && $0 < 80 })
-        #expect(pulled(-40).offset == 0, "It never moves to the right")
+        #expect(offset(-40) == 0, "It never moves the other way")
+    }
+
+    @Test func messageMovesWithTheFinger() {
+        #expect(ReplySwipeDirection.leftToRight.sign == 1)
+        #expect(ReplySwipeDirection.rightToLeft.sign == -1)
     }
 
     @Test func markIsCompleteWhenLettingGoIsEnough() {
@@ -49,10 +72,10 @@ import Testing
 
     @Test func pullingBackOrLosingTheTouchAnswersNothing() {
         var swipe = pulled(90)
-        swipe.move(to: -40)
+        swipe.move(to: 40, direction: .leftToRight)
         let answersAfterPullingBack = swipe.release()
         #expect(!answersAfterPullingBack && swipe == ReplySwipe())
-        swipe.move(to: -90)
+        swipe.move(to: 90, direction: .leftToRight)
         swipe.cancel()
         let answersAfterCancel = swipe.release()
         #expect(!answersAfterCancel && swipe == ReplySwipe())

@@ -79,6 +79,21 @@ extension Sequence {
         #expect(AppearanceOptions(defaults: defaults).fallback == .initials)
     }
 
+    @Test func repliesSwipeLeftToRightUntilTheUserChooses() throws {
+        let name = "AppearanceTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(AppearanceOptions(defaults: defaults).replySwipeDirection == .leftToRight)
+        for direction in ReplySwipeDirection.allCases.reversed() {
+            let chosen = AppearanceOptions(replySwipeDirection: direction)
+            chosen.save(to: defaults)
+            #expect(AppearanceOptions(defaults: defaults) == chosen)
+        }
+        AppearanceOptions(replySwipeDirection: .rightToLeft).save(to: defaults)
+        defaults.set("newer direction", forKey: "replySwipeDirection")
+        #expect(AppearanceOptions(defaults: defaults).replySwipeDirection == .leftToRight)
+    }
+
     @MainActor
     @Test func onlyOthersInGroupsHaveAnAvatar() async {
         let group = Conversation(ref: .group(5), name: "Crew")
@@ -102,6 +117,7 @@ extension Sequence {
         let model = ShellModel(backend: FakeBackend())
         model.appearance.showsGroupAvatars = true
         model.appearance.fallback = .pixelFace
+        model.appearance.replySwipeDirection = .rightToLeft
         model.showErasedStore()
         #expect(model.appearance == AppearanceOptions())
     }

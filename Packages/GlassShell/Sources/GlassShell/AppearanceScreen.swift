@@ -39,6 +39,24 @@
                                 + "random ID in the group.")
                     }
                 }
+                Section {
+                    Picker("Swipe to reply", selection: $model.appearance.replySwipeDirection) {
+                        ForEach(ReplySwipeDirection.allCases, id: \.self) { direction in
+                            Text(direction.label)
+                                .tag(direction)
+                                .accessibilityIdentifier(
+                                    "appearance.replySwipe.\(direction.rawValue)")
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } header: {
+                    Text("Swipe to reply")
+                } footer: {
+                    Text(
+                        "Which way you pull a message to answer it. A swipe from the left edge of the "
+                            + "screen still goes back.")
+                }
             }
         }
 

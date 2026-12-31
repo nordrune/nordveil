@@ -343,7 +343,10 @@
 
         private func bubble(_ message: Message, showsSender: Bool) -> some View {
             let actions = model.actions(for: message)
-            return SwipeToReply(isEnabled: actions?.canReply == true) {
+            return SwipeToReply(
+                isEnabled: actions?.canReply == true,
+                direction: model.appearance.replySwipeDirection
+            ) {
                 model.reply(to: message)
             } content: {
                 HStack(alignment: .top, spacing: Space.sm) {

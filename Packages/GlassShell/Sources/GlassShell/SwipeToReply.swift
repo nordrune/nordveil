@@ -7,18 +7,21 @@
         import UIKit
     #endif
 
-    /// A message row that can be pulled to the left to answer it. Only this view follows the finger.
+    /// A message row that can be pulled sideways to answer it. Only this view follows the finger.
     struct SwipeToReply<Content: View>: View {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         let isEnabled: Bool
+        let direction: ReplySwipeDirection
         let reply: () -> Void
         @ViewBuilder let content: Content
         @State private var swipe = ReplySwipe()
 
         var body: some View {
             content
-                .offset(x: -swipe.offset)
-                .background(alignment: .trailing) { if swipe.progress > 0 { mark } }
+                .offset(x: swipe.offset * direction.sign)
+                .background(alignment: direction == .leftToRight ? .leading : .trailing) {
+                    if swipe.progress > 0 { mark }
+                }
                 .contentShape(.rect)
                 .sensoryFeedback(.impact(weight: .medium), trigger: swipe.isArmed) { _, isArmed in
                     isArmed
@@ -26,7 +29,8 @@
                 #if os(iOS)
                     .gesture(
                         ReplyPan(
-                            swipe: $swipe, isEnabled: isEnabled, settling: settling, reply: reply))
+                            swipe: $swipe, isEnabled: isEnabled, direction: direction,
+                            settling: settling, reply: reply))
                 #endif
         }
 
@@ -41,7 +45,10 @@
                         : AnyShapeStyle(.quaternary),
                     in: .circle
                 )
-                .scaleEffect(0.5 + swipe.progress / 2, anchor: .trailing)
+                .scaleEffect(
+                    0.5 + swipe.progress / 2,
+                    anchor: direction == .leftToRight ? .leading : .trailing
+                )
                 .opacity(swipe.progress)
                 .animation(settling, value: swipe.isArmed)
                 .accessibilityHidden(true)
@@ -52,15 +59,16 @@
 
     #if os(iOS)
         /// A `DragGesture` cannot turn a finger down, so in a scroll view it holds up the scrolling.
-        /// This one fails at once for everything that is not a pull to the left.
+        /// This one fails at once for everything that is not a pull in its direction.
         private struct ReplyPan: UIGestureRecognizerRepresentable {
             @Binding var swipe: ReplySwipe
             let isEnabled: Bool
+            let direction: ReplySwipeDirection
             let settling: Animation?
             let reply: () -> Void
 
             func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
-                Coordinator()
+                Coordinator(direction: direction)
             }
 
             func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
@@ -72,6 +80,7 @@
             }
 
             func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+                context.coordinator.direction = direction
                 if pan.isEnabled != isEnabled { pan.isEnabled = isEnabled }
             }
 
@@ -79,7 +88,7 @@
                 switch pan.state {
                 case .began, .changed:
                     if let translation = context.converter.localTranslation {
-                        swipe.move(to: translation.x)
+                        swipe.move(to: translation.x, direction: direction)
                     }
                 case .ended:
                     if withAnimation(settling, { swipe.release() }) { reply() }
@@ -89,15 +98,42 @@
             }
 
             final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+                var direction: ReplySwipeDirection
+
+                init(direction: ReplySwipeDirection) {
+                    self.direction = direction
+                }
+
                 func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
                     guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
-                    return ReplySwipe.begins(velocity: pan.velocity(in: pan.view))
+                    return ReplySwipe.begins(
+                        velocity: pan.velocity(in: pan.view), direction: direction)
+                }
+
+                /// The system goes back from anywhere in a thread, so on a message it has to wait.
+                /// Its recognizer is told by identity and not by class, because it may be a screen
+                /// edge pan too, and the one for the real edge must not wait.
+                func gestureRecognizer(
+                    _ recognizer: UIGestureRecognizer,
+                    shouldBeRequiredToFailBy other: UIGestureRecognizer
+                ) -> Bool {
+                    guard direction == .leftToRight else { return false }
+                    var responder: UIResponder? = other.view
+                    while let current = responder {
+                        if let navigation = current as? UINavigationController {
+                            return navigation.interactiveContentPopGestureRecognizer === other
+                        }
+                        responder = current.next
+                    }
+                    return false
                 }
 
                 /// The position of a playing voice message is dragged sideways too.
                 func gestureRecognizer(
                     _ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch
                 ) -> Bool {
+                    let x = touch.location(in: nil).x
+                    guard ReplySwipe.accepts(touchAt: x, direction: direction) else { return false }
                     var view = touch.view
                     while let current = view {
                         if let slider = current as? UISlider, slider.isEnabled { return false }
