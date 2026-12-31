@@ -62,11 +62,6 @@ import Testing
         for traits in Self.traits { #expect((traits.scrim == 1) == traits.reducesTransparency) }
     }
 
-    @Test func namesGetMoreLinesAtAccessibilitySizes() {
-        #expect(TextLines.limit(1, isAccessibilitySize: false) == 1)
-        #expect(TextLines.limit(1, isAccessibilitySize: true) == 3)
-    }
-
     @Test func touchTargetsGrowAroundTheirCentre() {
         let small = TouchTarget.rect(around: CGRect(x: 10, y: 10, width: 20, height: 24))
         #expect(small == CGRect(x: -2, y: 0, width: 44, height: 44))

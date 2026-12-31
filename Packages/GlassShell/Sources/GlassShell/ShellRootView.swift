@@ -42,12 +42,12 @@
             .sheet(item: sheet(fullScreen: false), onDismiss: { uncover() }) { layer($0) }
             #if os(iOS)
                 .fullScreenCover(item: sheet(fullScreen: true), onDismiss: { uncover() }) {
-                    layer($0)
+                    // Pictures, videos, and the camera are dark stages in both appearances.
+                    layer($0).preferredColorScheme(.dark)
                 }
             #endif
             .sheet(isPresented: showsAnswers) {
                 answers
-                    .shellAppearance(model)
                     .environment(\.layoutMetrics, metrics)
                     .interactiveDismissDisabled()
                     .privacyShield(model)
@@ -60,10 +60,6 @@
                 .privacyShield(model)
                 .incomingCalls(model)
                 .environment(\.layoutMetrics, metrics)
-                // Pictures, videos, and the camera are dark stages in both appearances.
-                .preferredColorScheme(
-                    isFullScreen(sheet) ? .dark : model.appearance.mode.colorScheme
-                )
                 .onAppear { isCovered = true }
         }
 

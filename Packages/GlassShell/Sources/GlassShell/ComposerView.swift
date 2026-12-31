@@ -191,8 +191,7 @@
                 GlassEffectContainer(spacing: Space.sm) {
                     HStack(alignment: .bottom, spacing: Space.sm) {
                         if let recording = model.recording {
-                            RecordingBar(model: model, recording: recording)
-                                .shellGlassSurface(in: .capsule)
+                            recordingBar(recording)
                         } else {
                             fields
                         }
@@ -250,6 +249,17 @@
         /// Leaves room for the messages when the text is very large or the screen is low.
         private var maxLines: Int {
             textSize.isAccessibilitySize || metrics.posture == .compactLandscape ? 3 : 6
+        }
+
+        /// Its lines are stacked at accessibility sizes, where the ends of a capsule would cut them.
+        @ViewBuilder
+        private func recordingBar(_ recording: VoiceRecording) -> some View {
+            let bar = RecordingBar(model: model, recording: recording)
+            if textSize.isAccessibilitySize {
+                bar.shellGlassSurface(in: .rect(cornerRadius: Radius.panel))
+            } else {
+                bar.shellGlassSurface(in: .capsule)
+            }
         }
 
         private var fields: some View {

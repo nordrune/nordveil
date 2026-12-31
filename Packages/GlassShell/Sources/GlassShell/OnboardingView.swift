@@ -83,7 +83,7 @@
             }
             .font(.footnote)
             .sheet(isPresented: $showsTerms) {
-                TermsSheet().privacyShield(model).shellAppearance(model)
+                TermsSheet().privacyShield(model)
             }
         }
 

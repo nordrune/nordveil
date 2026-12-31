@@ -144,6 +144,7 @@
     /// Takes the place of the text field while the microphone is on.
     struct RecordingBar: View {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.dynamicTypeSize) private var textSize
         let model: ShellModel
         let recording: VoiceRecording
 
@@ -171,7 +172,7 @@
                     .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                     .fixedSymbol()
                     .accessibilityHidden(true)
-                ReflowingStack {
+                ReflowingStack(spacing: textSize.isAccessibilitySize ? Space.xxs : Space.sm) {
                     Text(clock?.title ?? "Starting")
                         .font(.body.monospacedDigit())
                         .accessibilityIdentifier("voice.elapsed")
@@ -194,6 +195,7 @@
                 .disabled(recording == .starting)
             }
             .padding(.horizontal, Space.sm)
+            .padding(.vertical, Space.xs)
             .frame(minHeight: Space.touch)
         }
 

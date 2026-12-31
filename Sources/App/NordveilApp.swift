@@ -115,13 +115,18 @@ struct NordveilApp: App {
     var body: some Scene {
         WindowGroup {
             root
-                .preferredColorScheme(model.shownAppearance.colorScheme)
+                .background { WindowAppearance(mode: model.shownAppearance) }
+                .onChange(of: model.shownAppearance, initial: true) { _, mode in
+                    WindowAppearance.apply(mode)
+                }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     // First, because the reload that the gate starts waits for this resume.
                     lifecycle?.enter(phase)
                     model.send(.phase(PrivacyGate.Phase(phase), at: .now))
                     switch phase {
-                    case .active: notifications.removeAll()
+                    case .active:
+                        notifications.removeAll()
+                        WindowAppearance.apply(model.shownAppearance)
                     case .background: refreshTask?.schedule()
                     default: break
                     }

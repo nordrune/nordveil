@@ -3,17 +3,6 @@
     import GlassCore
     import SwiftUI
 
-    extension AppearanceMode {
-        /// Nil follows the system.
-        public var colorScheme: ColorScheme? {
-            switch self {
-            case .system: nil
-            case .light: .light
-            case .dark: .dark
-            }
-        }
-    }
-
     /// What lies under the content. Each colour is chosen where it is drawn, so it follows the
     /// appearance, the contrast, and the transparency that the system asks for there.
     struct SurfaceStyle: ShapeStyle {
@@ -62,11 +51,6 @@
     }
 
     extension View {
-        /// The colours of the user. A sheet does not take them from the window, so each needs this.
-        func shellAppearance(_ model: ShellModel) -> some View {
-            preferredColorScheme(model.appearance.mode.colorScheme)
-        }
-
         /// A card or field.
         func raisedSurface(in shape: some InsettableShape) -> some View {
             background(.raised, in: shape).modifier(ContrastBorder(shape: shape))

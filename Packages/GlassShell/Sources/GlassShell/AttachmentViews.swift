@@ -207,7 +207,9 @@
             WrappedLines(
                 sizes: subviews.map {
                     let ideal = $0.sizeThatFits(.unspecified)
-                    return CGSize(width: min(ideal.width, width ?? .infinity), height: ideal.height)
+                    guard let limit = width, ideal.width > limit else { return ideal }
+                    let wrapped = $0.sizeThatFits(ProposedViewSize(width: limit, height: nil))
+                    return CGSize(width: min(wrapped.width, limit), height: wrapped.height)
                 },
                 width: width ?? .infinity, spacing: Space.xs, isTrailing: isTrailing)
         }
