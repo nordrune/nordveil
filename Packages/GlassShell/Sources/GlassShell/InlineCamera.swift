@@ -57,6 +57,8 @@
                     Spacer(minLength: 0)
                 }
             }
+            // Without a picture there is nothing that needs the black of the stage.
+            .background(.raised)
         }
     }
 

@@ -7,6 +7,29 @@ public enum MediaPanel: Hashable, Sendable {
     case camera
 }
 
+/// The panel of the open chat. `ShellModel` has it, because unfolding iPhone Duo makes a new composer.
+public struct MediaPanelState: Equatable, Sendable {
+    public private(set) var current: MediaPanel?
+    /// Since it was opened. Until then, the whole screen can take its place.
+    public private(set) var wasShown = false
+    /// The keyboard was there before the panel.
+    public private(set) var returnsFocus = false
+
+    public init() {}
+
+    /// Another panel in the place of an open one leaves the rest as it was.
+    public mutating func open(_ next: MediaPanel, isFocused: Bool) {
+        if current == nil { (returnsFocus, wasShown) = (isFocused, false) }
+        current = next
+    }
+
+    public mutating func show() {
+        if current != nil, !wasShown { wasShown = true }
+    }
+
+    public mutating func close() { self = MediaPanelState() }
+}
+
 /// How much of the photo library iOS lets this app read.
 public enum LibraryAccess: Equatable, Sendable {
     case unasked

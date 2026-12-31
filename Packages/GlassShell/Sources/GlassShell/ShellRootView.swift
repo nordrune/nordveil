@@ -8,6 +8,10 @@
         @State private var metrics = LayoutMetrics.initial
         /// Stays true until a closing sheet is gone, because UIKit drops an alert over one.
         @State private var isCovered = false
+        #if os(iOS)
+            /// Here, because each posture has a composer of its own.
+            @State private var recents = RecentMedia()
+        #endif
         private let settingsAccessory: AnyView?
         private let callVideo: CallVideo?
 
@@ -44,6 +48,11 @@
                 .fullScreenCover(item: sheet(fullScreen: true), onDismiss: { uncover() }) {
                     // Pictures, videos, and the camera are dark stages in both appearances.
                     layer($0).preferredColorScheme(.dark)
+                }
+                .environment(recents)
+                // A chat that is left takes its composer along, which cannot do this any more.
+                .onChange(of: model.mediaPanel.current) { _, panel in
+                    if panel != .photos { recents.clearSelection() }
                 }
             #endif
             .sheet(isPresented: showsAnswers) {

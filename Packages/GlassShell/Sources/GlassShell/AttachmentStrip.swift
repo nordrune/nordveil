@@ -10,7 +10,9 @@
         var body: some View {
             Text(Message.Attachment.time(seconds))
                 .font(.caption2.weight(.semibold).monospacedDigit())
-                .fixedSymbol()
+                .lineLimit(1)
+                .fixedSize()
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .padding(.horizontal, Space.sm)
                 .padding(.vertical, Space.xxs)
                 .scrimSurface(in: .capsule)
@@ -19,40 +21,56 @@
 
     /// What goes with the next message, in the order it is sent.
     struct AttachmentStrip: View {
-        @Environment(\.layoutMetrics) private var metrics
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         let model: ShellModel
-        @State private var position = ScrollPosition(edge: .leading)
+        let side: CGFloat
+        /// Until a finger moves the strip.
+        @State private var followsNewest = true
 
         var body: some View {
             let ids = model.attachments.map(\.id)
             HStack(spacing: Space.sm) {
-                ScrollView(.horizontal) {
-                    HStack(spacing: Space.sm) {
-                        ForEach(model.attachments) { item in
-                            StagedChip(model: model, item: item, side: side)
-                                .transition(chipTransition)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: Space.sm) {
+                            ForEach(model.attachments) { item in
+                                StagedChip(model: model, item: item, side: side)
+                                    .transition(chipTransition)
+                            }
                         }
                     }
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .defaultScrollAnchor(.trailing, for: .initialOffset)
+                    .onScrollPhaseChange { _, phase in
+                        if phase == .interacting { followsNewest = false }
+                    }
+                    // The newest one is at the end, which has its place only after the layout. The HD
+                    // switch comes later and takes some of the width.
+                    .onScrollGeometryChange(for: [CGFloat].self) { geometry in
+                        [geometry.contentSize.width, geometry.containerSize.width]
+                    } action: { _, _ in
+                        guard followsNewest, let newest = model.attachments.last?.id else { return }
+                        withAnimation(reduceMotion ? nil : .snappy) {
+                            proxy.scrollTo(newest, anchor: .trailing)
+                        }
+                    }
+                    .clipShape(.rect(cornerRadius: Radius.card))
                 }
-                .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                .scrollPosition($position)
-                .clipShape(.rect(cornerRadius: Radius.card))
-                if model.canChooseSize { FullSizeToggle(model: model) }
+                if model.canChooseSize {
+                    FullSizeToggle(model: model)
+                        .dynamicTypeSize(
+                            ...(side < PhotoSize.stagedLow
+                                ? DynamicTypeSize.accessibility1 : .accessibility5))
+                }
             }
             .animation(reduceMotion ? nil : .snappy, value: ids)
-            // The newest one is at the end.
             .onChange(of: ids.count) { old, new in
-                if new > old { position.scrollTo(edge: .trailing) }
+                if new > old { followsNewest = true }
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Attachments")
             .accessibilityIdentifier("composer.attachment")
-        }
-
-        private var side: CGFloat {
-            metrics.posture == .compactLandscape ? PhotoSize.stagedLow : PhotoSize.staged
         }
 
         private var chipTransition: AnyTransition {
@@ -65,6 +83,11 @@
         let model: ShellModel
         let item: StagedItem
         let side: CGFloat
+
+        /// Too low for more than one thing under the button that removes it.
+        private var isTight: Bool { side < PhotoSize.stagedLow }
+        /// A tight one stays as wide, so there is still something beside that button to tap.
+        private var width: CGFloat { max(side, PhotoSize.stagedLow) }
 
         var body: some View {
             content
@@ -102,35 +125,41 @@
         /// of the buttons beside it.
         private var picture: some View {
             Color.clear
-                .frame(width: side, height: side)
+                .frame(width: width, height: side)
                 .background(.quaternary)
                 .overlay {
                     if let picture = item.picture {
                         PictureImage(picture: picture).scaledToFill()
                     }
                 }
-                .overlay {
-                    if item.isPreparing {
-                        ProgressView()
-                            .controlSize(.small)
-                            .padding(Space.sm)
-                            .scrimSurface(in: .circle)
-                    } else if case .video = item.kind {
-                        Image(systemName: "play.fill")
-                            .font(.caption)
-                            .fixedSymbol()
-                            .padding(Space.sm)
-                            .scrimSurface(in: .circle)
-                    }
+                .overlay(alignment: isTight ? .bottomLeading : .center) {
+                    status.padding(isTight ? Space.xs : 0)
                 }
                 .overlay(alignment: .bottomLeading) {
-                    if case .video(let seconds) = item.kind, seconds > 0 {
+                    if !isTight, case .video(let seconds) = item.kind, seconds > 0 {
                         DurationPill(seconds: seconds).padding(Space.xs)
                     }
                 }
                 .clipShape(.rect(cornerRadius: Radius.card))
                 .contentShape(.rect)
                 .privacySensitive()
+        }
+
+        @ViewBuilder
+        private var status: some View {
+            let inset = isTight ? Space.xs : Space.sm
+            if item.isPreparing {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(inset)
+                    .scrimSurface(in: .circle)
+            } else if case .video = item.kind {
+                Image(systemName: "play.fill")
+                    .font(.caption)
+                    .fixedSymbol()
+                    .padding(inset)
+                    .scrimSurface(in: .circle)
+            }
         }
 
         /// The name has room beside the button that removes it. A low card has room for two lines of
@@ -140,12 +169,14 @@
             return VStack(alignment: .leading, spacing: Space.xxs) {
                 if item.isPreparing {
                     ProgressView().controlSize(.small)
-                } else {
+                } else if !isTight {
                     Image(systemName: item.kind.symbol).foregroundStyle(.secondary)
                 }
-                Spacer(minLength: 0)
-                Text(name).lineLimit(1).truncationMode(.middle)
-                if let size = item.file?.size, !isLow || textSize < .xxLarge {
+                if !isTight { Spacer(minLength: 0) }
+                if !isTight || !item.isPreparing {
+                    Text(name).lineLimit(1).truncationMode(.middle)
+                }
+                if !isTight, let size = item.file?.size, !isLow || textSize < .xxLarge {
                     Text(size, format: .byteCount(style: .file))
                         .lineLimit(1)
                         .foregroundStyle(.secondary)
@@ -154,7 +185,8 @@
             .font(.caption)
             .dynamicTypeSize(...(isLow ? DynamicTypeSize.xxxLarge : .accessibility1))
             .padding(Space.sm)
-            .frame(width: side * 1.5, height: side, alignment: .leading)
+            .padding(.trailing, isTight ? Space.xl : 0)
+            .frame(width: width * 1.5, height: side, alignment: .leading)
             .background(.quaternary, in: .rect(cornerRadius: Radius.card))
             .privacySensitive()
         }

@@ -35,6 +35,8 @@ public enum PhotoSize {
     public static let staged: CGFloat = 96
     /// The same where the screen is low.
     public static let stagedLow: CGFloat = 64
+    /// Their height where the keyboard and large text leave even less.
+    public static let stagedTight: CGFloat = Space.touch
 }
 
 public enum Radius {
@@ -46,7 +48,8 @@ public enum Radius {
 public enum Stroke {
     /// Around the avatar of the open chat, and the gap inside it.
     public static let ring: CGFloat = 2
-    /// Around bubbles, cards, and choices when the system asks for more contrast.
+    /// Around bubbles, cards, and choices when the system asks for more contrast, and always around
+    /// the media panel.
     public static let border: CGFloat = 1
 }
 

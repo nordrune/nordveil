@@ -40,7 +40,7 @@
             .frame(maxWidth: .infinity)
             .frame(height: layout.height)
             .clipShape(shape)
-            .raisedSurface(in: shape)
+            .raisedSurface(in: shape, hasEdge: true)
             .accessibilityElement(children: .contain)
             .accessibilityAction(.escape, actions.close)
         }
@@ -70,7 +70,8 @@
         }
     }
 
-    /// Says why there is nothing to see, and scrolls where the panel is low or the text large.
+    /// Says why there is nothing to see. A low panel has it side by side, and it scrolls where the text
+    /// is too large for that.
     struct PanelNotice<Actions: View>: View {
         let title: String
         let symbol: String
@@ -78,25 +79,50 @@
         @ViewBuilder let actions: Actions
 
         var body: some View {
-            ScrollView {
-                VStack(spacing: Space.sm) {
-                    Image(systemName: symbol)
-                        .font(.title)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    Text(title).font(.headline)
-                    if let detail {
-                        Text(detail).font(.footnote).foregroundStyle(.secondary)
-                    }
-                    actions
-                }
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .padding(Space.lg)
+            ViewThatFits(in: .vertical) {
+                tall.padding(.bottom, PanelControls<EmptyView>.height)
+                low.padding(.bottom, PanelControls<EmptyView>.height)
+                ScrollView { low }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .contentMargins(.bottom, PanelControls<EmptyView>.height, for: .scrollContent)
             }
-            .defaultScrollAnchor(.center)
-            .scrollBounceBehavior(.basedOnSize)
-            .contentMargins(.bottom, PanelControls<EmptyView>.height, for: .scrollContent)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+
+        private var tall: some View {
+            VStack(spacing: Space.sm) {
+                icon.font(.title)
+                words
+                actions
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(Space.lg)
+        }
+
+        private var low: some View {
+            FittingStack {
+                HStack(spacing: Space.md) {
+                    icon.font(.title3).fixedSymbol()
+                    VStack(alignment: .leading, spacing: Space.xxs) { words }
+                }
+                actions
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.sm)
+        }
+
+        private var icon: some View {
+            Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+        }
+
+        @ViewBuilder
+        private var words: some View {
+            Text(title).font(.headline)
+            if let detail {
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
+            }
         }
     }
 

@@ -50,6 +50,7 @@ extension ShellModel {
         guard let chat = selected, chat.ref.hasMessages, search == nil else { return }
         search = ThreadSearch(chat: chat.id)
         picked = nil
+        mediaPanel.close()
     }
 
     public func endSearch() {
@@ -112,6 +113,7 @@ extension ShellModel {
     public func beginPicking(_ message: Message) {
         replyTarget = nil
         editTarget = nil
+        mediaPanel.close()
         picked = [message.id]
     }
 

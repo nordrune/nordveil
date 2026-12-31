@@ -178,13 +178,10 @@
         @State private var isPickingFile = false
         @State private var picked: [PhotosPickerItem] = []
         @State private var isFocused = false
-        @State private var panel: MediaPanel?
-        /// Since it was opened. Until then, the whole screen can take its place.
-        @State private var hasShownPanel = false
-        /// The keyboard was there before the panel.
-        @State private var returnsFocus = false
+        /// Of the quote or the voice message over the text.
+        @State private var noteHeight: CGFloat = 0
         #if os(iOS)
-            @State private var recents = RecentMedia()
+            @Environment(RecentMedia.self) private var recents
         #endif
 
         init(model: ShellModel, conversation: Conversation, availableHeight: CGFloat) {
@@ -195,6 +192,8 @@
             _text = State(
                 initialValue: model.editTarget?.editText ?? model.drafts[conversation.id] ?? "")
         }
+
+        private var panel: MediaPanel? { model.mediaPanel.current }
 
         private var waitingText: String {
             model.editTarget?.editText ?? model.drafts[conversation.id] ?? ""
@@ -262,7 +261,8 @@
                 .animation(reduceMotion ? nil : .snappy, value: showsPicker)
                 .animation(reduceMotion ? nil : .snappy, value: shownPanel == nil)
             }
-            .onChange(of: allowsPanel) { _, isAllowed in
+            // Also at first, because the panel can be older than this view.
+            .onChange(of: allowsPanel, initial: true) { _, isAllowed in
                 if !isAllowed { closePanel(restoresFocus: false) }
             }
             .task(id: panel != nil && layout.height == nil && !isFocused) {
@@ -323,7 +323,7 @@
                     model: model, recents: recents, panel: panel, layout: layout,
                     width: barSize.width, actions: panelActions
                 )
-                .onAppear { hasShownPanel = true }
+                .onAppear { model.mediaPanel.show() }
                 .transition(pickerTransition)
             #endif
         }
@@ -345,9 +345,8 @@
                     isPickingPhoto = true
                     return
                 }
-                if panel == nil { (returnsFocus, hasShownPanel) = (isFocused, false) }
+                model.mediaPanel.open(next, isFocused: isFocused)
                 isFocused = false
-                panel = next
             #else
                 isPickingPhoto = true
             #endif
@@ -355,19 +354,19 @@
 
         private func closePanel(restoresFocus: Bool = true) {
             guard panel != nil else { return }
-            panel = nil
+            let returnsFocus = model.mediaPanel.returnsFocus
+            model.mediaPanel.close()
             #if os(iOS)
                 recents.clearSelection()
             #endif
             if restoresFocus, returnsFocus { isFocused = true }
-            returnsFocus = false
         }
 
         /// There is no room for it, also without the keyboard, which needs a moment to go.
         private func replacePanel() async {
             do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
             guard let missed = panel else { return }
-            let wasShown = hasShownPanel
+            let wasShown = model.mediaPanel.wasShown
             closePanel(restoresFocus: false)
             guard !wasShown else { return }
             switch missed {
@@ -440,9 +439,26 @@
             }
         }
 
-        /// Leaves room for the messages when the text is very large or the screen is low.
-        private var maxLines: Int {
-            textSize.isAccessibilitySize || metrics.posture == .compactLandscape ? 3 : 6
+        private var fieldLayout: ComposerLayout {
+            #if os(iOS)
+                let line = UIFont.preferredFont(forTextStyle: .body).lineHeight.rounded(.up)
+            #else
+                let line = ComposerLayout.line
+            #endif
+            return ComposerLayout(
+                room: availableHeight, above: hasNote ? noteHeight : 0, line: line,
+                hasChips: hasChips, posture: metrics.posture,
+                isLargeText: textSize.isAccessibilitySize)
+        }
+
+        private var hasVoice: Bool {
+            !model.voiceParts.isEmpty || model.attachments.first?.isVoice == true
+        }
+
+        private var hasChips: Bool { !hasVoice && !model.attachments.isEmpty }
+
+        private var hasNote: Bool {
+            hasVoice || model.editTarget != nil || model.replyTarget != nil
         }
 
         /// Its lines are stacked at accessibility sizes, where the ends of a capsule would cut them.
@@ -457,6 +473,28 @@
         }
 
         private var fields: some View {
+            let layout = fieldLayout
+            return VStack(alignment: .leading, spacing: Space.sm) {
+                if hasNote {
+                    note.onGeometryChange(for: CGFloat.self) {
+                        $0.size.height
+                    } action: {
+                        noteHeight = $0
+                    }
+                }
+                if hasChips { AttachmentStrip(model: model, side: layout.chipSide) }
+                ComposerField(
+                    model: model, text: typedText, isFocused: $isFocused, selection: $selection,
+                    editor: editor, maxLines: layout.maxLines)
+            }
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, ComposerLayout.padding)
+            .shellGlassSurface(in: .rect(cornerRadius: Radius.panel), interactive: true)
+            // The keyboard could push the camera away in the middle of a video.
+            .allowsHitTesting(!model.isFilming)
+        }
+
+        private var note: some View {
             VStack(alignment: .leading, spacing: Space.sm) {
                 if let target = model.editTarget {
                     banner(target, title: "Edit message", cancel: "Cancel edit") {
@@ -469,20 +507,10 @@
                 }
                 if !model.voiceParts.isEmpty {
                     LongRecording(model: model)
-                } else if model.attachments.first?.isVoice == true {
+                } else if hasVoice {
                     StagedVoice(model: model)
-                } else if !model.attachments.isEmpty {
-                    AttachmentStrip(model: model)
                 }
-                ComposerField(
-                    model: model, text: typedText, isFocused: $isFocused, selection: $selection,
-                    editor: editor, maxLines: maxLines)
             }
-            .padding(.horizontal, Space.lg)
-            .padding(.vertical, Space.md)
-            .shellGlassSurface(in: .rect(cornerRadius: Radius.panel), interactive: true)
-            // The keyboard could push the camera away in the middle of a video.
-            .allowsHitTesting(!model.isFilming)
         }
 
         private var sendButton: some View {

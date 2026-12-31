@@ -55,9 +55,10 @@
     }
 
     extension View {
-        /// A card or field.
-        func raisedSurface(in shape: some InsettableShape) -> some View {
-            background(.raised, in: shape).modifier(ContrastBorder(shape: shape))
+        /// A card or field. One with dark content needs an edge on true black.
+        func raisedSurface(in shape: some InsettableShape, hasEdge: Bool = false) -> some View {
+            background(.raised, in: shape)
+                .modifier(ContrastBorder(shape: shape, isAlwaysShown: hasEdge))
         }
 
         @ViewBuilder
@@ -84,14 +85,19 @@
     private struct ContrastBorder<Outline: InsettableShape>: ViewModifier {
         @Environment(\.colorSchemeContrast) private var contrast
         let shape: Outline
+        var isAlwaysShown = false
 
         func body(content: Content) -> some View {
             content.overlay {
-                if contrast == .increased {
-                    shape.strokeBorder(.secondary, lineWidth: Stroke.border)
+                if contrast == .increased || isAlwaysShown {
+                    shape.strokeBorder(line, lineWidth: Stroke.border)
                         .allowsHitTesting(false)
                 }
             }
+        }
+
+        private var line: AnyShapeStyle {
+            contrast == .increased ? AnyShapeStyle(.secondary) : AnyShapeStyle(.separator)
         }
     }
 

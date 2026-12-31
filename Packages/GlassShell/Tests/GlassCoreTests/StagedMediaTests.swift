@@ -124,6 +124,109 @@ private func sends(_ backend: FakeBackend) async -> [FakeBackend.Call] {
     }
 }
 
+@Suite struct ComposerLayoutTests {
+    /// Heights of a line of body text at the standard size, AX3, and AX5.
+    private static let lines: [CGFloat] = [ComposerLayout.line, 48, 64]
+
+    private func layout(
+        room: CGFloat, above: CGFloat = 0, line: CGFloat = ComposerLayout.line,
+        hasChips: Bool = true, posture: Posture = .compactPortrait
+    ) -> ComposerLayout {
+        ComposerLayout(
+            room: room, above: above, line: line, hasChips: hasChips, posture: posture,
+            isLargeText: line > ComposerLayout.line)
+    }
+
+    @Test(arguments: [true, false])
+    func standardTextKeepsItsSizeInPortrait(hasChips: Bool) {
+        let portrait = layout(room: 420, hasChips: hasChips)
+        #expect(portrait.chipSide == PhotoSize.staged && portrait.maxLines == 6)
+        let low = layout(room: 164, hasChips: hasChips, posture: .compactLandscape)
+        #expect(low.chipSide == PhotoSize.stagedLow && low.maxLines == 3)
+    }
+
+    @Test func largeTextOverTheKeyboardGivesUpLinesAndThenTheSizeOfTheChips() {
+        let wide = layout(room: 164, line: 48, posture: .compactLandscape)
+        #expect(wide.chipSide == PhotoSize.stagedLow && wide.maxLines == 1)
+        let tight = layout(room: 150, line: 64, posture: .compactLandscape)
+        #expect(tight.chipSide == PhotoSize.stagedTight && tight.maxLines == 1)
+        let folded = layout(room: 254, line: 64)
+        #expect(folded.chipSide == PhotoSize.staged && folded.maxLines == 1)
+        let closed = layout(room: 420, line: 64)
+        #expect(closed.chipSide == PhotoSize.staged && closed.maxLines == 3)
+    }
+
+    @Test(arguments: lines, Posture.allCases)
+    func fieldStaysInItsRoom(line: CGFloat, posture: Posture) {
+        for above in [0, 60] as [CGFloat] {
+            let least =
+                ComposerLayout.padding * 2 + line + Space.sm + PhotoSize.stagedTight
+                + (above > 0 ? above + Space.sm : 0)
+            for room in stride(from: least, through: 900, by: 7) {
+                let layout = layout(room: room, above: above, line: line, posture: posture)
+                let used =
+                    least - line - PhotoSize.stagedTight + layout.chipSide
+                    + line * CGFloat(layout.maxLines)
+                #expect(used <= room)
+            }
+        }
+    }
+
+    @Test func thereIsAlwaysOneLineAndNothingShrinksBeforeItIsMeasured() {
+        #expect(layout(room: 20, line: 64).maxLines == 1)
+        let first = layout(room: -16)
+        #expect(first.chipSide == PhotoSize.staged && first.maxLines == 6)
+    }
+}
+
+@MainActor
+@Suite struct MediaPanelStateTests {
+    @Test func anotherPanelKeepsWhatWasBeforeTheFirst() {
+        var state = MediaPanelState()
+        state.show()
+        #expect(state == MediaPanelState(), "Nothing is open")
+        state.open(.photos, isFocused: true)
+        #expect(state.current == .photos && state.returnsFocus && !state.wasShown)
+        state.show()
+        state.open(.camera, isFocused: false)
+        #expect(state.current == .camera && state.returnsFocus && state.wasShown)
+        state.close()
+        #expect(state == MediaPanelState())
+        state.open(.photos, isFocused: false)
+        #expect(!state.returnsFocus && !state.wasShown)
+    }
+
+    @Test func panelStaysWithItsChat() async {
+        let model = await opened(FakeBackend())
+        model.mediaPanel.open(.photos, isFocused: true)
+        model.select("@1")
+        #expect(model.mediaPanel.current == .photos, "Folding selects the same chat again")
+        model.select("@2")
+        #expect(model.mediaPanel == MediaPanelState())
+        model.mediaPanel.open(.camera, isFocused: false)
+        model.select(nil)
+        #expect(model.mediaPanel == MediaPanelState())
+    }
+
+    @Test func whatReplacesTheComposerClosesThePanel() async {
+        let model = await opened(FakeBackend())
+        model.mediaPanel.open(.photos, isFocused: true)
+        model.beginSearch()
+        #expect(model.search != nil && model.mediaPanel == MediaPanelState())
+        model.endSearch()
+        model.mediaPanel.open(.photos, isFocused: true)
+        model.beginPicking(message(1))
+        #expect(model.picked != nil && model.mediaPanel == MediaPanelState())
+    }
+
+    @Test func purgeClosesThePanel() async {
+        let model = await opened(FakeBackend())
+        model.mediaPanel.open(.photos, isFocused: true)
+        model.showFailure(ChatFailure.unreadableFile)
+        #expect(model.mediaPanel == MediaPanelState())
+    }
+}
+
 @MainActor
 @Suite struct StagingLaneTests {
     @Test func onlySoManyRunAndTheRestKeepTheirOrder() async {

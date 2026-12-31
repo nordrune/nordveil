@@ -230,6 +230,9 @@ public final class ShellModel {
     @ObservationIgnored var moveArchive: ArchiveExport?
     /// How long the new iPhone waits to hear that the old one is empty. Many attachments take a while.
     @ObservationIgnored var moveAnswerLimit = DispatchTimeInterval.seconds(8)
+    /// What is open over the composer. It goes with the chat, and with everything that takes the place
+    /// of the composer.
+    public var mediaPanel = MediaPanelState()
     /// The camera records a video.
     public var isFilming = false
     /// A download that waits for the user's word.
@@ -484,6 +487,7 @@ public final class ShellModel {
         threadMembers = []
         search = nil
         picked = nil
+        mediaPanel.close()
         revealed = []
         replyTarget = nil
         wantsReplyFocus = false
