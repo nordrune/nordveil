@@ -7,12 +7,14 @@ import UniformTypeIdentifiers
 enum ShareProblem: LocalizedError {
     case noAppGroup
     case nothing
+    case unreadable
     case textTooLong
 
     var errorDescription: String? {
         switch self {
         case .noAppGroup: "This build was not signed correctly, so it cannot take anything."
         case .nothing: "There is nothing here that can be shared."
+        case .unreadable: "This could not be read. Check your connection and free space."
         case .textTooLong: "This text is too long to share."
         }
     }
@@ -34,6 +36,7 @@ struct ShareStager {
             var texts: [String] = []
             var files: [PendingShare.Item] = []
             var skipped = plan.skipped
+            var failure: (any Error)?
             for part in plan.parts {
                 try Task.checkCancellation()
                 do {
@@ -45,13 +48,14 @@ struct ShareStager {
                 } catch {
                     try Task.checkCancellation()
                     skipped += 1
+                    failure = failure ?? (error is ChatFailure ? error : ShareProblem.unreadable)
                 }
             }
             if texts.isEmpty, files.isEmpty {
                 texts = items.compactMap { $0.attributedContentText?.string }
             }
             let text = SharePlan.joined(texts)
-            guard text != nil || !files.isEmpty else { throw ShareProblem.nothing }
+            guard text != nil || !files.isEmpty else { throw failure ?? ShareProblem.nothing }
             guard (text?.utf8.count ?? 0) <= PendingShare.textLimit else {
                 throw ShareProblem.textTooLong
             }
@@ -122,31 +126,36 @@ struct ShareStager {
     }
 
     /// Another app can name any path, also one of ours. The coordinator blocks its thread while a
-    /// cloud provider fetches the file.
+    /// cloud provider fetches the file, until the share is given up.
     private func linkedFile(_ link: URL, in id: UUID) async throws -> PendingShare.Item {
         let own = Self.ownFolders
         let store = store
-        return try await withCheckedThrowingContinuation { continuation in
+        // Apple lets any thread cancel a coordinator.
+        nonisolated(unsafe) let coordinator = NSFileCoordinator()
+        return try await PasteLoad.value { load in
+            let progress = Progress(totalUnitCount: 1)
+            progress.cancellationHandler = { coordinator.cancel() }
             DispatchQueue.global(qos: .userInitiated).async {
                 let isScoped = link.startAccessingSecurityScopedResource()
                 defer { if isScoped { link.stopAccessingSecurityScopedResource() } }
-                var result: Result<PendingShare.Item, any Error>?
+                guard PasteRule.isForeign(link, own: own) else {
+                    return load.answer { throw ShareProblem.nothing }
+                }
                 var problem: NSError?
-                if PasteRule.isForeign(link, own: own) {
-                    NSFileCoordinator().coordinate(readingItemAt: link, error: &problem) { file in
-                        result = Result {
-                            guard PasteRule.isForeign(file, own: own) else {
-                                throw ShareProblem.nothing
-                            }
-                            let type = UTType(filenameExtension: file.pathExtension)?.identifier
-                            return PendingShare.Item(
-                                kind: Self.kind(PasteRule.kind(of: .known(type ?? ""))),
-                                name: try store.keep(file, name: file.lastPathComponent, in: id))
+                coordinator.coordinate(readingItemAt: link, error: &problem) { file in
+                    load.answer {
+                        guard PasteRule.isForeign(file, own: own) else {
+                            throw ShareProblem.nothing
                         }
+                        let type = UTType(filenameExtension: file.pathExtension)?.identifier
+                        return PendingShare.Item(
+                            kind: Self.kind(PasteRule.kind(of: .known(type ?? ""))),
+                            name: try store.keep(file, name: file.lastPathComponent, in: id))
                     }
                 }
-                continuation.resume(with: result ?? .failure(problem ?? ShareProblem.nothing))
+                load.answer { throw problem ?? ShareProblem.nothing }
             }
+            return progress
         }
     }
 

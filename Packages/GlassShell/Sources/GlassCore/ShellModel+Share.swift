@@ -25,15 +25,21 @@ extension ShellModel {
     }
 
     /// Finds a share when iOS did not let the extension open this app, and deletes old ones.
-    func lookForShare() {
-        guard let shares else { return }
-        if awaitedShare != nil { return presentShare() }
-        Task {
+    @discardableResult
+    func lookForShare() -> Task<Void, Never>? {
+        guard let shares else { return nil }
+        if awaitedShare != nil {
+            presentShare()
+            return nil
+        }
+        let generation = contentGeneration
+        return Task {
             let found = await Task.detached {
                 shares.sweep(at: .now)
                 return shares.newest(at: .now)
             }.value
-            if let found { expectShare(found) }
+            guard generation == contentGeneration, let found else { return }
+            expectShare(found)
         }
     }
 

@@ -127,8 +127,8 @@
             case .video: return .video(file)
             case .file: return .file(file)
             case .photo:
-                let data = try Data(contentsOf: file)
-                return ImageStripper.isPhoto(data) ? .photo(data) : .file(file)
+                guard ImageStripper.isPhoto(at: file) else { return .file(file) }
+                return .photo(try Data(contentsOf: file))
             }
         }
 
@@ -140,9 +140,9 @@
             case .video: return .video(file)
             case .file, .link: return .file(file)
             case .image:
+                guard ImageStripper.isPhoto(at: file) else { return .file(file) }
                 do {
                     let data = try Data(contentsOf: file)
-                    guard ImageStripper.isPhoto(data) else { return .file(file) }
                     Captures.remove(file)
                     return .photo(data)
                 } catch {

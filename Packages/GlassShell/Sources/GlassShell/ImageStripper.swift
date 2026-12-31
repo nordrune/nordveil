@@ -51,6 +51,16 @@
             return ImageRule.needsCleaning(type: type, frames: CGImageSourceGetCount(source))
         }
 
+        /// The same for a file, from its size and header alone.
+        static func isPhoto(at file: URL) -> Bool {
+            guard let bytes = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                let source = CGImageSourceCreateWithURL(file as CFURL, uncached),
+                let type = CGImageSourceGetType(source) as String?
+            else { return false }
+            return ImageRule.isPhoto(
+                type: type, frames: CGImageSourceGetCount(source), bytes: Int64(bytes))
+        }
+
         private static func clean(_ file: URL, into copy: URL) throws -> ImageFormat? {
             guard let source = CGImageSourceCreateWithURL(file as CFURL, uncached) else {
                 return nil

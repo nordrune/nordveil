@@ -66,6 +66,12 @@ public enum ImageRule {
         }
     }
 
+    /// Whether a picture on disk goes as a photo, which is read into memory as a whole. Others stay
+    /// on disk and go as files.
+    public static func isPhoto(type: String, frames: Int, bytes: Int64) -> Bool {
+        bytes <= MessageFile.photoLimit && needsCleaning(type: type, frames: frames)
+    }
+
     /// Someone who sends a picture as a file wants all of it, so this stays above the best photo.
     public static func fileAttempt(isPNG: Bool, hasAlpha: Bool) -> Attempt {
         isPNG || hasAlpha ? .png(filePixels) : .jpeg(0.9, filePixels)

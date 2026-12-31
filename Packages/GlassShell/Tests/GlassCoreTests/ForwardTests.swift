@@ -149,6 +149,28 @@ private func forwards(_ backend: FakeBackend) async -> [String] {
         #expect(model.alert?.message.contains("Bo: The app was left") == true)
     }
 
+    /// Each profile numbers its chats on its own, so the same reference is another person there.
+    @Test func anotherProfileNeverGetsWhatWasForwarded() async {
+        let backend = FakeBackend()
+        let model = await opened(backend, [message(5)])
+        await backend.set(sent: [entry(conversation(3), message(9, "secret", outgoing: true))])
+        let first = await backend.hold(.change("forward [5] @1 @2"))
+        let second = await backend.hold(.change("forward [5] @1 @3"))
+        let work = Task { await model.forward([5], to: [conversation(2), conversation(3)]) }
+        await first.reached()
+        model.send(.phase(.background, at: now))
+        first.release()
+        await second.reached()
+        await backend.add(profile: ChatProfile(userID: 2, displayName: "other"))
+        _ = try? await backend.switchProfile(to: 2)
+        await model.send(.phase(.active, at: now))?.value
+        #expect(model.profile?.userID == 2)
+        second.release()
+        await work.value
+        #expect(model.conversations.count == 4)
+        #expect(model.conversations.allSatisfy { $0.preview == nil })
+    }
+
     @Test func reactingPutsTheReactionFirst() async {
         let backend = FakeBackend()
         var written = message(5)

@@ -22,7 +22,18 @@ final class ShareViewController: UIViewController {
         screen.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(screen.view)
         screen.didMove(toParent: self)
+    }
+
+    /// Not earlier, because `openApp` needs the responder chain of the window.
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard work == nil else { return }
         work = Task { await hand() }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        work?.cancel()
     }
 
     private func hand() async {

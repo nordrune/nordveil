@@ -346,6 +346,21 @@ private struct Place {
         #expect(model.awaitedShare == nil && model.alert == nil, "The address came late")
     }
 
+    @Test func purgeDropsAShareThatIsStillLookedFor() async throws {
+        let place = Place()
+        defer { place.clean() }
+        let model = await model(place, FakeBackend(conversations: chats))
+        await model.send(.phase(.active, at: start))?.value
+        let id = try place.stage(text: "hi")
+        let search = model.lookForShare()
+        model.send(.phase(.background, at: start))
+        await search?.value
+        #expect(model.awaitedShare == nil && model.knownShares.isEmpty)
+        #expect(exists(place.folder(id)), "The next load finds it")
+        await model.send(.phase(.active, at: start))?.value
+        #expect(await model.settle { model.content.share?.id == id })
+    }
+
     @Test func unknownAddressShowsOnlyAProblem() async throws {
         let place = Place()
         defer { place.clean() }

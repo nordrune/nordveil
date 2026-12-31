@@ -58,6 +58,7 @@ extension ShellModel {
     /// it without the file and say nothing.
     public func forward(_ ids: [Message.ID], to targets: [Conversation]) async {
         guard let source = selected, !ids.isEmpty, !isWorking else { return }
+        let owner = profile?.userID
         let files = ids.compactMap { message($0)?.file?.source }
         var run = content.forward.flatMap { $0.messages == ids ? $0 : nil } ?? ForwardRun(ids)
         let round = run.add(targets)
@@ -72,7 +73,9 @@ extension ShellModel {
                 let areHere = try await self.backend.hasFiles(files)
                 guard areHere else { throw ChatFailure.fileRemoved }
             }
-            for id in round { await self.forward(to: id, from: source.ref, &run, generation) }
+            for id in round {
+                await self.forward(to: id, from: source.ref, owner: owner, &run, generation)
+            }
             self.unreportedForward = (run, round)
             self.reportForward()
             try self.requireSheet(generation)
@@ -87,8 +90,8 @@ extension ShellModel {
     /// Goes on when the sheet is closed or the app is left, like a message that was submitted. Once
     /// the core has stopped, the chats that are left count as failed.
     private func forward(
-        to id: Conversation.ID, from source: ConversationRef, _ run: inout ForwardRun,
-        _ generation: Int
+        to id: Conversation.ID, from source: ConversationRef, owner: Int64?,
+        _ run: inout ForwardRun, _ generation: Int
     ) async {
         guard let stop = run.stops.first(where: { $0.id == id }) else { return }
         func set(_ state: ForwardRun.State) {
@@ -97,7 +100,6 @@ extension ShellModel {
         }
         guard !isCoreStopped else { return set(.failed("The app was left before this was sent.")) }
         set(.sending)
-        let owner = profile?.userID
         do {
             let entries = try await backend.forward(
                 run.messages, from: source, to: stop.ref, asGroup: stop.asGroup)

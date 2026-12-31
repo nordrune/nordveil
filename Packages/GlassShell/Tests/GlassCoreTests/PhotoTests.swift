@@ -30,6 +30,15 @@ private func opened(_ backend: FakeBackend, _ images: FakeImages = FakeImages())
         #expect(ImageRule.needsCleaning(type: type, frames: frames) == isCleaned)
     }
 
+    @Test(arguments: [
+        ("public.heic", 1, 0, true), ("public.heic", 1, 1, false),
+        ("public.jpeg", 1, 1, false), ("com.compuserve.gif", 12, 0, false),
+    ])
+    func onlyWhatFitsIntoMemoryIsAPhoto(type: String, frames: Int, excess: Int64, isPhoto: Bool) {
+        let bytes = MessageFile.photoLimit + excess
+        #expect(ImageRule.isPhoto(type: type, frames: frames, bytes: bytes) == isPhoto)
+    }
+
     @Test func fileKeepsItsKindAndTransparency() {
         #expect(ImageRule.fileAttempt(isPNG: false, hasAlpha: false) == .jpeg(0.9, 8_192))
         #expect(ImageRule.fileAttempt(isPNG: true, hasAlpha: false) == .png(8_192))
