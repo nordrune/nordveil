@@ -56,7 +56,7 @@ public struct PendingShare: Codable, Equatable, Sendable {
             && items.allSatisfy { FileName.safe($0.name) == $0.name }
     }
 
-    /// One line, such as "2 photos, 1 file, and text".
+    /// One line, such as "2 photos, 1 file, and text", or "Text" alone.
     public var summary: String {
         func count(_ kind: Kind, _ one: String, _ many: String) -> String? {
             let count = items.count { $0.kind == kind }
@@ -64,7 +64,7 @@ public struct PendingShare: Codable, Equatable, Sendable {
         }
         return [
             count(.photo, "photo", "photos"), count(.video, "video", "videos"),
-            count(.file, "file", "files"), text == nil ? nil : "text",
+            count(.file, "file", "files"), text == nil ? nil : items.isEmpty ? "Text" : "text",
         ].compactMap(\.self).formatted()
     }
 }

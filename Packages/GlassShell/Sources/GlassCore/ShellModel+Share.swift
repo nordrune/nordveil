@@ -132,7 +132,9 @@ extension ShellModel {
             self.endSearch()
             self.select(chat.id)
             self.editTarget = nil
-            if let text = incoming.share.text { self.addToDraft(LinkCleaner.clean(text), chat.id) }
+            if let text = incoming.share.text {
+                self.addToDraft(self.privacy.outgoing(text), chat.id)
+            }
             if !files.isEmpty { self.attachShared(files, read: read, convert: convert) }
         }
     }

@@ -119,45 +119,50 @@
                 .shellSoftTopEdge()
                 .disabled(model.isWorking)
                 .overlay { if targets.isEmpty { ContentUnavailableView.search } }
-                // Over the list and not in the bar, so a search leaves it where it is.
-                .safeAreaBar(edge: .bottom) { if !chosen.isEmpty { footer } }
+                // Always there, so the first pick does not move the rows under the finger.
+                .safeAreaBar(edge: .top) { selection }
                 .searchable(text: $query, prompt: "Search")
+                // The system puts the search at the bottom, so sending stays at the top.
+                .searchPresentationToolbarBehavior(.avoidHidingContent)
                 .inlineTitle("Forward to")
-                .toolbar { SheetCloseButton() }
+                .toolbar {
+                    SheetCloseButton()
+                    sendButton
+                }
                 .privacySensitive()
             }
         }
 
-        private var footer: some View {
-            HStack(spacing: Space.sm) {
-                HStack(spacing: Space.xs) {
-                    Text("\(chosen.count) selected")
-                        .font(.subheadline.monospacedDigit().weight(.medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-                        .accessibilityIdentifier("forward.count")
+        private var selection: some View {
+            HStack(spacing: Space.xs) {
+                Text(chosen.isEmpty ? "None selected" : "\(chosen.count) selected")
+                    .font(.subheadline.monospacedDigit().weight(.medium))
+                    .foregroundStyle(chosen.isEmpty ? .secondary : .primary)
+                    .accessibilityIdentifier("forward.count")
+                if !chosen.isEmpty {
                     CancelButton(title: "Clear selection") { picked = [] }
                 }
-                .padding(.horizontal, Space.lg)
-                .frame(minHeight: Space.touch)
-                .shellGlassSurface(in: .capsule)
-                Spacer(minLength: Space.sm)
-                Button(action: forward) {
-                    if model.isWorking {
-                        ProgressView().accessibilityLabel("Forwarding")
-                    } else {
-                        Text(chosen.count > 1 ? "Forward (\(chosen.count))" : "Forward")
-                            .lineLimit(1)
-                    }
-                }
-                .controlSize(.large)
-                .shellGlassButton(prominent: true)
-                .accessibilityIdentifier("forward.send")
+                Spacer(minLength: 0)
             }
-            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-            .disabled(model.isWorking)
+            .frame(minHeight: Space.touch)
             .padding(.horizontal, Space.lg)
-            .padding(.vertical, Space.sm)
+            .disabled(model.isWorking)
+        }
+
+        private var sendButton: some ToolbarContent {
+            ToolbarItem(placement: .confirmationAction) {
+                if model.isWorking {
+                    ProgressView().accessibilityLabel("Forwarding")
+                } else {
+                    Button(action: forward) {
+                        Text("Forward").lineLimit(1).fixedSize()
+                    }
+                    .shellGlassButton(prominent: true)
+                    .barButton()
+                    .disabled(chosen.isEmpty)
+                    .accessibilityIdentifier("forward.send")
+                }
+            }
         }
 
         private func forward() {

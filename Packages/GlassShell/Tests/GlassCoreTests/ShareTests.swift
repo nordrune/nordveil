@@ -61,7 +61,7 @@ private func exists(_ url: URL) -> Bool {
         func item(_ kind: PendingShare.Kind, _ name: String) -> PendingShare.Item {
             PendingShare.Item(kind: kind, name: name)
         }
-        #expect(PendingShare(text: "a", items: []).summary == "text")
+        #expect(PendingShare(text: "a", items: []).summary == "Text")
         let share = PendingShare(
             text: "a", items: [item(.photo, "a"), item(.photo, "b"), item(.file, "c")])
         #expect(share.summary == ["2 photos", "1 file", "text"].formatted())
@@ -270,7 +270,7 @@ private struct Place {
         let resets = model.draftResets
         await deliver(model, to: conversation(1))
         #expect(model.selection == "@1" && model.sheet == nil && model.alert == nil)
-        #expect(model.drafts["@1"] == "before\nhttps://a.example/?id=1", "Without the tracker")
+        #expect(model.drafts["@1"] == "before\nhttps://a.example/?id=1&utm_source=x")
         #expect(model.draftResets == resets + 1, "The open composer reads it again")
         #expect(model.attachments.count == 3)
         #expect(await model.settle { !model.isStaging })
@@ -286,6 +286,26 @@ private struct Place {
         #expect(
             Set(left).isDisjoint(with: ["a.jpg", "b.mov", "c.pdf"]),
             "The copies are encrypted now, but found \(left)")
+    }
+
+    @Test(arguments: [
+        (false, "https://a.example/?id=1&utm_source=x&fbclid=y"), (true, "https://a.example/?id=1"),
+    ])
+    func trackersGoOnlyWhenTheSettingIsOn(cleansLinks: Bool, expected: String) async throws {
+        let place = Place()
+        defer { place.clean() }
+        let model = await model(place, FakeBackend(conversations: chats))
+        await model.send(.phase(.active, at: start))?.value
+        if cleansLinks {
+            var options = model.privacy
+            options.cleansLinks = true
+            await model.set(options)
+        }
+        let id = try place.stage(text: "https://a.example/?id=1&utm_source=x&fbclid=y")
+        model.open(ShareHandoff.url(for: id))
+        #expect(await model.settle { model.content.share != nil })
+        await deliver(model, to: conversation(1))
+        #expect(model.drafts["@1"] == expected)
     }
 
     @Test func whatDoesNotFitIsToldAndDeleted() async throws {
