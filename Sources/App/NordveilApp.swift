@@ -188,7 +188,14 @@ private enum AppIcon {
 
     @Sendable static func set(_ option: AppIconOption) async throws {
         guard UIApplication.shared.alternateIconName != option.alternateIconName else { return }
-        try await UIApplication.shared.setAlternateIconName(option.alternateIconName)
+        do {
+            try await UIApplication.shared.setAlternateIconName(option.alternateIconName)
+        } catch {
+            // Pressing Home during the iOS icon alert throws after the icon has already changed.
+            guard UIApplication.shared.alternateIconName == option.alternateIconName else {
+                throw error
+            }
+        }
     }
 }
 

@@ -804,7 +804,7 @@
             Text(title)
                 .padding(.vertical, Space.sm)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .listRowBackground(Rectangle().fill(.canvas))
+                .background { Rectangle().fill(.canvas).padding(.horizontal, -Space.xl) }
         }
     }
 
