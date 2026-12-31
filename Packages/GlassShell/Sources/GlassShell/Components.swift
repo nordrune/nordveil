@@ -466,7 +466,8 @@
         }
 
         private var mark: String? {
-            if case .group = subject { Symbols.group } else { nil }
+            guard case .group = subject else { return nil }
+            return model.content.group?.access.usesRelays == true ? Symbols.channel : Symbols.group
         }
     }
 

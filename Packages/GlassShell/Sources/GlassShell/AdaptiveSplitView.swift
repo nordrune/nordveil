@@ -46,6 +46,7 @@
         @State private var dragged: SplitState?
         /// The edge stays under the finger, and glides only when the list snaps.
         @State private var followsFinger = false
+        @State private var settledMetrics: LayoutMetrics?
         @GestureState private var isDragging = false
 
         var body: some View {
@@ -70,6 +71,9 @@
             .onChange(of: isDragging) { _, isOn in
                 if !isOn { release() }
             }
+            .onChange(of: metrics, initial: true) { _, next in
+                settledMetrics = next
+            }
             .onChange(of: metrics.allowsSplit) { _, allowsSplit in
                 release()
                 if allowsSplit, model.split.mode == .rail { model.showAllChats() }
@@ -78,7 +82,9 @@
 
         private var shown: SplitState { dragged ?? model.split }
         private var hidesMaster: Bool { metrics.allowsSplit && shown.isCollapsed }
-        private var gliding: Animation? { reduceMotion || followsFinger ? nil : .snappy }
+        private var gliding: Animation? {
+            reduceMotion || followsFinger || settledMetrics != metrics ? nil : .snappy
+        }
 
         /// A hidden list must not show in the safe area beside it either.
         private func uncovered(_ edge: CGFloat) -> CGFloat {

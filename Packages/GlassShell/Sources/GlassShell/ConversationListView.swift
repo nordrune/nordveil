@@ -65,8 +65,17 @@
                 .toolbarVisibility(isRail ? .hidden : .automatic, for: .navigationBar, .bottomBar)
             #endif
             .onChange(of: isRail) { _, isRail in
-                isSearching = !isRail && wantsSearch
+                if isRail {
+                    isSearching = false
+                    wantsSearch = false
+                }
+            }
+            .task(id: wantsSearch && !isRail) {
+                guard wantsSearch, !isRail else { return }
+                await Task.yield()
+                guard !Task.isCancelled, !isRail else { return }
                 wantsSearch = false
+                isSearching = true
             }
             .confirmationDialog(
                 removalTitle, isPresented: isRemoving, titleVisibility: .visible
@@ -413,16 +422,14 @@
         let search: () -> Void
 
         var body: some View {
-            GlassEffectContainer(spacing: Space.sm) {
-                VStack(spacing: Space.sm) {
-                    Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
-                        .railButton()
-                        .accessibilityIdentifier("shell.settings")
-                    NewMenu(model: model).railButton()
-                    Button("Search", systemImage: "magnifyingglass", action: search)
-                        .railButton()
-                        .accessibilityIdentifier("shell.search")
-                }
+            VStack(spacing: Space.sm) {
+                Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
+                    .railButton()
+                    .accessibilityIdentifier("shell.settings")
+                NewMenu(model: model).railButton()
+                Button("Search", systemImage: "magnifyingglass", action: search)
+                    .railButton()
+                    .accessibilityIdentifier("shell.search")
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, Space.sm)
