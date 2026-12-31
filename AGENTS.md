@@ -28,4 +28,5 @@ Nordveil: unofficial third-party AGPL-3.0 iOS client on the untouched upstream S
 2. Read the upstream diff of each file under `sha256`, then update its hash.
 3. Copy the WebRTC revision from upstream's `Package.resolved` into `webrtc` and `project.yml`.
 4. Check that `ghc` and `cabal` still match upstream's workflow files.
-5. Run `make verify-pin`, then `make core` and `make build` on the Mac.
+5. Review `PARITY.json` against the new release, then set its `tag`. `make preflight` fails until it matches.
+6. Run `make verify-pin`, then `make core` and `make build` on the Mac.

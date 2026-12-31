@@ -45,6 +45,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the `make core` toolchain s
 | Path | Contents |
 | --- | --- |
 | `UPSTREAM.json` | Pinned upstream release, commit, file hashes, and link metadata |
+| `PARITY.json` | Upstream iOS features at the pin: done, omitted with a reason, or todo |
 | `CoreBridge/` | Session and transport protocol; `Live/` is the only caller of the C FFI |
 | `Packages/GlassShell/` | `GlassCore` (state, wire protocol, rules, tests) and `GlassShell` (SwiftUI) |
 | `Sources/App/` | Entry point, Keychain, storage, privacy manifest, and core lifecycle |

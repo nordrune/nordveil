@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 import hashlib
+import json
 import subprocess
 import tempfile
 import unittest
@@ -235,6 +236,75 @@ class RepoRules(unittest.TestCase):
         self.assertEqual(group_problems(target), [])
         self.assertEqual(len(group_problems(target | {"entitlements": {}})), 1)
         self.assertEqual(len(group_problems(target | {"info": {}})), 1)
+
+
+class ParityRules(unittest.TestCase):
+    TAG = "v7.1.10"
+
+    def feature(self, **changes):
+        return {"id": "a", "area": "calls", "title": "A", "status": "done"} | changes
+
+    def problems(self, *features, tag=TAG):
+        return preflight.check_parity({"tag": tag, "features": list(features)}, self.TAG)
+
+    def test_accepts_every_status(self):
+        features = (
+            self.feature(),
+            self.feature(id="b", status="todo", note="later"),
+            self.feature(id="c", status="omitted", reason="needs a server"),
+        )
+        self.assertEqual(self.problems(*features), [])
+
+    def test_moving_the_pin_forces_a_review(self):
+        problems = self.problems(self.feature(), tag="v7.1.9")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("UPSTREAM.json", problems[0])
+        self.assertTrue(preflight.check_parity({"features": [self.feature()]}, None))
+
+    def test_rejects_bad_fields(self):
+        for changes, expected in (
+            ({"status": "planned"}, "unknown status"),
+            ({"status": None}, "unknown status"),
+            ({"status": ["done"]}, "unknown status"),
+            ({"status": "omitted"}, "without a reason"),
+            ({"status": "omitted", "reason": " "}, "without a reason"),
+            ({"status": "omitted", "note": "x"}, "without a reason"),
+            ({"title": ""}, "needs a title"),
+            ({"area": " "}, "needs an area"),
+            ({"id": ""}, "needs an id"),
+            ({"id": ["a"]}, "needs an id"),
+        ):
+            with self.subTest(changes):
+                problems = self.problems(self.feature(**changes))
+                self.assertEqual(len(problems), 1)
+                self.assertIn(expected, problems[0])
+
+    def test_rejects_duplicate_ids(self):
+        problems = self.problems(self.feature(), self.feature(title="B"))
+        self.assertEqual(problems, ["PARITY.json: duplicate id a"])
+
+    def test_rejects_other_shapes(self):
+        for manifest in (
+            [],
+            {"tag": self.TAG},
+            {"tag": self.TAG, "features": []},
+            {"tag": self.TAG, "features": {"a": "done"}},
+            {"tag": self.TAG, "features": ["a"]},
+        ):
+            with self.subTest(manifest):
+                self.assertEqual(len(preflight.check_parity(manifest, self.TAG)), 1)
+
+    def test_reads_the_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "PARITY.json"
+            self.assertEqual(
+                preflight.check_parity_file(root, self.TAG), ["PARITY.json: missing"]
+            )
+            path.write_text("{")
+            self.assertIn("invalid JSON", preflight.check_parity_file(root, self.TAG)[0])
+            path.write_text(json.dumps({"tag": self.TAG, "features": [self.feature()]}))
+            self.assertEqual(preflight.check_parity_file(root, self.TAG), [])
 
 
 if __name__ == "__main__":

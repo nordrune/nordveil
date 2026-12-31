@@ -45,6 +45,7 @@ UPDATER_SETTINGS = ("OTA_CONDITIONS", *UPDATER_KEYS)
 OVERLAYS = ("project.core.yml", "project.ota.yml")
 CORE_SOURCE_SUFFIXES = {".hs", ".cabal", ".patch", ".diff", ".a", ".xcframework"}
 APP_GROUP = "$(APP_GROUP_IDENTIFIER)"
+PARITY_STATUSES = {"done", "omitted", "todo"}
 PLACEHOLDERS = ("com.example.simplexglass", "Glass Placeholder")
 
 OCTET = r"\.\d{1,3}"
@@ -166,6 +167,56 @@ def check_pin(pin: dict, license_bytes: bytes) -> list[str]:
     if hashlib.sha256(license_bytes).hexdigest() != pin.get("sha256", {}).get("LICENSE"):
         problems.append("LICENSE: differs from upstream's license at the pin")
     return problems
+
+
+def _is_text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def check_parity(manifest: object, tag: object) -> list[str]:
+    if not isinstance(manifest, dict):
+        return ["PARITY.json: must be an object"]
+    problems = []
+    if not _is_text(tag) or manifest.get("tag") != tag:
+        problems.append(
+            f"PARITY.json: tag {manifest.get('tag')} is not {tag} from UPSTREAM.json, "
+            "review every feature against the new pin"
+        )
+    features = manifest.get("features")
+    if not isinstance(features, list) or not features:
+        return [*problems, "PARITY.json: features must be a non-empty list"]
+    seen = set()
+    for index, feature in enumerate(features):
+        if not isinstance(feature, dict):
+            problems.append(f"PARITY.json: feature {index} must be an object")
+            continue
+        name = feature.get("id")
+        if not _is_text(name):
+            problems.append(f"PARITY.json: feature {index} needs an id")
+            name = f"feature {index}"
+        elif name in seen:
+            problems.append(f"PARITY.json: duplicate id {name}")
+        else:
+            seen.add(name)
+        for key, need in (("title", "a title"), ("area", "an area")):
+            if not _is_text(feature.get(key)):
+                problems.append(f"PARITY.json: {name} needs {need}")
+        status = feature.get("status")
+        if not _is_text(status) or status not in PARITY_STATUSES:
+            problems.append(f"PARITY.json: {name} has unknown status {status!r}")
+        if status == "omitted" and not _is_text(feature.get("reason")):
+            problems.append(f"PARITY.json: {name} is omitted without a reason")
+    return problems
+
+
+def check_parity_file(root: Path, tag: object) -> list[str]:
+    try:
+        manifest = json.loads((root / "PARITY.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ["PARITY.json: missing"]
+    except ValueError as error:
+        return [f"PARITY.json: invalid JSON: {error}"]
+    return check_parity(manifest, tag)
 
 
 def load_yaml(path: Path) -> dict | None:
@@ -301,9 +352,9 @@ def run(root: Path, release: bool = False) -> tuple[list[str], list[str]]:
             problems += check_swift(relative, path.read_text())
         elif path.suffix in {".py", ".sh"} and SPDX not in path.read_text():
             problems.append(f"{relative}: missing '{SPDX}'")
-    problems += check_pin(
-        json.loads((root / "UPSTREAM.json").read_text()), (root / "LICENSE").read_bytes()
-    )
+    pin = json.loads((root / "UPSTREAM.json").read_text())
+    problems += check_pin(pin, (root / "LICENSE").read_bytes())
+    problems += check_parity_file(root, pin.get("tag"))
     identity, identity_warnings = check_identity(
         parse_xcconfig((root / "Config/Base.xcconfig").read_text()), release
     )
