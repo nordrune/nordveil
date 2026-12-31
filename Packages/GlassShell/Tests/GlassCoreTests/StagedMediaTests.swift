@@ -225,6 +225,23 @@ private func sends(_ backend: FakeBackend) async -> [FakeBackend.Call] {
         model.showFailure(ChatFailure.unreadableFile)
         #expect(model.mediaPanel == MediaPanelState())
     }
+
+    @Test func chatLosingWriteOrFileAccessClosesThePanel() async {
+        let model = await opened(FakeBackend())
+        model.mediaPanel.open(.photos, isFocused: true)
+        model.edit("@1") { $0.status = .readOnly }
+        #expect(model.mediaPanel == MediaPanelState())
+
+        model.edit("@1") { $0.status = .ready }
+        model.mediaPanel.open(.camera, isFocused: false)
+        model.edit("@1") { $0.status = .closed("Left") }
+        #expect(model.mediaPanel == MediaPanelState())
+
+        model.edit("@1") { $0.status = .ready }
+        model.mediaPanel.open(.photos, isFocused: true)
+        model.edit("@1") { $0.canSendFiles = false }
+        #expect(model.mediaPanel == MediaPanelState())
+    }
 }
 
 @MainActor

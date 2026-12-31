@@ -134,7 +134,14 @@ public final class ShellModel {
     public internal(set) var stage = Stage.starting
     public internal(set) var profile: ChatProfile?
     public internal(set) var conversations: [Conversation] = [] {
-        didSet { filterList() }
+        didSet {
+            filterList()
+            if mediaPanel.current != nil,
+                selected?.canSend != true || selected?.canSendFiles != true
+            {
+                mediaPanel.close()
+            }
+        }
     }
     public private(set) var sections = ChatList.Sections(requests: [], chats: [])
     /// Tags of the active profile, in the user's order.
