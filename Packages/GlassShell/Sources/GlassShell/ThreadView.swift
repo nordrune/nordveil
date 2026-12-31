@@ -342,29 +342,33 @@
         }
 
         private func bubble(_ message: Message, showsSender: Bool) -> some View {
-            HStack(alignment: .top, spacing: Space.sm) {
-                if model.showsAvatar(of: message) {
-                    Button {
-                        model.sheet = model.senderSheet(of: message)
-                    } label: {
-                        SenderAvatar(model: model, message: message, isShown: showsSender)
-                            .contentShape(.rect.inset(by: -Space.sm))
+            let actions = model.actions(for: message)
+            return SwipeToReply(isEnabled: actions?.canReply == true) {
+                model.reply(to: message)
+            } content: {
+                HStack(alignment: .top, spacing: Space.sm) {
+                    if model.showsAvatar(of: message) {
+                        Button {
+                            model.sheet = model.senderSheet(of: message)
+                        } label: {
+                            SenderAvatar(model: model, message: message, isShown: showsSender)
+                                .contentShape(.rect.inset(by: -Space.sm))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!showsSender)
+                        // The name beside it does the same.
+                        .accessibilityHidden(true)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!showsSender)
-                    // The name beside it does the same.
-                    .accessibilityHidden(true)
+                    spoken(message, actions, showsSender: showsSender)
                 }
-                spoken(message, showsSender: showsSender)
             }
         }
 
         /// The bubble with the name over it and the reactions below.
-        private func spoken(_ message: Message, showsSender: Bool) -> some View {
-            let actions = model.actions(for: message)
-            return VStack(
-                alignment: message.isOutgoing ? .trailing : .leading, spacing: Space.xs
-            ) {
+        private func spoken(
+            _ message: Message, _ actions: MessageActions?, showsSender: Bool
+        ) -> some View {
+            VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: Space.xs) {
                 if showsSender, let sheet = model.senderSheet(of: message) {
                     // Outside the bubble, which reads as one element.
                     Button {

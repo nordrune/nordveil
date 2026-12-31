@@ -183,6 +183,20 @@ private func events(_ lines: [Fixture.Line], _ tag: String, who: String) -> [Cha
         #expect(!MessageActions(for: mine, in: conversation(1)).canForward)
     }
 
+    @Test(arguments: [ConversationRef.contact(1), .group(1)], [true, false])
+    func onlyWhatSomeoneWroteIsAnswered(ref: ConversationRef, outgoing: Bool) {
+        let chat = Conversation(ref: ref, name: "Ann")
+        var written = message(1, outgoing: outgoing)
+        #expect(MessageActions(for: written, in: chat).canReply)
+        #expect(MessageActions(for: attachment(2, outgoing: outgoing), in: chat).canReply)
+        written.isDeleted = true
+        #expect(!MessageActions(for: written, in: chat).canReply)
+        for body in [Message.Body.notice("Bob joined"), .setting("Calls: on")] {
+            let line = Message(id: 3, body: body, isOutgoing: outgoing)
+            #expect(!MessageActions(for: line, in: chat).canReply)
+        }
+    }
+
     @Test func attachmentIsForwardedOnlyWithItsFile() {
         #expect(
             !MessageActions(for: attachment(1, .photo, .offered), in: conversation(1)).canForward)
