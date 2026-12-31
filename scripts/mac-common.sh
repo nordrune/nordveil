@@ -81,6 +81,18 @@ run_beautify() {
   fi
 }
 
+# The type name and the defaults key survive in a stripped binary. Swift can inline a string as short
+# as itms-services into the code, so that one alone proves nothing. Only status 1 means no match.
+require_no_personal_updater() {
+  local status=0
+  LC_ALL=C grep -a -Eq 'PersonalUpdate|personalUpdateDismissed|itms-services' "$1" || status=$?
+  case "$status" in
+    0) die "$1 contains the personal updater" ;;
+    1) ;;
+    *) die "cannot search $1 for the personal updater" ;;
+  esac
+}
+
 # App Store Connect and iOS refuse an extension that does not fit its app.
 require_share_extension() {
   local app="$1" extension="$1/PlugIns/NordveilShare.appex" key

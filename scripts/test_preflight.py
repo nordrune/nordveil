@@ -74,6 +74,26 @@ class SwiftRules(unittest.TestCase):
         path = Path(__file__).resolve().parent.parent / "Sources/App/PersonalUpdate.swift"
         self.assertEqual(preflight.check_swift("Sources/App/PersonalUpdate.swift", path.read_text()), [])
 
+    def test_testflight_guard_finds_the_updater_in_a_binary(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / "Sources/App/PersonalUpdate.swift").read_text()
+        guard = 'source "$1"; require_no_personal_updater "$2"'
+
+        def passes(binary: Path) -> bool:
+            command = ["bash", "-c", guard, "bash", str(root / "scripts/mac-common.sh"), str(binary)]
+            return subprocess.run(command, capture_output=True).returncode == 0
+
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(folder) / "App"
+            self.assertFalse(passes(binary), "an unreadable binary must not pass")
+            binary.write_bytes(b"\xcf\xfa\xed\xfe\0\xff\0Nordveil\0")
+            self.assertTrue(passes(binary))
+            for marker in ("PersonalUpdate", "personalUpdateDismissed", "itms-services"):
+                with self.subTest(marker):
+                    self.assertIn(marker, source, "a renamed marker blinds the guard")
+                    binary.write_bytes(b"\xcf\xfa\xed\xfe\0\xff\0" + marker.encode() + b"\0\xfe")
+                    self.assertFalse(passes(binary))
+
     def test_requires_license_header(self):
         self.assertTrue(preflight.check_swift("A.swift", "let a = 1"))
 
