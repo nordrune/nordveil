@@ -84,13 +84,9 @@
         private var dismissedRelease: String?
         @ObservationIgnored private var isChecking = false
         @ObservationIgnored private var nextCheck: ContinuousClock.Instant?
-        @ObservationIgnored private let defaults: UserDefaults
-        @ObservationIgnored private let respectSimulatorGuard: Bool
 
-        init(defaults: UserDefaults = .standard, respectSimulatorGuard: Bool = true) {
-            self.defaults = defaults
-            self.respectSimulatorGuard = respectSimulatorGuard
-            dismissedRelease = defaults.string(forKey: Self.dismissedKey)
+        init() {
+            dismissedRelease = UserDefaults.standard.string(forKey: Self.dismissedKey)
         }
 
         var isBannerDismissed: Bool {
@@ -101,7 +97,7 @@
 
         func checkIfNeeded(force: Bool = false) async {
             #if targetEnvironment(simulator)
-                if respectSimulatorGuard { return }
+                return
             #endif
             guard !isChecking else { return }
             if !force, let nextCheck, .now < nextCheck { return }
@@ -120,7 +116,7 @@
         /// The settings still offer the build.
         func dismissBanner() {
             guard let release = availableUpdate?.update.release else { return }
-            defaults.set(release, forKey: Self.dismissedKey)
+            UserDefaults.standard.set(release, forKey: Self.dismissedKey)
             dismissedRelease = release
         }
     }

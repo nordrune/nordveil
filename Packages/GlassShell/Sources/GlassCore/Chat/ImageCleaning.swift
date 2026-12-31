@@ -95,12 +95,12 @@ public enum ImageRule {
     /// the picture becomes a JPEG on white, because one clear pixel is not worth the text.
     public static func standardAttempts(isPNG: Bool, hasAlpha: Bool, bytes: Int) -> [Attempt] {
         let mayFit = bytes <= 2 * standardBytes
+        let jpegSides = (isPNG || mayFit ? [photoPixels, 2_880, 2_432] : []) + photoSides
         if hasAlpha {
-            let clear = (mayFit ? [photoPixels] : []) + [2_048, 1_448, 1_024]
-            return clear.map(Attempt.png) + jpegs(photoSides)
+            let clear = (mayFit ? [photoPixels] : []) + [2_048]
+            return clear.map(Attempt.png) + jpegs(jpegSides)
         }
-        return (isPNG && mayFit ? [.png(photoPixels)] : [])
-            + jpegs((isPNG || mayFit ? [photoPixels, 2_880, 2_432] : []) + photoSides)
+        return (isPNG && mayFit ? [.png(photoPixels)] : []) + jpegs(jpegSides)
     }
 
     private static let photoSides = [2_048, 1_792, 1_600, 1_440, 1_280, 1_152, 1_024]

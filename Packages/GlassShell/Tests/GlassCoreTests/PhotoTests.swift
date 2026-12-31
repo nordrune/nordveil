@@ -121,9 +121,13 @@ private func opened(_ backend: FakeBackend, _ images: FakeImages = FakeImages())
     func transparencyGoesBeforeTheTextDoes(bytes: Int) throws {
         let all = ImageRule.standardAttempts(isPNG: true, hasAlpha: true, bytes: bytes)
         let clear = all.prefix { $0.format == .png }
-        #expect(clear.map(\.pixels) == (bytes < 200_000 ? [4_096] : []) + [2_048, 1_448, 1_024])
-        let photo = ImageRule.standardAttempts(isPNG: false, hasAlpha: false, bytes: 3_000_000)
-        #expect(Array(all.dropFirst(clear.count)) == photo, "Then it is like any photo")
+        #expect(clear.map(\.pixels) == (bytes < 200_000 ? [4_096] : []) + [2_048])
+        let opaque = ImageRule.standardAttempts(isPNG: true, hasAlpha: false, bytes: bytes)
+            .drop { $0.format == .png }
+        #expect(
+            Array(all.dropFirst(clear.count)) == Array(opaque),
+            "Then it keeps the screenshot ladder"
+        )
         let last = try #require(all.last)
         #expect(last.format == .jpeg)
         #expect(last.pixels * last.pixels / 2 < ImageRule.standardBytes, "Even noise")
@@ -131,8 +135,8 @@ private func opened(_ backend: FakeBackend, _ images: FakeImages = FakeImages())
 
     /// `fitting` is the longest side at which a PNG of the picture is small enough.
     @Test(arguments: [
-        (4_096, ImageRule.Attempt.png(4_096)), (1_500, .png(1_448)), (1_024, .png(1_024)),
-        (1_023, .jpeg(0.9, 2_048)), (240, .jpeg(0.9, 2_048)),
+        (4_096, ImageRule.Attempt.png(4_096)), (2_048, .png(2_048)),
+        (2_047, .jpeg(0.9, 4_096)), (240, .jpeg(0.9, 4_096)),
     ])
     func clearPictureStaysAPNGOnlyWhileItCanBeRead(fitting: Int, best: ImageRule.Attempt) {
         let attempts = ImageRule.standardAttempts(isPNG: true, hasAlpha: true, bytes: 400_000)
