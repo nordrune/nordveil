@@ -100,7 +100,7 @@
             if model.moveOut.skippedFiles > 0 {
                 MoveStatus(
                     detail:
-                        "\(model.moveOut.skippedFiles) attachments could not be read and will be "
+                        "\(model.moveOut.skippedFiles.formatted()) attachments could not be read and will be "
                         + "lost. Cancel if you still need them.")
             }
             cancel
@@ -126,7 +126,7 @@
                     }
                 }
             }
-            .presentationBackground(.black)
+            .presentationBackground(.canvas)
             .shellAlert(model, isActive: true)
         }
     }
@@ -279,7 +279,7 @@
                     .padding(metrics.gutter)
                     .padding(.vertical, Space.xl)
             }
-            .background(.black)
+            .background(.canvas)
             .shellSoftTopEdge()
             .inlineTitle(title)
         }

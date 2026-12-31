@@ -79,6 +79,7 @@
         /// removed, so there is nothing to confirm here.
         struct CameraScreen: View {
             @Environment(\.layoutMetrics) private var metrics
+            @Environment(\.accessibilityDifferentiateWithoutColor) private var needsShapes
             let model: ShellModel
             @State private var camera = CaptureModel()
 
@@ -179,9 +180,7 @@
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, Space.md)
                     .padding(.vertical, Space.sm)
-                    .background(
-                        .black.opacity(CameraSize.scrim), in: .rect(cornerRadius: Radius.card)
-                    )
+                    .scrimSurface(in: .rect(cornerRadius: Radius.card))
                     .frame(maxWidth: isWide ? PhotoSize.bubbleWidth : metrics.readableWidth)
                     .accessibilityIdentifier("camera.notice")
             }
@@ -198,7 +197,7 @@
                 .font(.footnote.monospacedDigit().weight(.medium))
                 .padding(.horizontal, Space.md)
                 .padding(.vertical, Space.sm)
-                .background(.black.opacity(CameraSize.scrim), in: .capsule)
+                .scrimSurface(in: .capsule)
                 .accessibilityIdentifier("camera.elapsed")
             }
 
@@ -229,13 +228,18 @@
                             Button {
                                 Task { await camera.use(mode) }
                             } label: {
-                                Text(mode.label)
-                                    .font(.footnote.weight(.semibold))
-                                    .padding(.horizontal, Space.md)
-                                    .frame(minHeight: Space.touch)
-                                    .background(.black.opacity(CameraSize.scrim), in: .capsule)
-                                    .shellGlassPill(isSelected: camera.mode == mode)
-                                    .contentShape(.capsule)
+                                HStack(spacing: Space.xs) {
+                                    if needsShapes, camera.mode == mode {
+                                        Image(systemName: "checkmark")
+                                    }
+                                    Text(mode.label)
+                                }
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, Space.md)
+                                .frame(minHeight: Space.touch)
+                                .scrimSurface(in: .capsule)
+                                .shellGlassPill(isSelected: camera.mode == mode)
+                                .contentShape(.capsule)
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(camera.mode == mode ? .isSelected : [])
@@ -300,6 +304,8 @@
                             FocusMark().position(focus.point).id(focus.id)
                         }
                     }
+                    // The camera is told where the finger is, which never mirrors.
+                    .environment(\.layoutDirection, .leftToRight)
                     .accessibilityElement()
                     .accessibilityLabel("Camera picture")
                     .accessibilityIdentifier("camera.preview")
@@ -349,7 +355,7 @@
                         .font(.footnote.weight(.semibold).monospacedDigit())
                         .padding(.horizontal, Space.md)
                         .frame(minWidth: Space.touch, minHeight: Space.touch)
-                        .background(.black.opacity(CameraSize.scrim), in: .capsule)
+                        .scrimSurface(in: .capsule)
                         .shellGlassSurface(in: .capsule, interactive: true)
                         .contentShape(.capsule)
                 }
@@ -368,6 +374,7 @@
         }
 
         private struct CameraButton: View {
+            @Environment(\.accessibilityReduceMotion) private var reduceMotion
             @Environment(\.isEnabled) private var isEnabled
             let title: String
             let symbol: String
@@ -378,9 +385,10 @@
                     Label(title, systemImage: symbol)
                         .labelStyle(.iconOnly)
                         .font(.headline)
-                        .contentTransition(.symbolEffect(.replace))
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                        .fixedSymbol()
                         .frame(width: Space.touch, height: Space.touch)
-                        .background(.black.opacity(CameraSize.scrim), in: .circle)
+                        .scrimSurface(in: .circle)
                         .shellGlassSurface(in: .circle, interactive: true)
                         .contentShape(.circle)
                 }
@@ -390,6 +398,7 @@
         }
 
         private struct ShutterButton: View {
+            @Environment(\.accessibilityReduceMotion) private var reduceMotion
             let mode: CameraMode
             /// Takes a photo or records right now.
             let isOn: Bool
@@ -399,10 +408,10 @@
                 Button(action: action) {
                     Circle()
                         .strokeBorder(.white, lineWidth: Space.xs)
-                        .background(.black.opacity(CameraSize.scrim), in: .circle)
+                        .background(.scrim, in: .circle)
                         .frame(width: CameraSize.shutter, height: CameraSize.shutter)
                 }
-                .buttonStyle(ShutterStyle(mode: mode, isOn: isOn))
+                .buttonStyle(ShutterStyle(mode: mode, isOn: isOn, reducesMotion: reduceMotion))
                 .sensoryFeedback(.impact(weight: .medium), trigger: isOn) { _, isOn in isOn }
                 .accessibilityLabel(
                     mode == .photo ? "Take photo" : isOn ? "Stop recording" : "Record video"
@@ -414,6 +423,7 @@
         private struct ShutterStyle: ButtonStyle {
             let mode: CameraMode
             let isOn: Bool
+            let reducesMotion: Bool
 
             func makeBody(configuration: Configuration) -> some View {
                 let isStop = mode == .video && isOn
@@ -426,8 +436,11 @@
                         .fill(mode == .photo ? Color.white : .red)
                         .padding(isStop ? Space.xl : Space.sm)
                         .scaleEffect(configuration.isPressed || (isOn && !isStop) ? 0.86 : 1)
-                        .animation(.snappy(duration: 0.15), value: configuration.isPressed)
-                        .animation(.snappy(duration: 0.2), value: isStop)
+                        .animation(
+                            reducesMotion ? nil : .snappy(duration: 0.15),
+                            value: configuration.isPressed
+                        )
+                        .animation(reducesMotion ? nil : .snappy(duration: 0.2), value: isStop)
                     }
                     .contentShape(.circle)
             }

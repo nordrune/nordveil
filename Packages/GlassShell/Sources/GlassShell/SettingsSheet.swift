@@ -57,7 +57,7 @@
                 .toolbar { SheetCloseButton() }
                 .safeAreaBar(edge: .bottom) { accessory }
             }
-            .presentationBackground(.black)
+            .presentationBackground(.canvas)
         }
     }
 
@@ -73,7 +73,8 @@
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(profile.displayName).font(.headline)
                     if !detail.isEmpty {
-                        Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                        Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                            .growingLineLimit(2)
                     }
                 }
             }
@@ -143,7 +144,7 @@
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(profile.isActive ? .isSelected : [])
                 .accessibilityIdentifier("profile.\(profile.userID)")
-                Menu("Actions for \(profile.displayName)", systemImage: "ellipsis") {
+                Menu {
                     Button(
                         profile.isMuted ? "Unmute" : "Mute",
                         systemImage: profile.isMuted ? "bell" : "bell.slash"
@@ -153,8 +154,9 @@
                     Button("Delete", systemImage: "trash", role: .destructive) {
                         deletionID = profile.userID
                     }
+                } label: {
+                    MoreLabel(title: "Actions for \(profile.displayName)")
                 }
-                .labelStyle(.iconOnly)
                 .accessibilityIdentifier("profile.actions.\(profile.userID)")
             }
         }

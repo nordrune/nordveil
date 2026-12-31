@@ -32,11 +32,11 @@
                     .padding(Space.lg)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .background(.black)
+                .background(.canvas)
                 .inlineTitle("Connect")
                 .toolbar { SheetCloseButton() }
             }
-            .presentationBackground(.black)
+            .presentationBackground(.canvas)
         }
     }
 
@@ -56,9 +56,10 @@
                         .textFieldStyle(.plain)
                         .verbatimInput()
                         .padding(Space.md)
-                        .background(.quaternary, in: .rect(cornerRadius: Radius.field))
+                        .raisedSurface(in: .rect(cornerRadius: Radius.field))
+                        .privacySensitive()
                         .accessibilityIdentifier("connect.link")
-                    HStack(spacing: Space.md) {
+                    FittingStack {
                         PasteButton(payloadType: String.self) { strings in
                             guard let first = strings.first else { return }
                             Task { @MainActor in
@@ -123,7 +124,7 @@
             } label: {
                 HStack(spacing: Space.md) {
                     Avatar(model: model, conversation: contact)
-                    Text(contact.name).lineLimit(1)
+                    Text(contact.name).growingLineLimit(1)
                     Spacer(minLength: Space.sm)
                     if contact.isIncognito {
                         Image(systemName: Symbols.incognito)
@@ -168,12 +169,12 @@
                 }
                 .frame(maxWidth: .infinity)
                 .padding(Space.xl)
-                .background(.quaternary, in: .rect(cornerRadius: Radius.card))
+                .raisedSurface(in: .rect(cornerRadius: Radius.card))
                 .privacySensitive()
                 if let audience = offer.audience {
                     IdentityPicker(model: model, audience: audience, incognito: $incognito)
                 }
-                HStack(spacing: Space.md) {
+                FittingStack {
                     Button("Cancel") { model.discardOffer() }
                         .shellGlassButton()
                         .accessibilityIdentifier("connect.cancel")
@@ -255,7 +256,7 @@
             ScrollView {
                 AddressView(model: model).padding(Space.lg)
             }
-            .background(.black)
+            .background(.canvas)
             .shellSoftTopEdge()
             .inlineTitle("My address")
         }
@@ -278,7 +279,7 @@
                 if let address = model.content.address {
                     LinkCard(link: address.link, caption: caption(address.settings))
                     settings(address)
-                    HStack(spacing: Space.md) {
+                    FittingStack {
                         Button("Replace") { removal = .replace }
                             .shellGlassButton()
                             .accessibilityIdentifier("address.replace")
@@ -356,7 +357,7 @@
                     .accessibilityIdentifier("address.rotate")
             }
             .padding(Space.lg)
-            .background(.quaternary, in: .rect(cornerRadius: Radius.card))
+            .raisedSurface(in: .rect(cornerRadius: Radius.card))
             .disabled(model.isWorking)
         }
 
@@ -403,7 +404,7 @@
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                HStack(spacing: Space.md) {
+                FittingStack {
                     Button("Copy", systemImage: "doc.on.doc") { Clipboard.copy(link.shareable) }
                         .shellGlassButton()
                         .accessibilityIdentifier("link.copy")

@@ -92,7 +92,7 @@
                         Text(
                             archive.skippedFiles == 0
                                 ? "The copy in this app is deleted when you leave this screen."
-                                : "\(archive.skippedFiles) attachments could not be added. "
+                                : "\(archive.skippedFiles.formatted()) attachments could not be added. "
                                     + "The copy in this app is deleted when you leave this screen.")
                     }
                     Section {
@@ -158,7 +158,7 @@
                     .accessibilityIdentifier("restore.choose")
                     if let file {
                         Text(file.lastPathComponent)
-                            .lineLimit(1).truncationMode(.middle)
+                            .growingLineLimit(1).truncationMode(.middle)
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("restore.file")
                     }

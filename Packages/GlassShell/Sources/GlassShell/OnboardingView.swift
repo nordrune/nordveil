@@ -15,7 +15,7 @@
 
         var body: some View {
             NavigationStack { form }
-                .presentationBackground(.black)
+                .presentationBackground(.canvas)
                 // Alerts of the sheet below cannot come up over this one.
                 .shellAlert(model, isActive: true)
         }
@@ -70,7 +70,7 @@
                 .padding(.top, Space.xl)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(.black)
+            .background(.canvas)
             .onAppear { isFocused = true }
         }
 
@@ -82,7 +82,9 @@
                     .accessibilityIdentifier("onboarding.terms")
             }
             .font(.footnote)
-            .sheet(isPresented: $showsTerms) { TermsSheet().privacyShield(model) }
+            .sheet(isPresented: $showsTerms) {
+                TermsSheet().privacyShield(model).shellAppearance(model)
+            }
         }
 
         private var name: String { displayName.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -94,7 +96,8 @@
                 .submitLabel(.done)
                 .onSubmit(create)
                 .padding(Space.md)
-                .background(.quaternary, in: .rect(cornerRadius: Radius.field))
+                .raisedSurface(in: .rect(cornerRadius: Radius.field))
+                .privacySensitive()
                 .accessibilityIdentifier(id)
         }
 

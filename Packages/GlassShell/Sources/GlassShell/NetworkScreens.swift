@@ -466,12 +466,12 @@
                 ForEach(NetworkConfig.Interval.allCases) { interval in
                     Picker(interval.title, selection: $network[interval]) {
                         choices(interval.choices, current: network[interval]) {
-                            "\((Double($0) / 1_000_000).formatted()) s"
+                            Self.seconds(Double($0) / 1_000_000)
                         }
                     }
                 }
                 Picker("Ping attempts", selection: $network.pingCount) {
-                    choices(NetworkConfig.pingCounts, current: network.pingCount) { "\($0)" }
+                    choices(NetworkConfig.pingCounts, current: network.pingCount) { $0.formatted() }
                 }
             } header: {
                 Text("Timeouts")
@@ -485,12 +485,17 @@
                     ForEach(NetworkConfig.KeepAliveField.allCases) { field in
                         Picker(field.title, selection: $network[field]) {
                             choices(field.choices, current: network[field]) {
-                                field == .keepCnt ? "\($0)" : "\($0) s"
+                                field == .keepCnt ? $0.formatted() : Self.seconds(Double($0))
                             }
                         }
                     }
                 }
             }
+        }
+
+        private static func seconds(_ value: Double) -> String {
+            Measurement(value: value, unit: UnitDuration.seconds)
+                .formatted(.measurement(width: .abbreviated, usage: .asProvided))
         }
 
         /// The usual values, and the current one when something else set it.

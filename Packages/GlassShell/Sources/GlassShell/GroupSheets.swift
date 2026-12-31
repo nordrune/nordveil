@@ -19,6 +19,7 @@
                 ScreenList(title: "New group") {
                     TextField("Group name", text: $name)
                         .font(.title3)
+                        .privacySensitive()
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("group.name")
                     Section {
@@ -60,7 +61,7 @@
                     }
                 }
             }
-            .presentationBackground(.black)
+            .presentationBackground(.canvas)
         }
 
         private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -118,7 +119,7 @@
                     model.remove(chat)
                 }
             }
-            .presentationBackground(.black)
+            .presentationBackground(.canvas)
         }
 
         private func profile(_ details: GroupDetails) -> some View {
@@ -335,7 +336,7 @@
                 .disabled(model.isWorking)
                 .padding(Space.lg)
             }
-            .background(.black)
+            .background(.canvas)
             .shellSoftTopEdge()
             .inlineTitle("Invite link")
             .question(

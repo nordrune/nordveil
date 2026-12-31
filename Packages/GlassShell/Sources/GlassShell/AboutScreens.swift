@@ -148,7 +148,7 @@
                 if let id { position.scrollTo(id: id, anchor: .top) }
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(.black)
+            .background(.canvas)
             .privacySensitive()
             .safeAreaBar(edge: .top) { caution }
             .safeAreaBar(edge: .bottom) { input }

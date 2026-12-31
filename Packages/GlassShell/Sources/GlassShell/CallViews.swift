@@ -30,6 +30,7 @@
     }
 
     private struct CallLayer: ViewModifier {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         let model: ShellModel
         let video: CallVideo?
 
@@ -45,11 +46,12 @@
                 .overlay {
                     if let calls = model.calls, let call = calls.active, !calls.isMinimized {
                         CallScreen(model: model, calls: calls, call: call, video: video)
+                            .environment(\.colorScheme, .dark)
                             .transition(.opacity)
                     }
                 }
-                .animation(.default, value: model.calls?.active?.id)
-                .animation(.default, value: model.calls?.isMinimized)
+                .animation(reduceMotion ? nil : .default, value: model.calls?.active?.id)
+                .animation(reduceMotion ? nil : .default, value: model.calls?.isMinimized)
                 .incomingCalls(model)
         }
     }
@@ -57,6 +59,7 @@
     // MARK: Incoming
 
     private struct IncomingCallBanner: View {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Environment(\.layoutMetrics) private var metrics
         let model: ShellModel
 
@@ -72,42 +75,51 @@
         }
 
         private func panel(_ call: IncomingCall, _ calls: CallCenter) -> some View {
-            HStack(spacing: Space.md) {
-                if !isAnonymous {
-                    Avatar(model: model, peer: call.peer)
-                }
-                VStack(alignment: .leading, spacing: Space.xxs) {
-                    Text(isAnonymous ? "Incoming call" : call.peer.name)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .privacySensitive()
-                    Text(detail(call)).font(.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                CallButton("Decline", symbol: "phone.down.fill", fill: .red, id: "decline") {
-                    calls.decline(call.id)
-                }
-                if offersCamera(call) {
-                    CallButton(
-                        "Accept without camera", symbol: "phone.fill", id: "acceptAudio"
-                    ) {
-                        calls.accept(call.id, withCamera: false)
+            ReflowingStack(spacing: Space.md) {
+                HStack(spacing: Space.md) {
+                    if !isAnonymous {
+                        Avatar(model: model, peer: call.peer)
                     }
+                    VStack(alignment: .leading, spacing: Space.xxs) {
+                        Text(isAnonymous ? "Incoming call" : call.peer.name)
+                            .font(.headline)
+                            .growingLineLimit(1)
+                            .privacySensitive()
+                        Text(detail(call)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
                 }
-                CallButton(
-                    "Accept", symbol: offersCamera(call) ? "video.fill" : "phone.fill",
-                    fill: .green, id: "accept"
-                ) {
-                    calls.accept(call.id, withCamera: offersCamera(call))
-                }
+                HStack(spacing: Space.md) { answers(call, calls) }
             }
             .padding(Space.md)
             .shellGlassSurface(in: .rect(cornerRadius: Radius.panel))
             .frame(maxWidth: metrics.readableWidth)
-            .transition(.move(edge: .top).combined(with: .opacity))
+            .transition(
+                reduceMotion ? AnyTransition.opacity : .move(edge: .top).combined(with: .opacity)
+            )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("call.incoming")
+        }
+
+        @ViewBuilder
+        private func answers(_ call: IncomingCall, _ calls: CallCenter) -> some View {
+            CallButton("Decline", symbol: "phone.down.fill", fill: .red, id: "decline") {
+                calls.decline(call.id)
+            }
+            if offersCamera(call) {
+                CallButton(
+                    "Accept without camera", symbol: "phone.fill", id: "acceptAudio"
+                ) {
+                    calls.accept(call.id, withCamera: false)
+                }
+            }
+            CallButton(
+                "Accept", symbol: offersCamera(call) ? "video.fill" : "phone.fill",
+                fill: .green, id: "accept"
+            ) {
+                calls.accept(call.id, withCamera: offersCamera(call))
+            }
         }
 
         private var isAnonymous: Bool { model.gate.isLocked }
@@ -134,11 +146,11 @@
             } label: {
                 HStack(spacing: Space.sm) {
                     Image(systemName: call.isMuted ? "mic.slash.fill" : "phone.fill")
+                        .foregroundStyle(.green)
                         .accessibilityHidden(true)
                     CallStatusText(call: call)
                 }
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.green)
                 .padding(.horizontal, Space.lg)
                 .frame(minHeight: Space.touch)
                 .contentShape(.capsule)
@@ -227,7 +239,9 @@
                         calls.isMinimized = true
                     }
                     .labelStyle(.iconOnly)
+                    .controlSize(.large)
                     .shellGlassButton()
+                    .barButton()
                     .accessibilityIdentifier("call.minimize")
                     Spacer(minLength: 0)
                     if let privacy = call.privacyLabel {
@@ -379,21 +393,22 @@
 
         var body: some View {
             Image(systemName: name)
-                .font(.system(size: size * Self.scale, weight: .semibold))
-                .foregroundStyle(isOn && fill == nil ? Color.black : Color.white)
+                .font((size > Space.touch ? Font.title2 : .headline).weight(.semibold))
+                .fixedSymbol()
+                .foregroundStyle(foreground)
                 .frame(width: size, height: size)
                 .background(background, in: .circle)
                 .contentShape(.circle)
         }
 
-        private static let scale = 0.4
+        private var foreground: AnyShapeStyle {
+            if fill != nil { return AnyShapeStyle(.white) }
+            return isOn ? AnyShapeStyle(.canvas) : AnyShapeStyle(.primary)
+        }
 
         private var background: AnyShapeStyle {
-            if let fill {
-                AnyShapeStyle(fill)
-            } else {
-                isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.quaternary)
-            }
+            if let fill { return AnyShapeStyle(fill) }
+            return isOn ? AnyShapeStyle(.primary) : AnyShapeStyle(.quaternary)
         }
     }
 
@@ -452,6 +467,8 @@
                     .animation(reduceMotion ? nil : .snappy, value: corner)
                     .animation(reduceMotion ? nil : .snappy, value: drag == .zero)
             }
+            // The finger moves the picture, so left stays left in every language.
+            .environment(\.layoutDirection, .leftToRight)
             // Clear of the bars above and below.
             .padding(.vertical, CallSize.control + Space.xl)
             .accessibilityLabel("Your camera")
@@ -466,7 +483,7 @@
         let record: CallRecord
 
         var body: some View {
-            HStack(spacing: Space.sm) {
+            FittingStack(spacing: Space.sm) {
                 Image(systemName: record.symbol(isOutgoing: message.isOutgoing))
                     .accessibilityHidden(true)
                 Text(message.summary)

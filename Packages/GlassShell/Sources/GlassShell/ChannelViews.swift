@@ -12,11 +12,11 @@
                 ZStack {
                     if let channel = model.content.channel { ready(channel) } else { form }
                 }
-                .background(.black)
+                .background(.canvas)
                 .inlineTitle(model.content.channel?.conversation.name ?? "New public channel")
                 .toolbar { SheetCloseButton() }
             }
-            .presentationBackground(.black)
+            .presentationBackground(.canvas)
         }
 
         private var form: some View {
@@ -78,7 +78,7 @@
             ForEach(relays) { relay in
                 LabeledContent(relay.name) {
                     HStack(spacing: Space.sm) {
-                        StatusDot(style: relay.state.style)
+                        StatusSymbol(mark: relay.state.mark)
                         Text(relay.state.label)
                     }
                 }
@@ -93,14 +93,6 @@
             case .connecting: "Connecting"
             case .active: "Ready"
             case .failed: "Failed"
-            }
-        }
-
-        fileprivate var style: AnyShapeStyle {
-            switch self {
-            case .connecting: AnyShapeStyle(.orange)
-            case .active: AnyShapeStyle(.green)
-            case .failed: AnyShapeStyle(.red)
             }
         }
     }

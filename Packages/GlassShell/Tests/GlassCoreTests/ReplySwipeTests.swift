@@ -29,15 +29,20 @@ import Testing
         #expect(ReplySwipe.begins(velocity: mirrored, direction: .rightToLeft) == begins)
     }
 
-    @Test func leftEdgeStaysWithTheSystem() {
-        for x: CGFloat in [-1, 0, 12, 32] {
-            #expect(!ReplySwipe.accepts(touchAt: x, direction: .leftToRight))
-            #expect(ReplySwipe.accepts(touchAt: x, direction: .rightToLeft))
+    /// `x` is from the edge where the system goes back: left, or right in right-to-left languages.
+    @Test(arguments: [false, true])
+    func backEdgeStaysWithTheSystem(isRightToLeft: Bool) {
+        let back: ReplySwipeDirection = isRightToLeft ? .rightToLeft : .leftToRight
+        let other: ReplySwipeDirection = isRightToLeft ? .leftToRight : .rightToLeft
+        func accepts(_ x: CGFloat, _ direction: ReplySwipeDirection) -> Bool {
+            ReplySwipe.accepts(
+                touchAt: isRightToLeft ? 1_000 - x : x, in: 1_000, direction: direction,
+                isRightToLeft: isRightToLeft)
         }
-        for x: CGFloat in [33, 200, 900] {
-            #expect(ReplySwipe.accepts(touchAt: x, direction: .leftToRight))
-            #expect(ReplySwipe.accepts(touchAt: x, direction: .rightToLeft))
-        }
+        for x: CGFloat in [-1, 0, 12, 32] { #expect(!accepts(x, back) && accepts(x, other)) }
+        for x: CGFloat in [33, 200, 900] { #expect(accepts(x, back) && accepts(x, other)) }
+        #expect(ReplySwipe.sharesBack(back, isRightToLeft: isRightToLeft))
+        #expect(!ReplySwipe.sharesBack(other, isRightToLeft: isRightToLeft))
     }
 
     @Test(arguments: ReplySwipeDirection.allCases)

@@ -29,7 +29,7 @@
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.black)
+                .background(.canvas)
                 .safeAreaBar(edge: .top) {
                     if model.search != nil {
                         ThreadSearchBar(model: model)
@@ -78,7 +78,7 @@
             } else if model.stage == .ready {
                 ContentUnavailableView("Select a chat", systemImage: "bubble")
             } else {
-                Color.black
+                CanvasFill()
             }
         }
 
@@ -93,9 +93,12 @@
                         .accessibilityLabel("Verified")
                 }
             }
+            // The bar keeps its height, so the title cannot grow with the text.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .privacySensitive()
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
+            .accessibilityShowsLargeContentViewer { Text(conversation.name) }
         }
 
         private var info: ShellModel.Sheet? {
@@ -125,7 +128,7 @@
         }
 
         private func outOfStep(_ id: Int64) -> some View {
-            HStack(spacing: Space.md) {
+            ReflowingStack(spacing: Space.md) {
                 Image(systemName: "lock.trianglebadge.exclamationmark")
                     .foregroundStyle(.orange)
                     .accessibilityHidden(true)
@@ -181,6 +184,7 @@
                             .autocorrectionDisabled()
                             .submitLabel(.search)
                             .focused($isFocused)
+                            .privacySensitive()
                             .accessibilityIdentifier("thread.searchField")
                         if !text.isEmpty {
                             CancelButton(title: "Clear search") { text = "" }
@@ -356,7 +360,7 @@
                             model.sheet = model.senderSheet(of: message)
                         } label: {
                             SenderAvatar(model: model, message: message, isShown: showsSender)
-                                .contentShape(.rect.inset(by: -Space.sm))
+                                .touchTarget()
                         }
                         .buttonStyle(.plain)
                         .disabled(!showsSender)
@@ -378,7 +382,7 @@
                     Button {
                         model.sheet = sheet
                     } label: {
-                        SenderName(name: message.sender ?? "").contentShape(.rect)
+                        SenderName(name: message.sender ?? "").touchTarget()
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Shows this member")
@@ -413,7 +417,9 @@
                 .controlGroupStyle(.palette)
             }
             if actions.canReply {
-                Button("Reply", systemImage: "arrowshape.turn.up.left") { model.reply(to: message) }
+                Button("Reply", systemImage: "arrowshape.turn.up.backward") {
+                    model.reply(to: message)
+                }
             }
             if actions.canEdit {
                 Button("Edit", systemImage: "pencil") { model.beginEditing(message) }
@@ -431,7 +437,7 @@
                 ShareLink(item: text).accessibilityIdentifier("message.share")
             }
             if actions.canForward {
-                Button("Forward", systemImage: "arrowshape.turn.up.right") {
+                Button("Forward", systemImage: "arrowshape.turn.up.forward") {
                     model.sheet = .forward([message.id])
                 }
             }
@@ -489,6 +495,8 @@
     }
 
     private struct MessageBubble: View, Equatable {
+        @Environment(\.dynamicTypeSize) private var textSize
+        @Environment(\.accessibilityDifferentiateWithoutColor) private var needsShapes
         let model: ShellModel
         let message: Message
         let showsSender: Bool
@@ -506,9 +514,9 @@
                 }
                 VStack(alignment: .leading, spacing: Space.xs) {
                     if message.isForwarded {
-                        Label("Forwarded", systemImage: "arrowshape.turn.up.right")
+                        Label("Forwarded", systemImage: "arrowshape.turn.up.forward")
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .detailStyle()
                     }
                     if let quote = message.quote, !message.isDeleted {
                         QuoteBar(sender: quote.sender, text: quote.text)
@@ -518,12 +526,7 @@
                 }
                 .padding(.horizontal, Space.md)
                 .padding(.vertical, Space.sm)
-                .background(
-                    message.isOutgoing
-                        ? AnyShapeStyle(.tint.opacity(GlassTint.bubble))
-                        : AnyShapeStyle(.quaternary),
-                    in: .rect(cornerRadius: Radius.card)
-                )
+                .bubbleSurface(isOutgoing: message.isOutgoing)
                 .contextMenuShape(.rect(cornerRadius: Radius.card))
             }
             .padding(message.isOutgoing ? .leading : .trailing, Space.xl)
@@ -551,27 +554,44 @@
         }
 
         private var footer: some View {
-            HStack(spacing: Space.xs) {
-                if message.isEdited { Text("Edited") }
-                if let timer = message.timer, !message.isDeleted {
-                    Image(systemName: "timer")
-                        .accessibilityLabel("Disappears after \(MessageTimer.label(timer))")
-                }
-                Text(message.sentAt, format: .dateTime.hour().minute())
-                if showsRouting, message.isPrivatelyRouted == true {
-                    Image(systemName: "arrow.right")
-                        .accessibilityLabel("Sent through private routing")
-                }
-                if let delivery = message.delivery {
-                    Image(systemName: delivery.symbol)
-                        .foregroundStyle(
-                            delivery == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)
-                        )
-                        .accessibilityLabel(delivery.label)
+            Group {
+                if textSize.isAccessibilitySize {
+                    WrappingRow(isTrailing: false) { facts }
+                } else {
+                    HStack(spacing: Space.xs) { facts }
                 }
             }
             .font(.caption2)
-            .foregroundStyle(.secondary)
+            .detailStyle()
+        }
+
+        @ViewBuilder
+        private var facts: some View {
+            if message.isEdited { Text("Edited") }
+            if let timer = message.timer, !message.isDeleted {
+                Image(systemName: "timer")
+                    .accessibilityLabel("Disappears after \(MessageTimer.label(timer))")
+            }
+            Text(message.sentAt, format: .dateTime.hour().minute())
+            if showsRouting, message.isPrivatelyRouted == true {
+                Image(systemName: "arrow.forward")
+                    .accessibilityLabel("Sent through private routing")
+            }
+            if let delivery = message.delivery { status(delivery) }
+        }
+
+        @ViewBuilder
+        private func status(_ delivery: Message.Delivery) -> some View {
+            let symbol = Image(systemName: delivery.symbol).accessibilityLabel(delivery.label)
+            if delivery == .failed {
+                HStack(spacing: Space.xs) {
+                    symbol
+                    if needsShapes { Text(delivery.label).accessibilityHidden(true) }
+                }
+                .foregroundStyle(.red)
+            } else {
+                symbol
+            }
         }
     }
 
@@ -662,8 +682,11 @@
                 Notice(text: lines[0])
             } else {
                 VStack(spacing: Space.xs) {
-                    Button(isExpanded ? "Hide chat settings" : "\(lines.count) chat settings") {
+                    Button {
                         isExpanded.toggle()
+                    } label: {
+                        Text(isExpanded ? "Hide chat settings" : "\(lines.count) chat settings")
+                            .touchTarget()
                     }
                     .buttonStyle(.plain)
                     .font(.caption.weight(.medium))

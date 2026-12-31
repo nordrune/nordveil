@@ -10,6 +10,7 @@
     /// A message row that can be pulled sideways to answer it. Only this view follows the finger.
     struct SwipeToReply<Content: View>: View {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.layoutDirection) private var layoutDirection
         let isEnabled: Bool
         let direction: ReplySwipeDirection
         let reply: () -> Void
@@ -18,6 +19,7 @@
 
         var body: some View {
             content
+                .environment(\.layoutDirection, layoutDirection)
                 .offset(x: swipe.offset * direction.sign)
                 .background(alignment: direction == .leftToRight ? .leading : .trailing) {
                     if swipe.progress > 0 { mark }
@@ -30,13 +32,17 @@
                     .gesture(
                         ReplyPan(
                             swipe: $swipe, isEnabled: isEnabled, direction: direction,
-                            settling: settling, reply: reply))
+                            isRightToLeft: layoutDirection == .rightToLeft, settling: settling,
+                            reply: reply))
                 #endif
+                // The message follows the finger, so left stays left in every language.
+                .environment(\.layoutDirection, .leftToRight)
         }
 
         private var mark: some View {
             Image(systemName: "arrowshape.turn.up.left")
                 .font(.callout.weight(.semibold))
+                .fixedSymbol()
                 .foregroundStyle(swipe.isArmed ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 .frame(width: Space.control, height: Space.control)
                 .background(
@@ -64,11 +70,12 @@
             @Binding var swipe: ReplySwipe
             let isEnabled: Bool
             let direction: ReplySwipeDirection
+            let isRightToLeft: Bool
             let settling: Animation?
             let reply: () -> Void
 
             func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
-                Coordinator(direction: direction)
+                Coordinator(direction: direction, isRightToLeft: isRightToLeft)
             }
 
             func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
@@ -81,6 +88,7 @@
 
             func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
                 context.coordinator.direction = direction
+                context.coordinator.isRightToLeft = isRightToLeft
                 if pan.isEnabled != isEnabled { pan.isEnabled = isEnabled }
             }
 
@@ -99,9 +107,11 @@
 
             final class Coordinator: NSObject, UIGestureRecognizerDelegate {
                 var direction: ReplySwipeDirection
+                var isRightToLeft: Bool
 
-                init(direction: ReplySwipeDirection) {
+                init(direction: ReplySwipeDirection, isRightToLeft: Bool) {
                     self.direction = direction
+                    self.isRightToLeft = isRightToLeft
                 }
 
                 func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
@@ -117,7 +127,9 @@
                     _ recognizer: UIGestureRecognizer,
                     shouldBeRequiredToFailBy other: UIGestureRecognizer
                 ) -> Bool {
-                    guard direction == .leftToRight else { return false }
+                    guard ReplySwipe.sharesBack(direction, isRightToLeft: isRightToLeft) else {
+                        return false
+                    }
                     var responder: UIResponder? = other.view
                     while let current = responder {
                         if let navigation = current as? UINavigationController {
@@ -133,7 +145,11 @@
                     _ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch
                 ) -> Bool {
                     let x = touch.location(in: nil).x
-                    guard ReplySwipe.accepts(touchAt: x, direction: direction) else { return false }
+                    guard
+                        ReplySwipe.accepts(
+                            touchAt: x, in: touch.window?.bounds.width ?? 0, direction: direction,
+                            isRightToLeft: isRightToLeft)
+                    else { return false }
                     var view = touch.view
                     while let current = view {
                         if let slider = current as? UISlider, slider.isEnabled { return false }

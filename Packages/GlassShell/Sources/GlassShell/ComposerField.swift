@@ -23,6 +23,7 @@
                     model: model, text: $text, isFocused: $isFocused, maxLines: maxLines,
                     label: Self.prompt
                 )
+                .privacySensitive()
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
                         Text(Self.prompt)

@@ -20,6 +20,11 @@ public enum AvatarSize {
     /// In the list that shows nothing else, where it is also what the user taps.
     public static let rail: CGFloat = 44
     public static let info: CGFloat = 88
+
+    /// Avatars beside text grow with it up to half again. The others have a fixed place.
+    public static func scaled(_ size: CGFloat, by scale: CGFloat) -> CGFloat {
+        size == Space.control ? (size * min(max(scale, 1), 1.5)).rounded() : size
+    }
 }
 
 /// Longest sides of a photo.
@@ -39,12 +44,14 @@ public enum Radius {
 public enum Stroke {
     /// Around the avatar of the open chat, and the gap inside it.
     public static let ring: CGFloat = 2
+    /// Around bubbles, cards, and choices when the system asks for more contrast.
+    public static let border: CGFloat = 1
 }
 
 public enum GlassTint {
     /// Strongest accent wash allowed on glass. Anything heavier turns it milky.
     public static let selected: Double = 0.12
-    /// Fill of our own message bubbles, which are content and not glass.
+    /// Accent wash of content that is ours or chosen, such as our bubbles in Dark Mode.
     public static let bubble: Double = 0.24
 }
 

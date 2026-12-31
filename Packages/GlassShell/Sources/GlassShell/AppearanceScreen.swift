@@ -10,15 +10,32 @@
         var body: some View {
             ScreenList(title: "Appearance") {
                 Section {
+                    Picker("Light or dark", selection: $model.appearance.mode) {
+                        ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                            Text(mode.label)
+                                .tag(mode)
+                                .accessibilityIdentifier("appearance.mode.\(mode.rawValue)")
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } header: {
+                    Text("Light or dark")
+                } footer: {
+                    Text("System follows this device. Photos, videos, and calls stay dark.")
+                }
+                Section {
                     Picker("Fallback avatar", selection: $model.appearance.fallback) {
                         ForEach(FallbackAvatar.allCases, id: \.self) { style in
-                            HStack(spacing: Space.sm) {
+                            ReflowingStack {
                                 Text(style.label)
-                                Spacer(minLength: Space.sm)
-                                ForEach(Self.samples, id: \.self) { name in
-                                    GeneratedAvatar(
-                                        style: style, seed: AvatarSeed(name), name: name,
-                                        size: AvatarSize.title)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                HStack(spacing: Space.sm) {
+                                    ForEach(Self.samples, id: \.self) { name in
+                                        GeneratedAvatar(
+                                            style: style, seed: AvatarSeed(name), name: name,
+                                            size: AvatarSize.title)
+                                    }
                                 }
                             }
                             .tag(style)
@@ -58,8 +75,8 @@
                     Text("Swipe to reply")
                 } footer: {
                     Text(
-                        "Which way you pull a message to answer it. A swipe from the left edge of the "
-                            + "screen still goes back.")
+                        "Which way you pull a message to answer it. A swipe from the edge of the screen "
+                            + "still goes back.")
                 }
             }
         }

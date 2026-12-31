@@ -61,6 +61,7 @@
     }
 
     private struct PhotoTile: View {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         let model: ShellModel
         let message: Message
         let attachment: Message.Attachment
@@ -77,7 +78,7 @@
                     }
                 }
                 .clipShape(.rect(cornerRadius: Radius.field))
-                .animation(.easeOut, value: isBlurred)
+                .animation(reduceMotion ? nil : .easeOut, value: isBlurred)
                 .overlay { badge }
                 .overlay(alignment: .bottomLeading) {
                     if let file = message.file, file.transfer != .done { note(file.detail) }
@@ -97,12 +98,9 @@
                 .font(.caption2.monospacedDigit())
                 .padding(.horizontal, Space.sm)
                 .padding(.vertical, Space.xxs)
-                .background(.black.opacity(Self.scrim), in: .capsule)
+                .scrimSurface(in: .capsule)
                 .padding(Space.sm)
         }
-
-        /// Dark enough to read white symbols on any photo.
-        private static let scrim = 0.6
 
         private var aspect: CGFloat {
             min(2, max(0.5, message.preview.flatMap(ImagePicture.aspect) ?? 1))
@@ -112,15 +110,17 @@
         private var badge: some View {
             if isBlurred {
                 Image(systemName: "eye")
+                    .fixedSymbol()
                     .frame(width: Space.control, height: Space.control)
-                    .background(.black.opacity(Self.scrim), in: .circle)
+                    .scrimSurface(in: .circle)
             } else if let file = message.file, file.source == nil {
                 TransferSymbol(file: file, idle: attachment.symbol)
-                    .background(.black.opacity(Self.scrim), in: .circle)
+                    .scrimSurface(in: .circle)
             } else if case .video = attachment {
                 Image(systemName: "play.fill")
+                    .fixedSymbol()
                     .frame(width: Space.control, height: Space.control)
-                    .background(.black.opacity(Self.scrim), in: .circle)
+                    .scrimSurface(in: .circle)
             }
         }
     }
@@ -138,7 +138,7 @@
                     Image(systemName: attachment.symbol)
                 }
                 VStack(alignment: .leading, spacing: Space.xxs) {
-                    Text(attachment.label).lineLimit(2).truncationMode(.middle)
+                    Text(attachment.label).growingLineLimit(2).truncationMode(.middle)
                     if let file {
                         Text(file.detail).font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -158,6 +158,7 @@
         var body: some View {
             Image(systemName: symbol)
                 .font(.callout.weight(.semibold))
+                .fixedSymbol()
                 .frame(width: Space.control, height: Space.control)
                 .overlay {
                     if let progress = file.progress {
@@ -181,8 +182,8 @@
         }
     }
 
-    /// Lines of pills that break where the width ends.
-    private struct WrappingRow: Layout {
+    /// Lines of small items that break where the width ends.
+    struct WrappingRow: Layout {
         let isTrailing: Bool
 
         func sizeThatFits(
@@ -241,7 +242,8 @@
                                 : AnyShapeStyle(.quaternary),
                             in: .capsule
                         )
-                        .contentShape(.capsule.inset(by: -Space.sm))
+                        .choiceBorder(reaction.isMine, in: .capsule)
+                        .touchTarget()
                     }
                     .buttonStyle(.plain)
                     .disabled(!choices.contains(reaction.emoji))

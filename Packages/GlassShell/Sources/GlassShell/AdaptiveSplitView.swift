@@ -39,6 +39,8 @@
     struct AdaptiveSplitView<Master: View, Detail: View>: View {
         @Environment(\.layoutMetrics) private var metrics
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.colorSchemeContrast) private var contrast
+        @Environment(\.layoutDirection) private var layoutDirection
         let model: ShellModel
         @ViewBuilder let master: Master
         @ViewBuilder let detail: Detail
@@ -95,7 +97,7 @@
         /// Covers the thread until the edge has passed, also where the list is narrower already. A clip
         /// hides it but would still leave it the touches.
         private var backing: some View {
-            Color.black.ignoresSafeArea()
+            CanvasFill()
                 .frame(width: SplitState.range.upperBound)
                 .allowsHitTesting(false)
         }
@@ -103,7 +105,7 @@
         /// The line between the panes, or the strip at the edge that brings the list back.
         private var handle: some View {
             Rectangle()
-                .fill(isDragging ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator))
+                .fill(line)
                 .frame(width: SplitLayout.divider)
                 .animation(gliding) { $0.opacity(shown.isCollapsed ? 0 : 1) }
                 .frame(width: shown.isCollapsed ? SplitLayout.strip : SplitLayout.handle)
@@ -121,12 +123,22 @@
                 .accessibilityIdentifier("shell.divider")
         }
 
+        private var line: AnyShapeStyle {
+            if isDragging { return AnyShapeStyle(.tint) }
+            return contrast == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(.separator)
+        }
+
         private var value: String {
             switch shown.mode {
             case .collapsed: "Hidden"
             case .rail: "Avatars only"
-            case .expanded: "\(Int(shown.width(in: metrics.width))) points"
+            case .expanded: "\(Int(shown.width(in: metrics.width)).formatted()) points"
             }
+        }
+
+        /// Away from the edge the list is at. The panes mirror with the language, and a finger does not.
+        private func outward(_ translation: CGSize) -> CGFloat {
+            layoutDirection == .rightToLeft ? -translation.width : translation.width
         }
 
         /// Global, because the handle moves along with the finger.
@@ -134,14 +146,15 @@
             DragGesture(minimumDistance: Space.xs, coordinateSpace: .global)
                 .updating($isDragging) { _, isOn, _ in isOn = true }
                 .onChanged { value in
-                    let next = model.split.dragged(by: value.translation.width, in: metrics.width)
+                    let next = model.split.dragged(
+                        by: outward(value.translation), in: metrics.width)
                     guard next != shown else { return }
                     followsFinger = next.mode == shown.mode
                     dragged = next
                 }
                 .onEnded { value in
                     model.split = model.split.dragged(
-                        by: value.translation.width, in: metrics.width)
+                        by: outward(value.translation), in: metrics.width)
                     release()
                 }
         }

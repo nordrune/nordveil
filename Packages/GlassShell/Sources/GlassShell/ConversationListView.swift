@@ -6,6 +6,7 @@
     struct ConversationListView: View {
         @Environment(\.layoutMetrics) private var metrics
         @Environment(\.isListRail) private var isRail
+        @Environment(\.accessibilityDifferentiateWithoutColor) private var needsShapes
         @Bindable var model: ShellModel
         @State private var isSearching = false
         /// Search was tapped where there is no field. It opens as soon as the full list is there.
@@ -49,7 +50,7 @@
                             .listRowSeparator(.hidden)
                     }
                 }
-                .oledList()
+                .canvasList()
                 .scrollIndicators(isRail ? .hidden : .automatic)
                 .safeAreaBar(edge: .top) {
                     if isRail {
@@ -119,6 +120,7 @@
             } label: {
                 HStack(spacing: Space.md) {
                     Image(systemName: "link")
+                        .fixedSymbol()
                         .frame(width: Space.control, height: Space.control)
                         .foregroundStyle(.tint)
                         .background(.tint.opacity(GlassTint.bubble), in: .circle)
@@ -139,7 +141,8 @@
         }
 
         private func row(_ chat: Conversation) -> some View {
-            Button {
+            let isOpen = metrics.allowsSplit && model.selection == chat.id
+            return Button {
                 model.select(chat.id)
             } label: {
                 if isRail {
@@ -151,14 +154,19 @@
                         draft: model.draftLines[chat.id],
                         hidesMessage: !model.privacy.showsPreviews && chat.summaryQuotesMessage,
                         hidesDraft: !model.privacy.showsPreviews,
-                        isSelected: metrics.allowsSplit && model.selection == chat.id,
+                        isSelected: isOpen,
                         isBusy: model.busy.contains(chat.id)
                     )
                     .equatable()
                 }
             }
             .buttonStyle(.plain)
-            .listRowBackground(Color.clear)
+            .accessibilityAddTraits(isOpen ? .isSelected : [])
+            .listRowBackground(
+                Rectangle().fill(
+                    needsShapes && isOpen && !isRail
+                        ? AnyShapeStyle(.raised) : AnyShapeStyle(.clear))
+            )
             .listRowSeparator(
                 isRail || chat.id == model.sections.chats.first?.id ? .hidden : .automatic,
                 edges: isRail ? .all : .top
@@ -419,6 +427,7 @@
                 .buttonBorderShape(.circle)
                 .controlSize(.large)
                 .shellGlassButton()
+                .barButton()
         }
     }
 
@@ -450,9 +459,12 @@
             Button {
                 model.sheet = .servers
             } label: {
-                Label("Servers", systemImage: symbol)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(health == .connected ? AnyShapeStyle(.tint) : style)
+                Label(
+                    "Servers",
+                    systemImage: health?.antenna ?? Subscriptions.Health.connected.antenna
+                )
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(health == .connected ? AnyShapeStyle(.tint) : style)
             }
             .accessibilityValue(health?.label ?? "")
             .accessibilityIdentifier("shell.servers")
@@ -462,14 +474,11 @@
         private var style: AnyShapeStyle {
             health == .partial ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary)
         }
-        private var symbol: String {
-            health == .offline
-                ? "antenna.radiowaves.left.and.right.slash" : "antenna.radiowaves.left.and.right"
-        }
     }
 
     private struct FilterBar: View {
         @Environment(\.layoutMetrics) private var metrics
+        @Environment(\.accessibilityDifferentiateWithoutColor) private var needsShapes
         let model: ShellModel
 
         var body: some View {
@@ -511,7 +520,12 @@
             return Button {
                 model.filter = choice
             } label: {
-                shape(isSelected: isSelected) { Text(choice.title(among: model.tags)) }
+                shape(isSelected: isSelected) {
+                    HStack(spacing: Space.xs) {
+                        if isSelected, needsShapes { Image(systemName: "checkmark") }
+                        Text(choice.title(among: model.tags))
+                    }
+                }
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -528,7 +542,7 @@
                 .padding(.vertical, Space.sm)
                 .shellGlassPill(isSelected: isSelected)
                 .padding(.vertical, Space.xs)
-                .contentShape(.rect)
+                .touchTarget()
         }
     }
 
@@ -540,6 +554,8 @@
         let hidesDraft: Bool
         let isSelected: Bool
         let isBusy: Bool
+        @Environment(\.dynamicTypeSize) private var textSize
+        @ScaledMetric(relativeTo: .caption) private var dot: CGFloat = Space.md
 
         nonisolated static func == (left: ConversationRow, right: ConversationRow) -> Bool {
             left.conversation == right.conversation && left.draft == right.draft
@@ -548,58 +564,29 @@
         }
 
         var body: some View {
-            HStack(spacing: Space.md) {
+            HStack(alignment: isLarge ? .top : .center, spacing: Space.md) {
                 Avatar(model: model, conversation: conversation)
                 VStack(alignment: .leading, spacing: Space.xxs) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(conversation.name)
-                            .font(.headline)
-                            .lineLimit(1)
-                            .foregroundStyle(
-                                isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                        if conversation.isIncognito {
-                            Image(systemName: Symbols.incognito)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel("Incognito")
+                    if isLarge {
+                        name
+                        HStack(spacing: Space.sm) {
+                            marks
+                            ActivityTime(date: conversation.lastActivity)
+                            Spacer(minLength: 0)
+                            badge
                         }
-                        if conversation.isMuted {
-                            Image(systemName: "bell.slash")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel("Muted")
+                        preview
+                    } else {
+                        HStack(alignment: .firstTextBaseline) {
+                            name
+                            marks
+                            Spacer(minLength: Space.sm)
+                            ActivityTime(date: conversation.lastActivity)
                         }
-                        Spacer(minLength: Space.sm)
-                        ActivityTime(date: conversation.lastActivity)
-                    }
-                    HStack(alignment: .firstTextBaseline) {
-                        Group {
-                            if let draft {
-                                draftLine(draft)
-                            } else if hidesMessage {
-                                HiddenLine()
-                            } else {
-                                Text(conversation.summary)
-                            }
-                        }
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        Spacer(minLength: Space.sm)
-                        if isBusy {
-                            ProgressView().controlSize(.small)
-                        } else if conversation.unread > 0 {
-                            Text(conversation.unread, format: .number)
-                                .font(.caption.monospacedDigit().bold())
-                                .padding(.horizontal, Space.sm)
-                                .padding(.vertical, Space.xxs)
-                                .background(.tint, in: .capsule)
-                                .foregroundStyle(.black)
-                                .accessibilityLabel("\(conversation.unread) unread")
-                        } else if conversation.isMarkedUnread {
-                            Circle().fill(.tint)
-                                .frame(width: Space.md, height: Space.md)
-                                .accessibilityLabel("Marked unread")
+                        HStack(alignment: .firstTextBaseline) {
+                            preview
+                            Spacer(minLength: Space.sm)
+                            badge
                         }
                     }
                 }
@@ -607,6 +594,66 @@
             .padding(.vertical, Space.xs)
             .contentShape(.rect)
             .privacySensitive()
+        }
+
+        /// The name has its line for itself then, so it stays readable.
+        private var isLarge: Bool { textSize.isAccessibilitySize }
+
+        private var name: some View {
+            Text(conversation.name)
+                .font(.headline)
+                .growingLineLimit(1)
+                .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+        }
+
+        @ViewBuilder
+        private var marks: some View {
+            if conversation.isIncognito {
+                Image(systemName: Symbols.incognito)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Incognito")
+            }
+            if conversation.isMuted {
+                Image(systemName: "bell.slash")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Muted")
+            }
+        }
+
+        private var preview: some View {
+            Group {
+                if let draft {
+                    draftLine(draft)
+                } else if hidesMessage {
+                    HiddenLine()
+                } else {
+                    Text(conversation.summary)
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .growingLineLimit(1)
+        }
+
+        @ViewBuilder
+        private var badge: some View {
+            if isBusy {
+                ProgressView().controlSize(.small)
+            } else if conversation.unread > 0 {
+                Text(conversation.unread, format: .number)
+                    .font(.caption.monospacedDigit().bold())
+                    .padding(.horizontal, Space.sm)
+                    .padding(.vertical, Space.xxs)
+                    .background(.tint, in: .capsule)
+                    .foregroundStyle(.onTint)
+                    .accessibilityLabel("\(conversation.unread) unread")
+            } else if conversation.isMarkedUnread {
+                Circle().fill(.tint)
+                    .frame(width: dot, height: dot)
+                    .accessibilityLabel("Marked unread")
+            }
         }
 
         private func draftLine(_ draft: String) -> Text {
@@ -617,12 +664,14 @@
     }
 
     /// A chat as its avatar. As high as the row of the full list, so the list stays where it was
-    /// scrolled to when one takes the place of the other.
+    /// scrolled to when one takes the place of the other. Rows at accessibility sizes have no common
+    /// height, so there it only keeps clear of the next avatar.
     private struct RailRow: View, Equatable {
         let model: ShellModel
         let conversation: Conversation
         let isSelected: Bool
         let isBusy: Bool
+        @Environment(\.dynamicTypeSize) private var textSize
 
         nonisolated static func == (left: RailRow, right: RailRow) -> Bool {
             left.conversation == right.conversation && left.isSelected == right.isSelected
@@ -630,8 +679,11 @@
         }
 
         var body: some View {
-            lines
-                .frame(maxWidth: .infinity, minHeight: Space.control)
+            ZStack { if !textSize.isAccessibilitySize { lines } }
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: textSize.isAccessibilitySize ? AvatarSize.rail : Space.control
+                )
                 .padding(.vertical, Space.xs)
                 // Wider than what the margins of the row leave, so it must not take part in the layout.
                 .overlay { avatar.fixedSize() }
@@ -670,7 +722,7 @@
                 ProgressView()
                     .controlSize(.mini)
                     .padding(Space.xxs)
-                    .background(.black, in: .circle)
+                    .background(.canvas, in: .circle)
             } else if conversation.pendingRequest != nil {
                 Image(systemName: "plus")
                     .font(.caption2.bold())
@@ -683,7 +735,7 @@
                 Circle().fill(.tint)
                     .frame(width: Space.md, height: Space.md)
                     .padding(Space.xxs)
-                    .background(.black, in: .circle)
+                    .background(.canvas, in: .circle)
             }
         }
 
@@ -695,14 +747,14 @@
     }
 
     extension View {
-        /// Black around it keeps it apart from the avatar below.
+        /// The canvas around it keeps it apart from the avatar below.
         fileprivate func badgeCapsule() -> some View {
-            foregroundStyle(.black)
+            foregroundStyle(.onTint)
                 .padding(.horizontal, Space.xs)
                 .frame(minWidth: Space.lg, minHeight: Space.lg)
                 .background(.tint, in: .capsule)
                 .padding(Space.xxs)
-                .background(.black, in: .capsule)
+                .background(.canvas, in: .capsule)
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
         }
     }
@@ -753,7 +805,7 @@
                 HStack(spacing: Space.md) {
                     Avatar(model: model, conversation: conversation)
                     VStack(alignment: .leading, spacing: Space.xxs) {
-                        Text(conversation.name).font(.headline).lineLimit(1)
+                        Text(conversation.name).font(.headline).growingLineLimit(1)
                         Text(conversation.summary).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }

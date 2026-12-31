@@ -12,9 +12,9 @@ public struct FileUsage: Equatable, Sendable {
     }
 
     public var detail: String {
-        count == 0
-            ? "None"
-            : "\(count) \(count == 1 ? "file" : "files"), \(bytes.formatted(.byteCount(style: .file)))"
+        guard count > 0 else { return "None" }
+        let size = bytes.formatted(.byteCount(style: .file))
+        return "\(count.formatted()) \(count == 1 ? "file" : "files"), \(size)"
     }
 }
 

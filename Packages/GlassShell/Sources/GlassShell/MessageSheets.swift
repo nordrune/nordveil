@@ -98,7 +98,7 @@
                     } label: {
                         HStack(spacing: Space.md) {
                             Avatar(model: model, conversation: chat)
-                            Text(chat.name).lineLimit(1)
+                            Text(chat.name).growingLineLimit(1)
                             Spacer(minLength: Space.sm)
                         }
                         .contentShape(.rect)
@@ -107,7 +107,7 @@
                     .listRowBackground(Color.clear)
                     .accessibilityIdentifier("forward.\(chat.id)")
                 }
-                .oledList()
+                .canvasList()
                 .shellSoftTopEdge()
                 .disabled(model.isWorking)
                 .overlay {
@@ -140,7 +140,7 @@
 
         var body: some View {
             ZStack {
-                Color.black.ignoresSafeArea()
+                CanvasFill()
                 #if os(iOS)
                     if let item {
                         ActivityView(item: item) { model.sheet = nil }.ignoresSafeArea()
@@ -151,7 +151,7 @@
                 await model.loadShared(messageID)
             }
             .presentationDetents([.medium, .large])
-            .presentationBackground(.black)
+            .presentationBackground(.canvas)
         }
 
         private var isReady: Bool { model.content.photo != nil || model.content.file != nil }
@@ -182,6 +182,7 @@
         @State private var closingPull: CGFloat?
         @State private var lastPinch = Date.distantPast
         @Environment(\.dismiss) private var dismiss
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         private static let maxZoom: CGFloat = 5
 
         var body: some View {
@@ -196,6 +197,7 @@
                                 x: offset.width + drag.width,
                                 y: offset.height + drag.height + (closingPull ?? pull)
                             )
+                            .transaction { if reduceMotion { $0.animation = nil } }
                             // The black around the photo takes the gestures as well.
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .contentShape(.rect)
@@ -205,6 +207,8 @@
                             .onTapGesture(count: 2) {
                                 withAnimation { set(zoom: zoom > 1 ? 1 : 2) }
                             }
+                            // Follows the fingers, so left stays left in every language.
+                            .environment(\.layoutDirection, .leftToRight)
                             .accessibilityLabel("Photo")
                             .accessibilityAddTraits(.isImage)
                             .accessibilityIdentifier("photo.image")
@@ -282,7 +286,7 @@
         var body: some View {
             NavigationStack {
                 ZStack {
-                    Color.black.ignoresSafeArea()
+                    CanvasFill()
                     if let file = model.content.file {
                         if FileName.hasSafePreview(file.lastPathComponent) {
                             #if os(iOS)

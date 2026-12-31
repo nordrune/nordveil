@@ -42,7 +42,7 @@
                 }
                 .toolbar { SheetCloseButton() }
             }
-            .presentationBackground(.black)
+            .presentationBackground(.canvas)
         }
     }
 #endif

@@ -115,7 +115,7 @@ struct NordveilApp: App {
     var body: some Scene {
         WindowGroup {
             root
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(model.shownAppearance.colorScheme)
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     // First, because the reload that the gate starts waits for this resume.
                     lifecycle?.enter(phase)

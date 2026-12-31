@@ -38,7 +38,7 @@
                 }
                 .question(questionTitle, isPresented: isAsking, model: model) { answers }
             }
-            .presentationBackground(.black)
+            .presentationBackground(.canvas)
         }
 
         private var chat: Conversation? {
@@ -86,7 +86,7 @@
                 Section {
                     LabeledContent("Network status") {
                         HStack(spacing: Space.sm) {
-                            StatusDot(style: route.state.style)
+                            StatusSymbol(mark: route.state.mark)
                             Text(route.state.label)
                         }
                         .accessibilityElement(children: .combine)
@@ -104,7 +104,7 @@
         private func hosts(_ title: String, _ hosts: [String]) -> some View {
             if !hosts.isEmpty {
                 LabeledContent(title) {
-                    Text(hosts.joined(separator: "\n")).textSelection(.enabled)
+                    Text(hosts.joined(separator: "\n")).textSelection(.enabled).privacySensitive()
                 }
             }
         }
@@ -150,12 +150,19 @@
                         .accessibilityIdentifier("contact.switch")
                     switch details.encryption {
                     case .needsSync, .fine:
-                        Button("Renew encryption") { question = .sync }
-                            .foregroundStyle(
-                                details.encryption == .needsSync
-                                    ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint)
-                            )
-                            .accessibilityIdentifier("contact.sync")
+                        Button {
+                            question = .sync
+                        } label: {
+                            HStack(spacing: Space.sm) {
+                                Text("Renew encryption")
+                                if details.encryption == .needsSync {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .foregroundStyle(.orange)
+                                        .accessibilityLabel("Needed")
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("contact.sync")
                     case .syncing:
                         LabeledContent("Encryption", value: "Renewing")
                     case .unavailable:
@@ -237,15 +244,6 @@
             case .unknown: "Unknown"
             }
         }
-
-        fileprivate var style: AnyShapeStyle {
-            switch self {
-            case .connected: AnyShapeStyle(.green)
-            case .connecting: AnyShapeStyle(.orange)
-            case .failed: AnyShapeStyle(.red)
-            case .unknown: AnyShapeStyle(.tertiary)
-            }
-        }
     }
 
     private struct SecurityCodeScreen: View {
@@ -280,7 +278,7 @@
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                        HStack(spacing: Space.md) {
+                        FittingStack {
                             Button("Copy", systemImage: "doc.on.doc") { Clipboard.copy(code.text) }
                                 .shellGlassButton()
                                 .accessibilityIdentifier("code.copy")
@@ -300,7 +298,7 @@
                 .padding(Space.lg)
                 .privacySensitive()
             }
-            .background(.black)
+            .background(.canvas)
             .shellSoftTopEdge()
             .inlineTitle("Security code")
             .loading(

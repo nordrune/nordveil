@@ -79,6 +79,32 @@ extension Sequence {
         #expect(AppearanceOptions(defaults: defaults).fallback == .initials)
     }
 
+    @Test func appearanceFollowsTheSystemUntilTheUserChooses() throws {
+        let name = "AppearanceTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        #expect(AppearanceOptions(defaults: defaults).mode == .system)
+        for mode in AppearanceMode.allCases.reversed() {
+            let chosen = AppearanceOptions(mode: mode)
+            chosen.save(to: defaults)
+            #expect(AppearanceOptions(defaults: defaults) == chosen)
+        }
+        AppearanceOptions(mode: .light).save(to: defaults)
+        defaults.set("newer mode", forKey: "appearanceMode")
+        #expect(AppearanceOptions(defaults: defaults).mode == .system)
+    }
+
+    @MainActor
+    @Test func onlyACallOnScreenOverridesTheAppearance() {
+        for mode in AppearanceMode.allCases {
+            #expect(mode.shown(underCall: false) == mode)
+            #expect(mode.shown(underCall: true) == .dark)
+            let model = ShellModel(backend: FakeBackend())
+            model.appearance.mode = mode
+            #expect(model.shownAppearance == mode)
+        }
+    }
+
     @Test func repliesSwipeLeftToRightUntilTheUserChooses() throws {
         let name = "AppearanceTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -115,6 +141,7 @@ extension Sequence {
     @MainActor
     @Test func erasingTheStoreResetsAppearance() {
         let model = ShellModel(backend: FakeBackend())
+        model.appearance.mode = .light
         model.appearance.showsGroupAvatars = true
         model.appearance.fallback = .pixelFace
         model.appearance.replySwipeDirection = .rightToLeft

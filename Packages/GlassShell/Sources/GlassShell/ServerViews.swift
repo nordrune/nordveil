@@ -12,24 +12,6 @@
             case .connected: "Connected"
             }
         }
-
-        var style: AnyShapeStyle {
-            switch self {
-            case .connected: AnyShapeStyle(.green)
-            case .partial: AnyShapeStyle(.orange)
-            case .offline: AnyShapeStyle(.red)
-            case .idle: AnyShapeStyle(.tertiary)
-            }
-        }
-    }
-
-    struct StatusDot: View {
-        let style: AnyShapeStyle
-
-        var body: some View {
-            Circle().fill(style).frame(width: Space.sm, height: Space.sm)
-                .accessibilityHidden(true)
-        }
     }
 
     /// What the servers did since the counters started, read again every two seconds.
@@ -97,7 +79,7 @@
                     }
                 }
             }
-            .presentationBackground(.black)
+            .presentationBackground(.canvas)
         }
 
         @ViewBuilder
@@ -110,7 +92,7 @@
             Section {
                 LabeledContent("Active connections") {
                     HStack(spacing: Space.sm) {
-                        StatusDot(style: messages.subscriptions.health.style)
+                        StatusSymbol(mark: messages.subscriptions.health.mark)
                         Text(share(messages.subscriptions)).monospacedDigit()
                     }
                     .accessibilityElement(children: .combine)
@@ -147,12 +129,14 @@
                 Section {
                     ForEach(servers) { server in
                         HStack(spacing: Space.md) {
-                            StatusDot(style: server.health.style)
-                            Text(server.name).lineLimit(1).truncationMode(.middle)
-                            Spacer(minLength: Space.sm)
-                            if let subscriptions = server.subscriptions {
-                                Text(share(subscriptions)).monospacedDigit()
-                                    .foregroundStyle(.secondary)
+                            StatusSymbol(mark: server.health.mark)
+                            ReflowingStack {
+                                Text(server.name).growingLineLimit(1).truncationMode(.middle)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                if let subscriptions = server.subscriptions {
+                                    Text(share(subscriptions)).monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                         .accessibilityElement(children: .combine)
@@ -169,7 +153,7 @@
         private func share(_ subscriptions: Subscriptions) -> String {
             showsPercentage
                 ? subscriptions.share.formatted(.percent.precision(.fractionLength(0)))
-                : "\(subscriptions.active) of \(subscriptions.total)"
+                : "\(subscriptions.active.formatted()) of \(subscriptions.total.formatted())"
         }
 
         private func count(_ title: String, _ value: Int) -> some View {

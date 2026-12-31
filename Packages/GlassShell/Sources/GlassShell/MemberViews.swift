@@ -17,12 +17,13 @@
                     model: model, name: member.name, image: member.image, memberID: member.memberID)
                 LabeledContent(member.name, value: status)
                 if !actions.isEmpty {
-                    Menu("Actions for \(member.name)", systemImage: "ellipsis") {
+                    Menu {
                         MemberButtons(
                             model: model, groupID: groupID, member: member, actions: actions,
                             removal: $removal)
+                    } label: {
+                        MoreLabel(title: "Actions for \(member.name)")
                     }
-                    .labelStyle(.iconOnly)
                     .disabled(model.isWorking)
                     .accessibilityIdentifier("member.\(member.id)")
                 }
@@ -56,7 +57,7 @@
                 .memberRemoval($removal, of: member, groupID: groupID, model: model)
             }
             .presentationDetents([.medium, .large])
-            .presentationBackground(.black)
+            .presentationBackground(.canvas)
         }
 
         @ViewBuilder

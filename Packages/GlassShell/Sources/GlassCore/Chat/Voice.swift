@@ -62,7 +62,11 @@ public enum VoiceSpeed: Double, CaseIterable, Sendable {
         return all[(all.firstIndex(of: self)! + 1) % all.count]
     }
 
-    public var label: String { String(format: "%gx", rawValue) }
+    public var label: String { label(locale: .current) }
+
+    func label(locale: Locale) -> String {
+        "\(rawValue.formatted(.number.precision(.fractionLength(0...1)).locale(locale)))x"
+    }
 }
 
 public struct VoiceTools {
@@ -115,14 +119,15 @@ public struct RecordingClock: Equatable, Sendable {
 
     public var title: String {
         let time = Message.Attachment.time(elapsed)
-        return part > 1 ? "Part \(part) · \(time)" : time
+        return part > 1 ? "Part \(part.formatted()) · \(time)" : time
     }
 
     /// Counts down to what happens at the limit.
     public var notice: String? {
         guard stage != .running else { return nil }
         let time = Message.Attachment.time(left)
-        return part < VoiceRecording.maximumParts ? "Part \(part + 1) in \(time)" : "\(time) left"
+        return part < VoiceRecording.maximumParts
+            ? "Part \((part + 1).formatted()) in \(time)" : "\(time) left"
     }
 }
 

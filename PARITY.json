@@ -104,6 +104,6 @@
     {"id": "desktop-link", "area": "navigation", "title": "Use the app from a linked desktop", "status": "todo"},
     {"id": "translations", "area": "navigation", "title": "Translated interface", "status": "todo"},
     {"id": "reachable-toolbar", "area": "navigation", "title": "Chat list toolbar at the bottom", "status": "todo"},
-    {"id": "themes", "area": "navigation", "title": "Color themes and wallpapers", "status": "omitted", "reason": "The design keeps content on black, with glass on floating controls only."}
+    {"id": "themes", "area": "navigation", "title": "Color themes and wallpapers", "status": "omitted", "reason": "Appearance offers System, Light, and Dark. The design keeps content on a plain canvas, with glass on floating controls only."}
   ]
 }

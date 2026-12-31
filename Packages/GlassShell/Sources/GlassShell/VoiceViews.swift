@@ -12,22 +12,25 @@
         let seconds: Int
 
         var body: some View {
-            HStack(spacing: Space.sm) {
-                Button(
-                    isPlaying ? "Pause" : "Play",
-                    systemImage: isPlaying ? "pause.fill" : "play.fill"
-                ) {
+            ReflowingStack {
+                Button {
                     Task { await model.togglePlayback(of: source) }
+                } label: {
+                    Label(
+                        isPlaying ? "Pause" : "Play",
+                        systemImage: isPlaying ? "pause.fill" : "play.fill"
+                    )
+                    .labelStyle(.iconOnly)
+                    .font(.callout.weight(.semibold))
+                    .fixedSymbol()
+                    .frame(width: Space.control, height: Space.control)
+                    .background(.quaternary, in: .circle)
+                    .touchTarget()
                 }
-                .labelStyle(.iconOnly)
-                .font(.callout.weight(.semibold))
-                .frame(width: Space.control, height: Space.control)
-                .background(.quaternary, in: .circle)
-                .contentShape(.circle)
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("voice.play")
                 TimelineView(.animation(minimumInterval: 0.1, paused: !isPlaying)) { _ in
-                    HStack(spacing: Space.sm) {
+                    ReflowingStack {
                         Slider(value: position, in: 0...max(duration, 1)) {
                             Text("Position")
                         }
@@ -63,7 +66,7 @@
                 .padding(.horizontal, Space.sm)
                 .padding(.vertical, Space.xs)
                 .background(.quaternary, in: .capsule)
-                .contentShape(.capsule.inset(by: -Space.sm))
+                .touchTarget()
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Playback speed")
@@ -140,6 +143,7 @@
 
     /// Takes the place of the text field while the microphone is on.
     struct RecordingBar: View {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         let model: ShellModel
         let recording: VoiceRecording
 
@@ -164,22 +168,26 @@
                     .foregroundStyle(.red)
                 Image(systemName: "record.circle")
                     .foregroundStyle(.red)
-                    .symbolEffect(.pulse, options: .repeating)
+                    .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                    .fixedSymbol()
                     .accessibilityHidden(true)
-                Text(clock?.title ?? "Starting")
-                    .font(.body.monospacedDigit())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("voice.elapsed")
-                if let clock, let notice = clock.notice {
-                    Text(notice)
-                        .font(.footnote.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(clock.stage == .ending ? Color.red : .orange)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .accessibilityIdentifier("voice.notice")
+                ReflowingStack {
+                    Text(clock?.title ?? "Starting")
+                        .font(.body.monospacedDigit())
+                        .accessibilityIdentifier("voice.elapsed")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let clock, let notice = clock.notice {
+                        Text(notice)
+                            .font(.footnote.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(
+                                clock.stage == .ending
+                                    ? AnyShapeStyle(.red) : AnyShapeStyle(.primary)
+                            )
+                            .accessibilityIdentifier("voice.notice")
+                    }
                 }
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
                 button("Stop recording", "stop.fill", id: "voice.stop") {
                     Task { await model.finishRecording() }
                 }
@@ -192,13 +200,16 @@
         private func button(
             _ title: String, _ symbol: String, id: String, action: @escaping () -> Void
         ) -> some View {
-            Button(title, systemImage: symbol, action: action)
-                .labelStyle(.iconOnly)
-                .font(.headline)
-                .frame(width: Space.touch, height: Space.touch)
-                .contentShape(.circle)
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(id)
+            Button(action: action) {
+                Label(title, systemImage: symbol)
+                    .labelStyle(.iconOnly)
+                    .font(.headline)
+                    .frame(width: Space.touch, height: Space.touch)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .barButton()
+            .accessibilityIdentifier(id)
         }
     }
 #endif

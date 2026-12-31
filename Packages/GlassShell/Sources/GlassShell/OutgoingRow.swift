@@ -30,15 +30,15 @@
                         .clipShape(.rect(cornerRadius: Radius.field))
                 } else if let attachment = message.attachment {
                     Label(attachment.label, systemImage: attachment.symbol)
-                        .lineLimit(2)
+                        .growingLineLimit(2)
                         .truncationMode(.middle)
                 }
                 if !message.text.isEmpty { Text(message.text) }
-                status.font(.caption2).foregroundStyle(.secondary)
+                status.font(.caption2).detailStyle()
             }
             .padding(.horizontal, Space.md)
             .padding(.vertical, Space.sm)
-            .background(.tint.opacity(GlassTint.bubble), in: .rect(cornerRadius: Radius.card))
+            .bubbleSurface(isOutgoing: true)
             .contextMenuShape(.rect(cornerRadius: Radius.card))
             .contextMenu {
                 if !message.text.isEmpty {
@@ -65,7 +65,7 @@
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.trailing)
-                HStack(spacing: Space.sm) {
+                FittingStack(spacing: Space.sm) {
                     remove
                     if message.canRetry { retry }
                 }

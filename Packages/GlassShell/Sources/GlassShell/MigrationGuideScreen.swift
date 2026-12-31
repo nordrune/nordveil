@@ -65,7 +65,7 @@
                 .frame(maxWidth: .infinity)
                 .padding(metrics.gutter)
             }
-            .background(.black)
+            .background(.canvas)
             .shellSoftTopEdge()
             .inlineTitle("")
         }

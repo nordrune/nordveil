@@ -102,7 +102,7 @@
                     model.endPicking()
                 }
                 .disabled(!actions.canCopy)
-                button("Forward", "arrowshape.turn.up.right", id: "selection.forward") {
+                button("Forward", "arrowshape.turn.up.forward", id: "selection.forward") {
                     model.forwardPicked()
                 }
                 .disabled(!actions.canForward)
@@ -140,6 +140,7 @@
                     .contentShape(.circle)
             }
             .buttonStyle(.plain)
+            .barButton()
             .accessibilityIdentifier(id)
         }
     }
@@ -286,6 +287,7 @@
             .buttonBorderShape(.circle)
             .controlSize(.large)
             .shellGlassButton(prominent: true)
+            .barButton()
             .disabled(
                 isEmpty || isSaving || model.recording == .starting
             )
@@ -308,6 +310,7 @@
             .buttonBorderShape(.circle)
             .controlSize(.large)
             .shellGlassButton()
+            .barButton()
             .disabled(!conversation.canSendVoice)
             .accessibilityHint(
                 conversation.canSendVoice ? "" : "The settings of this chat do not allow it"
@@ -335,11 +338,22 @@
             .buttonBorderShape(.circle)
             .controlSize(.large)
             .shellGlassButton()
+            .barButton()
             .disabled(model.isStaging)
             .accessibilityIdentifier("composer.attach")
         }
 
+        /// At accessibility sizes the words go below, because the buttons leave them no room.
         private var staged: some View {
+            VStack(alignment: .leading, spacing: Space.sm) {
+                stagedRow
+                if textSize.isAccessibilitySize { stagedFile }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("composer.attachment")
+        }
+
+        private var stagedRow: some View {
             HStack(spacing: Space.sm) {
                 if let picture = model.attachmentPicture {
                     if let preview = model.draftPreview {
@@ -350,9 +364,9 @@
                                 if preview == .video {
                                     Image(systemName: "play.fill")
                                         .font(.caption)
+                                        .fixedSymbol()
                                         .padding(Space.sm)
-                                        .background(
-                                            .black.opacity(CameraSize.scrim), in: .circle)
+                                        .scrimSurface(in: .circle)
                                 }
                             }
                         }
@@ -364,25 +378,28 @@
                         thumbnail(picture)
                     }
                 }
-                if let file = model.attachment, case .voice(let seconds) = file.kind {
-                    VoiceRow(model: model, source: file.source, seconds: seconds)
-                } else if let file = model.attachment {
-                    VStack(alignment: .leading, spacing: Space.xxs) {
-                        Text(file.name).lineLimit(1).truncationMode(.middle)
-                        Text(file.size, format: .byteCount(style: .file))
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.caption)
-                } else {
-                    ProgressView().controlSize(.small)
-                    Text("Preparing").font(.caption).foregroundStyle(.secondary)
-                }
+                if !textSize.isAccessibilitySize { stagedFile }
                 Spacer(minLength: Space.sm)
                 if model.canChooseSize { FullSizeToggle(model: model) }
                 CancelButton(title: "Remove attachment") { model.discardAttachment() }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("composer.attachment")
+        }
+
+        @ViewBuilder
+        private var stagedFile: some View {
+            if let file = model.attachment, case .voice(let seconds) = file.kind {
+                VoiceRow(model: model, source: file.source, seconds: seconds)
+            } else if let file = model.attachment {
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    Text(file.name).growingLineLimit(1).truncationMode(.middle)
+                    Text(file.size, format: .byteCount(style: .file)).foregroundStyle(.secondary)
+                }
+                .font(.caption)
+                .privacySensitive()
+            } else {
+                ProgressView().controlSize(.small)
+                Text("Preparing").font(.caption).foregroundStyle(.secondary)
+            }
         }
 
         /// The picture is larger than its frame, so without its own shape it would take the touches
@@ -393,6 +410,7 @@
                 .frame(width: PhotoSize.staged, height: PhotoSize.staged)
                 .clipShape(.rect(cornerRadius: Radius.field))
                 .contentShape(.rect)
+                .privacySensitive()
         }
 
         private func author(of message: Message) -> String? {
@@ -404,6 +422,7 @@
         ) -> some View {
             HStack(alignment: .top, spacing: Space.sm) {
                 QuoteBar(sender: title, text: message.copyText ?? message.summary)
+                    .privacySensitive()
                 Spacer(minLength: Space.sm)
                 CancelButton(title: cancel, action: action)
             }
@@ -453,7 +472,8 @@
                             : AnyShapeStyle(.quaternary),
                         in: .capsule
                     )
-                    .contentShape(.capsule.inset(by: -Space.sm))
+                    .choiceBorder(model.isFullSize, in: .capsule)
+                    .touchTarget()
             }
             .buttonStyle(.plain)
             .sensoryFeedback(.selection, trigger: model.isFullSize)
@@ -473,7 +493,7 @@
             Button(action: action) {
                 Label(title, systemImage: "xmark.circle.fill")
                     .labelStyle(.iconOnly)
-                    .contentShape(.rect.inset(by: -Space.md))
+                    .touchTarget()
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)

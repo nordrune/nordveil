@@ -44,7 +44,7 @@
                     }
                 }
             }
-            .presentationBackground(.black)
+            .presentationBackground(.canvas)
         }
 
         @ViewBuilder
@@ -102,7 +102,7 @@
                 } else {
                     Image(systemName: "tag").foregroundStyle(.secondary)
                 }
-                Text(tag.text).lineLimit(1)
+                Text(tag.text).growingLineLimit(1)
             }
         }
     }

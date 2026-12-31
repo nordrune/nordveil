@@ -18,7 +18,7 @@ Nordveil: unofficial third-party AGPL-3.0 iOS client on the untouched upstream S
 - Linux tests `GlassCore` and `CoreBridge`. It only lints SwiftUI files, so a Mac must build UI changes.
 - Put decisions in `GlassCore` as plain values with tests, and keep views thin.
 - Lay out from `\.layoutMetrics`, never from size classes, device names, or screen bounds. Use `Space` and `Radius`.
-- Glass goes on floating controls only. Content stays on black.
+- Glass goes on floating controls only. Respect system Light and Dark appearance (OLED true black in Dark Mode), with System / Light / Dark choice in Appearance settings.
 - Every Swift, Python, and shell file carries the SPDX line.
 - `project.yml` is the source of truth. Identity lives in `Config/Base.xcconfig`.
 

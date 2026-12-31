@@ -34,7 +34,7 @@
                 }
             }
             .onLayoutMetricsChange { metrics = $0 }
-            .background(.black)
+            .background(.canvas)
             .shellAlert(model, isActive: !isCovered && !needsAnswer)
             .privacyShield(model)
             .callLayer(model, video: callVideo)
@@ -47,6 +47,7 @@
             #endif
             .sheet(isPresented: showsAnswers) {
                 answers
+                    .shellAppearance(model)
                     .environment(\.layoutMetrics, metrics)
                     .interactiveDismissDisabled()
                     .privacyShield(model)
@@ -59,6 +60,10 @@
                 .privacyShield(model)
                 .incomingCalls(model)
                 .environment(\.layoutMetrics, metrics)
+                // Pictures, videos, and the camera are dark stages in both appearances.
+                .preferredColorScheme(
+                    isFullScreen(sheet) ? .dark : model.appearance.mode.colorScheme
+                )
                 .onAppear { isCovered = true }
         }
 
@@ -196,7 +201,7 @@
 
         var body: some View {
             ZStack {
-                Color.black.ignoresSafeArea()
+                CanvasFill()
                 if isLocked {
                     Button("Unlock", systemImage: "faceid", action: unlock)
                         .controlSize(.large)

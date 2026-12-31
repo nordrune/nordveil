@@ -64,8 +64,8 @@
             #endif
         }
 
-        func oledList() -> some View {
-            listStyle(.plain).scrollContentBackground(.hidden).background(.black)
+        func canvasList() -> some View {
+            listStyle(.plain).scrollContentBackground(.hidden).background(.canvas)
         }
 
         /// For content rows, where glass does not belong.
@@ -148,7 +148,7 @@
         }
     }
 
-    /// One settings or info screen: sections on black.
+    /// One settings or info screen: sections on the canvas.
     struct ScreenList<Content: View>: View {
         let title: String
         @ViewBuilder let content: Content
@@ -162,7 +162,7 @@
                 .listStyle(.grouped)
             #endif
             .scrollContentBackground(.hidden)
-            .background(.black)
+            .background(.canvas)
             .shellSoftTopEdge()
             .inlineTitle(title)
         }
@@ -326,6 +326,9 @@
         /// Tells a group from a person where a drawing could be either.
         var mark: String?
         var size = Space.control
+        @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+
+        private var side: CGFloat { AvatarSize.scaled(size, by: textScale) }
 
         var body: some View {
             Group {
@@ -335,7 +338,7 @@
                     switch standIn {
                     case .symbol(let symbol):
                         Image(systemName: symbol)
-                            .font(.system(size: size * GeneratedAvatar.letters))
+                            .font(.system(size: side * GeneratedAvatar.letters))
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(.quaternary)
@@ -343,11 +346,11 @@
                         // Letters while a photo loads, so no face appears for a moment.
                         GeneratedAvatar(
                             style: image == nil ? model.appearance.fallback : .initials,
-                            seed: seed, name: name, size: size)
+                            seed: seed, name: name, size: side)
                     }
                 }
             }
-            .frame(width: size, height: size)
+            .frame(width: side, height: side)
             .clipShape(.circle)
             .overlay(alignment: .bottomTrailing) {
                 if image == nil, let mark, size >= Space.control { AvatarMark(symbol: mark) }
@@ -388,7 +391,7 @@
                 .foregroundStyle(.secondary)
                 .padding(Space.xxs)
                 .frame(width: Space.lg, height: Space.lg)
-                .background(.black, in: .circle)
+                .background(.canvas, in: .circle)
                 .offset(x: Space.xxs, y: Space.xxs)
         }
     }
@@ -406,7 +409,7 @@
 
         var body: some View {
             Section {
-                HStack(spacing: Space.lg) {
+                ReflowingStack(spacing: Space.lg) {
                     Avatar(
                         model: model, name: name, image: image, standIn: .drawing(seed),
                         mark: mark, size: AvatarSize.info)
@@ -481,7 +484,7 @@
             Section {
                 VStack(spacing: Space.md) {
                     Avatar(model: model, conversation: chat, size: AvatarSize.info)
-                    HStack(spacing: Space.md) {
+                    FittingStack {
                         Button("Search", systemImage: "magnifyingglass") {
                             model.beginSearch(in: chat)
                         }
@@ -497,7 +500,6 @@
                         .disabled(model.isWorking)
                         .accessibilityIdentifier("info.mute")
                     }
-                    .lineLimit(1)
                     .rowButton(prominent: false)
                     .buttonBorderShape(.capsule)
                 }
@@ -571,6 +573,18 @@
         }
     }
 
+    /// The dots at the end of a row, with room for a finger.
+    struct MoreLabel: View {
+        let title: String
+
+        var body: some View {
+            Label(title, systemImage: "ellipsis")
+                .labelStyle(.iconOnly)
+                .frame(minWidth: Space.touch, minHeight: Space.touch)
+                .contentShape(.rect)
+        }
+    }
+
     struct SheetCloseButton: ToolbarContent {
         @Environment(\.dismiss) private var dismiss
 
@@ -610,7 +624,7 @@
                 } label: {
                     HStack(spacing: Space.md) {
                         Avatar(model: model, conversation: contact)
-                        Text(contact.name)
+                        Text(contact.name).privacySensitive()
                         Spacer(minLength: Space.sm)
                         Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(

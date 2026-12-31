@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import Foundation
 
-/// One finger pulling a message sideways to answer it. From left to right the system goes back to the
-/// chat list, so there the edge of the window stays with it.
+/// One finger pulling a message sideways to answer it. One way the system goes back to the chat list,
+/// so there the edge of the window stays with it.
 public struct ReplySwipe: Equatable, Sendable {
     /// Points to pull before letting go answers the message.
     static let distance: CGFloat = 56
@@ -10,16 +10,26 @@ public struct ReplySwipe: Equatable, Sendable {
     static let give: CGFloat = 24
     /// How much faster than up or down the finger has to go sideways. Everything else scrolls.
     static let dominance: CGFloat = 1.5
-    /// How far from the left edge of the window a touch still goes back.
+    /// How far from its edge of the window a touch still goes back.
     static let backEdge: CGFloat = 32
 
     private var pull: CGFloat = 0
 
     public init() {}
 
-    /// Decided when the finger comes down. `x` is from the left edge of the window.
-    public static func accepts(touchAt x: CGFloat, direction: ReplySwipeDirection) -> Bool {
-        direction == .rightToLeft || x > backEdge
+    /// Whether the system goes back with the same movement. That mirrors with the language.
+    public static func sharesBack(
+        _ direction: ReplySwipeDirection, isRightToLeft: Bool
+    ) -> Bool {
+        (direction == .rightToLeft) == isRightToLeft
+    }
+
+    /// Decided when the finger comes down. `x` is from the left edge of a window this wide.
+    public static func accepts(
+        touchAt x: CGFloat, in width: CGFloat, direction: ReplySwipeDirection, isRightToLeft: Bool
+    ) -> Bool {
+        guard sharesBack(direction, isRightToLeft: isRightToLeft) else { return true }
+        return (isRightToLeft ? width - x : x) > backEdge
     }
 
     /// Decided once, when the finger starts to move.
