@@ -72,6 +72,7 @@ struct NordveilApp: App {
             showsRouting: defaults.bool(forKey: Self.routingKey),
             showsDeveloperOptions: defaults.bool(forKey: Self.developerKey),
             appearance: AppearanceOptions(defaults: defaults),
+            reactionOptions: ReactionOptions(defaults: defaults),
             setAppIcon: AppIcon.set,
             alerts: alerts,
             split: SplitState(defaults: defaults),
@@ -161,6 +162,9 @@ struct NordveilApp: App {
                 }
                 .onChange(of: model.appearance) { _, appearance in
                     appearance.save(to: .standard)
+                }
+                .onChange(of: model.reactionOptions) { _, options in
+                    options.save(to: .standard)
                 }
                 .onChange(of: model.calls?.isEnabled) { _, isOn in
                     UserDefaults.standard.set(isOn ?? true, forKey: Self.callsKey)

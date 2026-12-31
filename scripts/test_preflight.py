@@ -238,6 +238,27 @@ class RepoRules(unittest.TestCase):
         self.assertEqual(len(group_problems(target | {"info": {}})), 1)
 
 
+class HoldRules(unittest.TestCase):
+    PIN = {"tag": "v7.1.10", "commit": "a" * 40, "core_version": "7.1.7.0"}
+
+    def problems(self, **changes):
+        hold = {"id": "a", "where": "b", "reason": "c", "review_after": "2027-03-01"} | changes
+        return preflight.check_holds({"workarounds": [hold]}, self.PIN)
+
+    def test_moving_the_pin_forces_another_look(self):
+        self.assertEqual(self.problems(), [])
+        self.assertEqual(self.problems(upstream=self.PIN), [])
+        self.assertEqual(len(self.problems(upstream=self.PIN | {"tag": "v7.1.9"})), 1)
+        self.assertEqual(len(self.problems(upstream={})), 3)
+
+    def test_rejects_other_shapes(self):
+        self.assertEqual(len(self.problems(reason=" ")), 1)
+        self.assertEqual(len(self.problems(id="")), 1)
+        for holds in ([], {}, {"workarounds": {}}):
+            with self.subTest(holds):
+                self.assertEqual(len(preflight.check_holds(holds, self.PIN)), 1)
+
+
 class ParityRules(unittest.TestCase):
     TAG = "v7.1.10"
 

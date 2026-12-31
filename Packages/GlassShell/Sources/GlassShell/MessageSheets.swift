@@ -85,38 +85,42 @@
         }
     }
 
+    /// Picks one or several chats. What failed stays picked for another try.
     struct ForwardSheet: View {
         let model: ShellModel
         let messageIDs: [Message.ID]
         @State private var query = ""
+        /// In the order they were tapped, which is also the order they are sent to.
+        @State private var picked: [Conversation.ID] = []
 
         var body: some View {
             NavigationStack {
                 List(targets) { chat in
+                    let state = model.content.forward?.state(of: chat.id)
+                    let isPicked = picked.contains(chat.id)
                     Button {
-                        Task { await model.forward(messageIDs, to: chat) }
-                    } label: {
-                        HStack(spacing: Space.md) {
-                            Avatar(model: model, conversation: chat)
-                            Text(chat.name).growingLineLimit(1)
-                            Spacer(minLength: Space.sm)
+                        if isPicked {
+                            picked.removeAll { $0 == chat.id }
+                        } else {
+                            picked.append(chat.id)
                         }
-                        .contentShape(.rect)
+                    } label: {
+                        ChatTargetLabel(model: model, chat: chat, note: state?.label) {
+                            ForwardMark(state: state, isPicked: isPicked)
+                        }
                     }
                     .buttonStyle(.plain)
+                    .disabled(state?.isSent == true)
                     .listRowBackground(Color.clear)
+                    .accessibilityAddTraits(isPicked ? .isSelected : [])
                     .accessibilityIdentifier("forward.\(chat.id)")
                 }
                 .canvasList()
                 .shellSoftTopEdge()
                 .disabled(model.isWorking)
-                .overlay {
-                    if model.isWorking {
-                        ProgressView()
-                    } else if targets.isEmpty {
-                        ContentUnavailableView.search
-                    }
-                }
+                .overlay { if targets.isEmpty { ContentUnavailableView.search } }
+                // Over the list and not in the bar, so a search leaves it where it is.
+                .safeAreaBar(edge: .bottom) { if !chosen.isEmpty { footer } }
                 .searchable(text: $query, prompt: "Search")
                 .inlineTitle("Forward to")
                 .toolbar { SheetCloseButton() }
@@ -124,11 +128,107 @@
             }
         }
 
+        private var footer: some View {
+            HStack(spacing: Space.sm) {
+                HStack(spacing: Space.xs) {
+                    Text("\(chosen.count) selected")
+                        .font(.subheadline.monospacedDigit().weight(.medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                        .accessibilityIdentifier("forward.count")
+                    CancelButton(title: "Clear selection") { picked = [] }
+                }
+                .padding(.horizontal, Space.lg)
+                .frame(minHeight: Space.touch)
+                .shellGlassSurface(in: .capsule)
+                Spacer(minLength: Space.sm)
+                Button(action: forward) {
+                    if model.isWorking {
+                        ProgressView().accessibilityLabel("Forwarding")
+                    } else {
+                        Text(chosen.count > 1 ? "Forward (\(chosen.count))" : "Forward")
+                            .lineLimit(1)
+                    }
+                }
+                .controlSize(.large)
+                .shellGlassButton(prominent: true)
+                .accessibilityIdentifier("forward.send")
+            }
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+            .disabled(model.isWorking)
+            .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.sm)
+        }
+
+        private func forward() {
+            Task {
+                await model.forward(messageIDs, to: chosen)
+                if let run = model.content.forward { picked = run.failed }
+            }
+        }
+
+        /// Also those that a search hides, but none that has closed meanwhile.
+        private var chosen: [Conversation] {
+            let open = model.forwardTargets
+            return picked.compactMap { id in open.first { $0.id == id } }
+        }
+
         private var targets: [Conversation] {
             ChatList.sections(
                 model.forwardTargets, matching: query,
                 searchesMessages: model.privacy.showsPreviews
             ).chats
+        }
+    }
+
+    extension ForwardRun.State {
+        fileprivate var isSent: Bool { if case .sent = self { true } else { false } }
+
+        fileprivate var label: String? {
+            switch self {
+            case .waiting: "Waiting"
+            case .sending: "Sending"
+            case .sent: "Sent"
+            case .failed(let reason): reason
+            }
+        }
+    }
+
+    private struct ForwardMark: View {
+        let state: ForwardRun.State?
+        let isPicked: Bool
+
+        var body: some View {
+            switch state {
+            case .sending: ProgressView()
+            case .sent: StatusSymbol(mark: .good)
+            case .failed where !isPicked: StatusSymbol(mark: .failed)
+            case .waiting, .failed, nil:
+                Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isPicked ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// A chat that something can be sent to.
+    struct ChatTargetLabel<Mark: View>: View {
+        let model: ShellModel
+        let chat: Conversation
+        var note: String?
+        @ViewBuilder let mark: Mark
+
+        var body: some View {
+            HStack(spacing: Space.md) {
+                Avatar(model: model, conversation: chat)
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    Text(chat.name).growingLineLimit(1)
+                    if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
+                }
+                Spacer(minLength: Space.sm)
+                mark
+            }
+            .contentShape(.rect)
         }
     }
 

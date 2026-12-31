@@ -360,11 +360,15 @@
 
         private func bubble(_ message: Message, showsSender: Bool) -> some View {
             let actions = model.actions(for: message)
-            return SwipeToReply(
-                isEnabled: actions?.canReply == true,
-                direction: model.appearance.replySwipeDirection
-            ) {
-                model.reply(to: message)
+            let quick = actions?.quickReaction(model.reactionOptions)
+            let ways = MessageSwipeWays(
+                replyDirection: model.appearance.replySwipeDirection,
+                canReply: actions?.canReply == true, canReact: quick != nil)
+            return SwipeableMessage(ways: ways, emoji: quick) { action in
+                switch action {
+                case .reply: model.reply(to: message)
+                case .react: if let quick { model.react(quick, to: message) }
+                }
             } content: {
                 HStack(alignment: .top, spacing: Space.sm) {
                     if model.showsAvatar(of: message) {
@@ -379,14 +383,14 @@
                         // The name beside it does the same.
                         .accessibilityHidden(true)
                     }
-                    spoken(message, actions, showsSender: showsSender)
+                    spoken(message, actions, quick, showsSender: showsSender)
                 }
             }
         }
 
         /// The bubble with the name over it and the reactions below.
         private func spoken(
-            _ message: Message, _ actions: MessageActions?, showsSender: Bool
+            _ message: Message, _ actions: MessageActions?, _ quick: String?, showsSender: Bool
         ) -> some View {
             VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: Space.xs) {
                 if showsSender, let sheet = model.senderSheet(of: message) {
@@ -407,6 +411,13 @@
                 )
                 .equatable()
                 .contextMenu { if let actions { menu(message, actions) } }
+                .accessibilityActions {
+                    if let quick {
+                        Button(message.quickReactionTitle(quick)) {
+                            model.react(quick, to: message)
+                        }
+                    }
+                }
                 if !message.reactions.isEmpty, !message.isDeleted {
                     ReactionBar(message: message, choices: actions?.reactions ?? []) {
                         model.react($0, to: message)
@@ -420,7 +431,7 @@
         private func menu(_ message: Message, _ actions: MessageActions) -> some View {
             if !actions.reactions.isEmpty {
                 ControlGroup {
-                    ForEach(actions.reactions, id: \.self) { emoji in
+                    ForEach(model.reactionOptions.ordered(actions.reactions), id: \.self) { emoji in
                         Button(Reaction.label(emoji)) { model.react(emoji, to: message) }
                             .menuActionDismissBehavior(.enabled)
                             .accessibilityIdentifier("react.\(emoji)")

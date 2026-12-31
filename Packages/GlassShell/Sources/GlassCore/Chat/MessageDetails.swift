@@ -28,6 +28,7 @@ public struct Reaction: Identifiable, Equatable, Sendable {
 /// What the user can do with a message where it is. The core has the final say.
 public struct MessageActions: Equatable, Sendable {
     public let canReply: Bool
+    public let canReact: Bool
     public let canEdit: Bool
     public let canForward: Bool
     /// The file, or else the text.
@@ -40,7 +41,7 @@ public struct MessageActions: Equatable, Sendable {
         let isNote = chat.ref.isNotes
         let isWritten = message.isBubble && !message.isDeleted
         let mine = message.reactions.filter(\.isMine).map(\.emoji)
-        let canReact = isWritten && !isNote && message.isShared && chat.canReact && chat.canSend
+        canReact = isWritten && !isNote && message.isShared && chat.canReact && chat.canSend
         canReply = isWritten && !isNote && chat.canSend
         canEdit = isWritten && message.isEditable && chat.canSend
         // Without its file, the core forwards only the caption and does not say so.
@@ -53,6 +54,11 @@ public struct MessageActions: Equatable, Sendable {
             ? []
             : mine.count < Reaction.limit
                 ? Reaction.choices : Reaction.choices.filter(mine.contains)
+    }
+
+    /// What a swipe toggles here. Nil when it is off, and when the message has no room for it.
+    public func quickReaction(_ options: ReactionOptions) -> String? {
+        options.quick.flatMap { reactions.contains($0) ? $0 : nil }
     }
 }
 

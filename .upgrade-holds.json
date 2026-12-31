@@ -21,6 +21,24 @@
       "reason": "/_db import and /_db encryption in v7.1.10 report success for a damaged database, so ArchiveImport checks every page with /sql ... PRAGMA cipher_integrity_check first; drop the check once Archive.hs verifies the ZIP checksums",
       "added": "2026-12-30",
       "review_after": "2027-03-01"
+    },
+    {
+      "id": "core-reaction-allowlist",
+      "where": "Packages/GlassShell/Sources/GlassCore/Chat/MessageDetails.swift",
+      "reason": "the core takes only the reactions 👍 ❤ 😂 😢 😀 👎 🚀 ✅ and refuses every other emoji, so Reaction.choices has exactly these and there is no free emoji picker; change it only when mrEmojiChar does",
+      "upstream": {
+        "tag": "v7.1.10",
+        "commit": "3d1abbbb916dc742f3fec82fe2901d813be73a40",
+        "core_version": "7.1.7.0"
+      },
+      "upstreamSymbols": [
+        "Protocol.hs:mrEmojiChar",
+        "Commands.hs:knownReaction"
+      ],
+      "recheck": "when UPSTREAM.json moves to a newer SimpleX release; make preflight fails until upstream matches it",
+      "added": "2026-12-31",
+      "lastVerified": "2026-12-31",
+      "review_after": "2027-03-01"
     }
   ]
 }

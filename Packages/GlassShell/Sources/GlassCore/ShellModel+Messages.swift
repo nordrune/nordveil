@@ -33,6 +33,7 @@ extension ShellModel {
             MessageActions(for: current, in: chat).reactions.contains(emoji)
         else { return nil }
         let isOn = !current.reactions.contains { $0.emoji == emoji && $0.isMine }
+        if isOn { reactionOptions.promote(emoji) }
         return Task {
             await perform("Reaction not sent") {
                 let entry = try await self.current {
@@ -49,32 +50,71 @@ extension ShellModel {
         return open.filter(\.ref.isNotes) + open.filter { !$0.ref.isNotes }
     }
 
-    /// Forwards from the open chat, then shows where it went. A message still names a file that the
-    /// user deleted from this device, and the core would send it without the file and say nothing.
-    public func forward(_ ids: [Message.ID], to target: Conversation) async {
-        guard let source = selected, !ids.isEmpty else { return }
+    /// Forwards from the open chat, one chat after the other, because the core encrypts and uploads
+    /// the files again for each. The sheet closes when everyone has everything, and otherwise it
+    /// keeps the chats that failed. A single one opens, to show where the messages went.
+    ///
+    /// A message still names a file that the user deleted from this device, and the core would send
+    /// it without the file and say nothing.
+    public func forward(_ ids: [Message.ID], to targets: [Conversation]) async {
+        guard let source = selected, !ids.isEmpty, !isWorking else { return }
         let files = ids.compactMap { message($0)?.file?.source }
-        await work(ids.count == 1 ? "Message not forwarded" : "Messages not forwarded") {
-            generation in
+        var run = content.forward.flatMap { $0.messages == ids ? $0 : nil } ?? ForwardRun(ids)
+        let round = run.add(targets)
+        guard !round.isEmpty else { return }
+        forwardsUnderway += 1
+        defer {
+            forwardsUnderway -= 1
+            outgoingChanged()
+        }
+        await work(ForwardRun.failure(ids.count)) { generation in
             if !files.isEmpty {
-                let areHere = try await self.current { try await self.backend.hasFiles(files) }
+                let areHere = try await self.backend.hasFiles(files)
                 guard areHere else { throw ChatFailure.fileRemoved }
             }
-            let entries = try await self.current {
-                try await self.backend.forward(
-                    ids, from: source.ref, to: target.ref, asGroup: target.sendsAsGroup)
-            }
-            entries.forEach { self.apply($0, isArrival: true) }
-            if entries.count < ids.count {
-                self.alert = ShellAlert(
-                    title: "Not everything was forwarded",
-                    message: "\(entries.count) of \(ids.count) messages were sent.")
-            }
+            for id in round { await self.forward(to: id, from: source.ref, &run, generation) }
+            self.unreportedForward = (run, round)
+            self.reportForward()
             try self.requireSheet(generation)
+            guard run.failed.isEmpty else { return }
             self.sheet = nil
+            self.content.forward = nil
             self.picked = nil
-            self.select(target.id)
+            if run.stops.count == 1 { self.select(run.stops[0].id) }
         }
+    }
+
+    /// Goes on when the sheet is closed or the app is left, like a message that was submitted. Once
+    /// the core has stopped, the chats that are left count as failed.
+    private func forward(
+        to id: Conversation.ID, from source: ConversationRef, _ run: inout ForwardRun,
+        _ generation: Int
+    ) async {
+        guard let stop = run.stops.first(where: { $0.id == id }) else { return }
+        func set(_ state: ForwardRun.State) {
+            run.set(state, for: id)
+            if generation == sheetGeneration { content.forward = run }
+        }
+        guard !isCoreStopped else { return set(.failed("The app was left before this was sent.")) }
+        set(.sending)
+        let owner = profile?.userID
+        do {
+            let entries = try await backend.forward(
+                run.messages, from: source, to: stop.ref, asGroup: stop.asGroup)
+            receive(CoreEvent(userID: owner, event: .newMessages(entries)))
+            set(.sent(entries.count))
+        } catch {
+            set(.failed(Self.describe(error)))
+        }
+    }
+
+    /// Tells what was not forwarded, by the names of the chats. After a purge that waits until they
+    /// are here again.
+    func reportForward() {
+        guard isLoaded, let (run, chats) = unreportedForward else { return }
+        unreportedForward = nil
+        let report = run.report(on: chats) { id in conversations.first { $0.id == id }?.name }
+        if let report { alert = report }
     }
 
     public func loadMessageInfo(_ id: Message.ID) async {

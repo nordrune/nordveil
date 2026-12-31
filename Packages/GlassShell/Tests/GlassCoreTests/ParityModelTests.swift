@@ -229,7 +229,7 @@ private func changes(_ backend: FakeBackend) async -> [String] {
         model.forwardPicked()
         #expect(model.sheet == .forward([4, 6]))
         await backend.set(sent: [entry(conversation(2), message(9, outgoing: true))])
-        await model.forward([4, 6], to: conversation(2))
+        await model.forward([4, 6], to: [conversation(2)])
         #expect(await changes(backend) == ["forward [4, 6] @1 @2"])
         #expect(model.alert?.message == "1 of 2 messages were sent.")
         #expect(model.picked == nil && model.selection == "@2")
@@ -240,7 +240,7 @@ private func changes(_ backend: FakeBackend) async -> [String] {
         let model = await opened(backend, [message(4)])
         await backend.set(sent: [entry(conversation(1), message(9, outgoing: true))])
         let hold = await backend.hold(.change("forward [4] @1 @1"))
-        let forward = Task { await model.forward([4], to: conversation(1)) }
+        let forward = Task { await model.forward([4], to: [conversation(1)]) }
         await hold.reached()
         model.receive(.newMessages([entry(conversation(1), message(10))]))
         hold.release()
@@ -274,7 +274,7 @@ private func changes(_ backend: FakeBackend) async -> [String] {
         model.forwardPicked()
         #expect(model.sheet == nil)
         await backend.loseFiles()
-        await model.forward([4, 6], to: conversation(2))
+        await model.forward([4, 6], to: [conversation(2)])
         #expect(await changes(backend).isEmpty, "The core would send it without the file")
         #expect(model.alert?.message == ChatFailure.fileRemoved.message)
     }

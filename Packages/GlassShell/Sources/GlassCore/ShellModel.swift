@@ -86,6 +86,7 @@ public struct SheetContent: Equatable, Sendable {
     /// Commands of the developer console and the answers, oldest first.
     public internal(set) var console: [ConsoleEntry] = []
     public internal(set) var photo: OpenPhoto?
+    public internal(set) var forward: ForwardRun?
     /// A decrypted copy, deleted when the sheet closes.
     public internal(set) var file: URL?
 }
@@ -167,6 +168,7 @@ public final class ShellModel {
     /// Shows on own messages whether they went through private routing.
     public var showsRouting: Bool
     public var appearance: AppearanceOptions
+    public var reactionOptions: ReactionOptions
     public internal(set) var appIcon: AppIconOption
     public internal(set) var isChangingAppIcon = false
     var supportsAppIcons = true
@@ -297,6 +299,10 @@ public final class ShellModel {
     @ObservationIgnored var lastOutgoingID = 0
     /// The last delivery of each chat, which the next one waits for.
     @ObservationIgnored var deliveries: [Conversation.ID: Task<Void, Never>] = [:]
+    /// The core has to stay awake for these as well.
+    @ObservationIgnored var forwardsUnderway = 0
+    /// What a forward could not send while nobody could be told.
+    @ObservationIgnored var unreportedForward: (run: ForwardRun, chats: [Conversation.ID])?
     @ObservationIgnored var outgoingWaiters: [AsyncStream<Void>.Continuation] = []
     /// The core has stopped, and takes nothing before the next load.
     @ObservationIgnored var isCoreStopped = false
@@ -347,6 +353,7 @@ public final class ShellModel {
         showsRouting: Bool = false,
         showsDeveloperOptions: Bool = false,
         appearance: AppearanceOptions = AppearanceOptions(),
+        reactionOptions: ReactionOptions = ReactionOptions(),
         appIcon: AppIconOption = .oledFog,
         setAppIcon: SetAppIcon? = nil,
         alerts: AlertOptions = AlertOptions(),
@@ -369,6 +376,7 @@ public final class ShellModel {
         self.showsRouting = showsRouting
         self.showsDeveloperOptions = showsDeveloperOptions
         self.appearance = appearance
+        self.reactionOptions = reactionOptions
         self.appIcon = appIcon
         self.setAppIcon = setAppIcon
         self.alerts = alerts
@@ -543,6 +551,7 @@ public final class ShellModel {
             try await loadDrafts(of: profile.userID)
             self.profile = profile
             try await readList()
+            reportForward()
             await calls?.refresh()
         } catch is CancellationError {
         } catch ChatFailure.moveUnconfirmed {
@@ -567,6 +576,7 @@ public final class ShellModel {
         }
         // The first profile after an erased move comes without a load that got this far.
         isCoreStopped = false
+        unreportedForward = nil
         listen()
         do {
             try await readList()
@@ -606,6 +616,7 @@ public final class ShellModel {
         incognitoByDefault = false
         showsRouting = false
         appearance = AppearanceOptions()
+        reactionOptions = ReactionOptions()
         showsDeveloperOptions = false
         stage = .needsProfile
         forgetDevice()

@@ -219,6 +219,42 @@ def check_parity_file(root: Path, tag: object) -> list[str]:
     return check_parity(manifest, tag)
 
 
+def check_holds(holds: object, pin: dict) -> list[str]:
+    """A hold on something upstream was read at one release, so it is read again when that moves."""
+    if not isinstance(holds, dict) or not isinstance(holds.get("workarounds"), list):
+        return [".upgrade-holds.json: needs a list of workarounds"]
+    problems = []
+    for hold in holds["workarounds"]:
+        name = hold.get("id") if isinstance(hold, dict) else None
+        if not _is_text(name):
+            problems.append(".upgrade-holds.json: a workaround needs an id")
+            continue
+        problems += [
+            f".upgrade-holds.json: {name} needs {key}"
+            for key in ("where", "reason", "review_after")
+            if not _is_text(hold.get(key))
+        ]
+        upstream = hold.get("upstream")
+        if upstream is None:
+            continue
+        for key in ("tag", "commit", "core_version"):
+            if not isinstance(upstream, dict) or upstream.get(key) != pin.get(key):
+                problems.append(
+                    f".upgrade-holds.json: {name} was not checked against {key} {pin.get(key)}"
+                )
+    return problems
+
+
+def check_holds_file(root: Path, pin: dict) -> list[str]:
+    try:
+        holds = json.loads((root / ".upgrade-holds.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return [".upgrade-holds.json: missing"]
+    except ValueError as error:
+        return [f".upgrade-holds.json: invalid JSON: {error}"]
+    return check_holds(holds, pin)
+
+
 def load_yaml(path: Path) -> dict | None:
     try:
         import yaml
@@ -355,6 +391,7 @@ def run(root: Path, release: bool = False) -> tuple[list[str], list[str]]:
     pin = json.loads((root / "UPSTREAM.json").read_text())
     problems += check_pin(pin, (root / "LICENSE").read_bytes())
     problems += check_parity_file(root, pin.get("tag"))
+    problems += check_holds_file(root, pin)
     identity, identity_warnings = check_identity(
         parse_xcconfig((root / "Config/Base.xcconfig").read_text()), release
     )

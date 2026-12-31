@@ -82,7 +82,7 @@ private func opened(
         let model = await opened(backend, [message(5)])
         await backend.set(sent: [entry(conversation(2), message(9, "hi", outgoing: true))])
         model.sheet = .forward([5])
-        await model.forward([5], to: conversation(2))
+        await model.forward([5], to: [conversation(2)])
         #expect(await backend.calls.contains(.change("forward [5] @1 @2")))
         #expect(model.sheet == nil && model.selection == "@2")
     }

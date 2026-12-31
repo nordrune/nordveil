@@ -50,7 +50,7 @@
 
     /// Defaults of the active profile.
     struct ChatPreferencesScreen: View {
-        let model: ShellModel
+        @Bindable var model: ShellModel
         @State private var preferences: ChatPreferences
 
         init(model: ShellModel) {
@@ -87,8 +87,31 @@
                 } header: {
                     Text("Accept automatically")
                 }
+                quickReaction
             }
             .task { await model.loadProfiles() }
+        }
+
+        private var quickReaction: some View {
+            Section {
+                Picker("Quick reaction", selection: $model.reactionOptions.quick) {
+                    Text("Off").tag(String?.none)
+                    ForEach(Reaction.choices, id: \.self) { emoji in
+                        Text(Reaction.label(emoji)).tag(Optional(emoji))
+                    }
+                }
+                .accessibilityIdentifier("preference.quickReaction")
+            } header: {
+                Text("On this device")
+            } footer: {
+                Text(
+                    "Swipe a message \(swipe) to react with it, and again to take it back. "
+                        + "Nobody is told about this setting.")
+            }
+        }
+
+        private var swipe: String {
+            model.appearance.replySwipeDirection.opposite.label.lowercased()
         }
 
         private func option(_ title: String, _ option: ChatProfile.Option) -> some View {

@@ -175,7 +175,9 @@ extension ShellModel: OutgoingQueue {
 
     // MARK: Leaving and coming back
 
-    public var hasPendingSends: Bool { outgoing.contains(where: \.isUnderway) }
+    public var hasPendingSends: Bool {
+        forwardsUnderway > 0 || outgoing.contains(where: \.isUnderway)
+    }
 
     public func drainOutgoing() async {
         while hasPendingSends, !isCoreStopped, !Task.isCancelled {
@@ -205,7 +207,7 @@ extension ShellModel: OutgoingQueue {
         Task { [backend] in await backend.removeExports(keepsCaptures: false) }
     }
 
-    private func outgoingChanged() {
+    func outgoingChanged() {
         removeLeftovers()
         outgoingWaiters.forEach { $0.finish() }
         outgoingWaiters = []
