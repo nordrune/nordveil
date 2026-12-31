@@ -16,7 +16,7 @@
         private let settingsAccessory: AnyView?
         private let callVideo: CallVideo?
 
-        /// `topBanner` floats above the bars of the chats and brings its own margins, so it takes no
+        /// `topBanner` sits above the bars of the chats and brings its own margins, so it takes no
         /// room while it is empty. `settingsAccessory` floats over the end of the settings.
         public init(
             model: ShellModel, callVideo: CallVideo? = nil, topBanner: AnyView? = nil,
@@ -29,28 +29,29 @@
         }
 
         public var body: some View {
-            AdaptiveSplitView(model: model) {
-                NavigationStack {
-                    ConversationListView(model: model)
-                        .navigationDestination(item: pushedSelection) { _ in
-                            ThreadView(model: model)
-                        }
-                }
-            } detail: {
-                NavigationStack {
-                    ThreadView(model: model)
-                }
-            }
-            .onLayoutMetricsChange { metrics = $0 }
-            .background(.canvas)
-            // An inset and no overlay, which would cover the buttons of the navigation bar.
-            .safeAreaInset(edge: .top, spacing: 0) {
+            // A stack and no safe area inset, which does not move the navigation bars of the panes.
+            VStack(spacing: 0) {
                 // Keeps its room while hidden, so the chats do not jump when a sheet closes.
                 topBanner
                     .opacity(showsTopBanner ? 1 : 0)
                     .allowsHitTesting(showsTopBanner)
                     .accessibilityHidden(!showsTopBanner)
+                AdaptiveSplitView(model: model) {
+                    NavigationStack {
+                        ConversationListView(model: model)
+                            .navigationDestination(item: pushedSelection) { _ in
+                                ThreadView(model: model)
+                            }
+                    }
+                } detail: {
+                    NavigationStack {
+                        ThreadView(model: model)
+                    }
+                }
             }
+            // Around the banner too, so that it never changes the posture.
+            .onLayoutMetricsChange { metrics = $0 }
+            .background(.canvas)
             .shellAlert(model, isActive: !isCovered && !needsAnswer)
             .privacyShield(model)
             .callLayer(model, video: callVideo)
