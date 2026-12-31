@@ -24,39 +24,45 @@
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         let model: ShellModel
         let side: CGFloat
+        @State private var position = ScrollPosition(edge: .trailing)
         /// Until a finger moves the strip.
         @State private var followsNewest = true
 
         var body: some View {
             let ids = model.attachments.map(\.id)
             HStack(spacing: Space.sm) {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: Space.sm) {
-                            ForEach(model.attachments) { item in
-                                StagedChip(model: model, item: item, side: side)
-                                    .transition(chipTransition)
-                            }
+                ScrollView(.horizontal) {
+                    HStack(spacing: Space.sm) {
+                        ForEach(model.attachments) { item in
+                            StagedChip(model: model, item: item, side: side)
+                                .transition(chipTransition)
                         }
                     }
-                    .scrollIndicators(.hidden)
-                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                    .defaultScrollAnchor(.trailing, for: .initialOffset)
-                    .onScrollPhaseChange { _, phase in
-                        if phase == .interacting { followsNewest = false }
-                    }
-                    // The newest one is at the end, which has its place only after the layout. The HD
-                    // switch comes later and takes some of the width.
-                    .onScrollGeometryChange(for: [CGFloat].self) { geometry in
-                        [geometry.contentSize.width, geometry.containerSize.width]
-                    } action: { _, _ in
-                        guard followsNewest, let newest = model.attachments.last?.id else { return }
-                        withAnimation(reduceMotion ? nil : .snappy) {
-                            proxy.scrollTo(newest, anchor: .trailing)
-                        }
-                    }
-                    .clipShape(.rect(cornerRadius: Radius.card))
                 }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .defaultScrollAnchor(.trailing, for: .initialOffset)
+                .defaultScrollAnchor(followsNewest ? .trailing : nil, for: .sizeChanges)
+                .scrollPosition($position)
+                .onScrollPhaseChange { _, phase in
+                    if phase == .interacting { followsNewest = false }
+                }
+                .onChange(of: ids) { old, new in
+                    guard new.count > old.count else { return }
+                    followsNewest = true
+                    scrollToEnd(animated: true)
+                }
+                // The newest one is at the end, which has its place only after the layout. The HD
+                // switch and rotations change the width without adding a chip.
+                .onScrollGeometryChange(for: [CGFloat].self) { geometry in
+                    [geometry.contentSize.width, geometry.containerSize.width]
+                } action: { old, new in
+                    guard followsNewest else { return }
+                    let grew =
+                        old.count == 2 && new.count == 2 && new[0] > old[0] && old[1] == new[1]
+                    scrollToEnd(animated: grew)
+                }
+                .clipShape(.rect(cornerRadius: Radius.card))
                 if model.canChooseSize {
                     FullSizeToggle(model: model)
                         .dynamicTypeSize(
@@ -65,12 +71,17 @@
                 }
             }
             .animation(reduceMotion ? nil : .snappy, value: ids)
-            .onChange(of: ids.count) { old, new in
-                if new > old { followsNewest = true }
-            }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Attachments")
             .accessibilityIdentifier("composer.attachment")
+        }
+
+        private func scrollToEnd(animated: Bool) {
+            if animated, !reduceMotion {
+                withAnimation(.snappy) { position.scrollTo(edge: .trailing) }
+            } else {
+                position.scrollTo(edge: .trailing)
+            }
         }
 
         private var chipTransition: AnyTransition {

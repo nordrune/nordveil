@@ -341,13 +341,15 @@
                     Circle().fill(.tint)
                     Text(place, format: .number)
                         .font(.caption.weight(.bold).monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .foregroundStyle(.onTint)
                 } else {
                     Circle().fill(.scrim).opacity(0.5)
                 }
                 Circle().strokeBorder(.white, lineWidth: Stroke.ring)
             }
-            .fixedSymbol()
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .frame(width: Space.xl, height: Space.xl)
             .accessibilityHidden(true)
         }
