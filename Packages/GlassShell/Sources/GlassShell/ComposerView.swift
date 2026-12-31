@@ -262,7 +262,11 @@
                         model.replyTarget = nil
                     }
                 }
-                if model.attachment != nil || model.isStaging { staged }
+                if !model.voiceParts.isEmpty {
+                    LongRecording(model: model)
+                } else if model.attachment != nil || model.isStaging {
+                    staged
+                }
                 ComposerField(
                     model: model, text: typedText, isFocused: $isFocused, maxLines: maxLines)
             }

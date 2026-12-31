@@ -21,32 +21,43 @@ extension ShellModel: OutgoingQueue {
         guard let chat = selected, chat.canSend, editTarget == nil else { return nil }
         if recording != nil {
             guard let sound = stopRecorder() else { return nil }
-            guard let job = voiceJob(sound) else {
+            if let job = voiceJob(sound) {
+                staging = job
+            } else {
                 Task { [backend] in await backend.removeCapture(sound.file) }
-                return nil
+                guard !voiceParts.isEmpty else { return nil }
+                _ = takeUpLastPart()
             }
-            staging = job
         }
         guard !text.isEmpty || attachment != nil || staging != nil else { return nil }
-        lastOutgoingID += 1
-        outgoing.append(
-            OutgoingMessage(
-                id: lastOutgoingID, chat: chat.id, text: text,
-                quote: replyTarget.map {
-                    Message.Quote(
-                        messageID: $0.id, sender: $0.isOutgoing ? "You" : $0.sender ?? chat.name,
-                        text: $0.copyText ?? $0.summary)
-                } ?? awaitedReply.map { Message.Quote(messageID: $0, sender: nil, text: "") },
-                attachment: attachment?.attachment ?? staging?.kind, picture: attachmentPicture,
-                ref: chat.ref, asGroup: chat.sendsAsGroup, owner: profile?.userID, job: staging,
-                file: attachment))
+        let quote =
+            replyTarget.map {
+                Message.Quote(
+                    messageID: $0.id, sender: $0.isOutgoing ? "You" : $0.sender ?? chat.name,
+                    text: $0.copyText ?? $0.summary)
+            } ?? awaitedReply.map { Message.Quote(messageID: $0, sender: nil, text: "") }
+        let files = voiceParts.map { ($0.file, $0.job) } + [(attachment, staging)]
+        let ids = files.enumerated().map { place, piece in
+            // A long recording reads like one message, so the text and the reply are at its start.
+            let (file, job) = piece
+            lastOutgoingID += 1
+            outgoing.append(
+                OutgoingMessage(
+                    id: lastOutgoingID, chat: chat.id, text: place == 0 ? text : "",
+                    quote: place == 0 ? quote : nil,
+                    attachment: file?.attachment ?? job?.kind, picture: attachmentPicture,
+                    ref: chat.ref, asGroup: chat.sendsAsGroup, owner: profile?.userID, job: job,
+                    file: file))
+            return lastOutgoingID
+        }
+        voiceParts = []
         (staging, attachment, attachmentPicture, replyTarget) = (nil, nil, nil, nil)
         (photoSource, isFullSize) = (nil, false)
         closeDraft()
         drafts[chat.id] = nil
         saveDrafts()
-        deliverInTurn(lastOutgoingID)
-        return lastOutgoingID
+        ids.forEach(deliverInTurn)
+        return ids.last
     }
 
     public func retry(_ id: OutgoingMessage.ID) {

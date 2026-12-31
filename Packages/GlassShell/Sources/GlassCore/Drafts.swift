@@ -16,8 +16,11 @@ struct HeldDraft: Codable, Equatable, Sendable {
     var reply: Message.ID?
     /// Its file stays encrypted in the core's folder.
     var attachment: StagedFile?
+    /// The parts of a long recording before `attachment`.
+    var parts: [StagedFile]?
 
-    var isEmpty: Bool { reply == nil && attachment == nil }
+    var files: [StagedFile] { (parts ?? []) + (attachment.map { [$0] } ?? []) }
+    var isEmpty: Bool { reply == nil && files.isEmpty }
 }
 
 /// The drafts of one profile.

@@ -92,12 +92,73 @@
         }
     }
 
+    /// The parts of a long recording in the composer. They are sent together, in this order.
+    struct LongRecording: View {
+        let model: ShellModel
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: Space.sm) {
+                HStack(spacing: Space.sm) {
+                    Text("Voice message in \(model.voiceParts.count + 1) parts")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: Space.sm)
+                    CancelButton(title: "Remove all parts") { model.discardAttachment() }
+                }
+                ViewThatFits(in: .vertical) {
+                    rows
+                    ScrollView { rows }
+                }
+                .frame(maxHeight: Space.touch * 3)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("composer.parts")
+        }
+
+        private var rows: some View {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                ForEach(Array(model.voiceParts.enumerated()), id: \.offset) { _, part in
+                    row(part.file)
+                }
+                row(model.attachment)
+            }
+        }
+
+        @ViewBuilder
+        private func row(_ file: StagedFile?) -> some View {
+            if let file, case .voice(let seconds) = file.kind {
+                VoiceRow(model: model, source: file.source, seconds: seconds)
+            } else {
+                HStack(spacing: Space.sm) {
+                    ProgressView().controlSize(.small)
+                    Text("Preparing").font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(minHeight: Space.control)
+            }
+        }
+    }
+
     /// Takes the place of the text field while the microphone is on.
     struct RecordingBar: View {
         let model: ShellModel
         let recording: VoiceRecording
 
         var body: some View {
+            if case .active(let since) = recording {
+                // Counts from the start of the part, so it changes with the seconds of the clock.
+                TimelineView(.periodic(from: since, by: 1)) { context in
+                    let clock = RecordingClock(
+                        since: since, now: context.date, part: model.recordingPart)
+                    bar(clock)
+                        .sensoryFeedback(.warning, trigger: clock.stage) { $1 != .running }
+                }
+                .sensoryFeedback(.success, trigger: model.recordingPart)
+            } else {
+                bar(nil)
+            }
+        }
+
+        private func bar(_ clock: RecordingClock?) -> some View {
             HStack(spacing: Space.sm) {
                 button("Discard recording", "trash", id: "voice.cancel") { model.cancelRecording() }
                     .foregroundStyle(.red)
@@ -105,10 +166,20 @@
                     .foregroundStyle(.red)
                     .symbolEffect(.pulse, options: .repeating)
                     .accessibilityHidden(true)
-                elapsed
+                Text(clock?.title ?? "Starting")
                     .font(.body.monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("voice.elapsed")
+                if let clock, let notice = clock.notice {
+                    Text(notice)
+                        .font(.footnote.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(clock.stage == .ending ? Color.red : .orange)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .accessibilityIdentifier("voice.notice")
+                }
                 button("Stop recording", "stop.fill", id: "voice.stop") {
                     Task { await model.finishRecording() }
                 }
@@ -116,17 +187,6 @@
             }
             .padding(.horizontal, Space.sm)
             .frame(minHeight: Space.touch)
-        }
-
-        @ViewBuilder
-        private var elapsed: some View {
-            if case .active(let since) = recording {
-                Text(
-                    timerInterval: since...since.addingTimeInterval(Double(VoiceRecording.limit)),
-                    countsDown: false)
-            } else {
-                Text("Starting")
-            }
         }
 
         private func button(

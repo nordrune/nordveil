@@ -14,7 +14,12 @@ extension ShellModel {
 
     /// The call needs the microphone, the speaker, and the screen.
     func makeRoomForCall() {
-        cancelRecording()
+        // Off at once, and what was said stays, like when the phone rings.
+        if let sound = stopRecorder() {
+            Task { await keep(sound) }
+        } else {
+            cancelRecording()
+        }
         stopPlayback()
         sheet = nil
     }

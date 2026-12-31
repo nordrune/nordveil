@@ -13,15 +13,23 @@ public struct VideoClip: Equatable, Sendable {
     }
 }
 
+/// What a recorder tells and asks while it records.
+@MainActor
+public struct RecorderEvents {
+    /// Asks shortly before the limit where to go on. Nil ends the recording at the limit.
+    public let nextFile: () async -> URL?
+    /// The file is full, with this many seconds, and the recorder already writes into the next one.
+    public let movedOn: (Double) -> Void
+    /// The recording stopped without `finish` or `cancel`: at the limit, or because of a phone call.
+    public let ended: () -> Void
+}
+
 /// The microphone. The app passes it in, because this package has no audio.
 @MainActor
 public protocol VoiceRecorder: AnyObject {
-    /// Asks for permission first. `ended` is called when the recording stops without `finish` or
-    /// `cancel`: at the limit, or because of a phone call.
-    func start(
-        into file: URL, limit: Int, ended: @escaping @MainActor () -> Void
-    ) async throws
-    /// Returns the length in seconds.
+    /// Asks for permission first. `limit` is the length of one file in seconds.
+    func start(into file: URL, limit: Int, events: RecorderEvents) async throws
+    /// Returns the length of the last file in seconds.
     func finish() -> Double
     /// Also ends a `start` that still waits, which then throws `CancellationError`.
     func cancel()
@@ -72,10 +80,58 @@ public enum VoiceRecording: Equatable, Sendable {
     case starting
     case active(since: Date)
 
-    /// Upstream's limit in seconds.
+    /// Upstream's limit for one message in seconds. A longer recording becomes several messages.
     public static let limit = 300
+    /// Half an hour, so a recording that someone forgot ends at some point.
+    public static let maximumParts = 6
     /// Anything shorter was a slip of the finger.
     static let minimum = 0.5
+}
+
+/// What the recording bar says at one moment.
+public struct RecordingClock: Equatable, Sendable {
+    public enum Stage: Sendable {
+        case running
+        /// The limit is near.
+        case closing
+        case ending
+    }
+
+    /// Counts from one.
+    let part: Int
+    /// Seconds of this part.
+    let elapsed: Int
+
+    public init(since start: Date, now: Date, part: Int) {
+        self.part = part
+        // A tick of the clock can come a hair before the full second.
+        let seconds = Int((now.timeIntervalSince(start) + 0.1).rounded(.down))
+        elapsed = min(VoiceRecording.limit, max(0, seconds))
+    }
+
+    private var left: Int { VoiceRecording.limit - elapsed }
+
+    public var stage: Stage { left > 30 ? .running : left > 10 ? .closing : .ending }
+
+    public var title: String {
+        let time = Message.Attachment.time(elapsed)
+        return part > 1 ? "Part \(part) · \(time)" : time
+    }
+
+    /// Counts down to what happens at the limit.
+    public var notice: String? {
+        guard stage != .running else { return nil }
+        let time = Message.Attachment.time(left)
+        return part < VoiceRecording.maximumParts ? "Part \(part + 1) in \(time)" : "\(time) left"
+    }
+}
+
+/// A piece of a long recording that is over. The last piece is the attachment of the composer.
+public struct VoicePart: Sendable {
+    public let seconds: Int
+    /// Nil once the file is ready.
+    var job: StagingJob?
+    public internal(set) var file: StagedFile?
 }
 
 /// The voice message in the player. There is only one at a time.

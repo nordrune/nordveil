@@ -34,7 +34,12 @@ extension ShellModel {
     }
 
     private var composerDraft: HeldDraft? {
-        let draft = HeldDraft(reply: replyTarget?.id ?? awaitedReply, attachment: attachment)
+        var parts = voiceParts.compactMap(\.file)
+        // Without it, the recording is still going on, and only what is over can be kept.
+        let last = attachment ?? parts.popLast()
+        let draft = HeldDraft(
+            reply: replyTarget?.id ?? awaitedReply, attachment: last,
+            parts: parts.isEmpty ? nil : parts)
         return draft.isEmpty ? nil : draft
     }
 
@@ -75,6 +80,7 @@ extension ShellModel {
         guard privacy.keepsDrafts, let selection, let composerDraft else { return }
         held[selection] = composerDraft
         attachment = nil
+        voiceParts.removeAll { $0.file != nil }
     }
 
     /// Puts them back into the composer.
@@ -84,7 +90,11 @@ extension ShellModel {
         else { return }
         if let file = draft.attachment {
             attachment = file
-            Task { await showHeld(file) }
+            voiceParts = (draft.parts ?? []).map { part in
+                let seconds = if case .voice(let seconds) = part.kind { seconds } else { 0 }
+                return VoicePart(seconds: seconds, file: part)
+            }
+            Task { await showHeld(file, with: draft.files.map(\.source)) }
         }
         if let reply = draft.reply {
             awaitedReply = reply
@@ -92,8 +102,8 @@ extension ShellModel {
         }
     }
 
-    private func showHeld(_ file: StagedFile) async {
-        let isHere = try? await current { try await self.backend.hasFiles([file.source]) }
+    private func showHeld(_ file: StagedFile, with sources: [FileSource]) async {
+        let isHere = try? await current { try await self.backend.hasFiles(sources) }
         guard attachment == file else { return }
         guard isHere != false else { return discardAttachment() }
         guard let preview = file.preview else { return }
@@ -129,7 +139,7 @@ extension ShellModel {
 
     func forgetDraft(of id: Conversation.ID) {
         drafts[id] = nil
-        discard(held.removeValue(forKey: id)?.attachment)
+        held.removeValue(forKey: id)?.files.forEach(discard)
         if id == selection {
             discardAttachment()
             (replyTarget, editTarget) = (nil, nil)
@@ -162,7 +172,7 @@ extension ShellModel {
 
     /// The attachments of all chats that are not open.
     func dropHeldFiles() {
-        held.values.forEach { discard($0.attachment) }
+        held.values.flatMap(\.files).forEach(discard)
         held = held.compactMapValues { draft in
             draft.reply.map { HeldDraft(reply: $0, attachment: nil) }
         }
@@ -170,8 +180,7 @@ extension ShellModel {
         showDraftLines()
     }
 
-    private func discard(_ file: StagedFile?) {
-        guard let file else { return }
+    private func discard(_ file: StagedFile) {
         Task { [backend] in await backend.discard(file) }
     }
 

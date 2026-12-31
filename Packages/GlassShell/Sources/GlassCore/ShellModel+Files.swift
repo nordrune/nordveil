@@ -199,7 +199,8 @@ extension ShellModel {
             job.dispose(in: backend)
             return await job.disposed()
         }
-        discardAttachment()
+        // The parts of the same recording stay, and nothing else is there after one.
+        if isVoice { attachmentGeneration += 1 } else { discardAttachment() }
         editTarget = nil
         photoSource = photo
         staging = job
@@ -207,7 +208,7 @@ extension ShellModel {
     }
 
     /// Puts what the job makes into the composer, if that still waits for it.
-    private func follow(_ job: StagingJob) async {
+    func follow(_ job: StagingJob) async {
         await perform("Could not attach this") {
             let result = await job.result()
             if self.staging === job, self.attachmentPicture == nil,
@@ -230,6 +231,7 @@ extension ShellModel {
                 } else {
                     (self.photoSource, self.attachmentPicture) = (nil, nil)
                     self.closeDraft()
+                    if let last = self.takeUpLastPart() { Task { await self.follow(last) } }
                 }
                 job.dispose(in: self.backend)
                 await job.disposed()
@@ -313,6 +315,7 @@ extension ShellModel {
             Task { [backend] in await backend.discard(attachment) }
         }
         (staging, attachment) = (nil, nil)
+        dropVoiceParts()
     }
 
     // MARK: Transfers

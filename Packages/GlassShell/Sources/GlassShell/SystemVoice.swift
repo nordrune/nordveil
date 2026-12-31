@@ -58,8 +58,17 @@ public enum SystemVoice {
         /// Music of other apps goes on.
         static func release() {
             queue.async {
-                try? AVAudioSession.sharedInstance().setActive(
-                    false, options: .notifyOthersOnDeactivation)
+                let session = AVAudioSession.sharedInstance()
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                try? session.setAllowHapticsAndSystemSoundsDuringRecording(false)
+            }
+        }
+
+        /// The system keeps the phone still while the microphone is on, until the next `release`.
+        static func allowHaptics() {
+            queue.async {
+                try? AVAudioSession.sharedInstance()
+                    .setAllowHapticsAndSystemSoundsDuringRecording(true)
             }
         }
     }
@@ -102,12 +111,23 @@ public enum SystemVoice {
 
     @MainActor
     private final class SystemRecorder: NSObject, VoiceRecorder, AVAudioRecorderDelegate {
+        /// Seconds before the limit when the user is warned, which needs haptics.
+        private static let notice = 31.0
+        /// Seconds before the limit when the next file is made.
+        private static let lead = 5.0
+        /// Seconds that both files have, so no word is lost between them.
+        private static let overlap = 0.3
+
         private var recorder: AVAudioRecorder?
+        /// Waits for its time, or records already, while `recorder` comes to its limit.
+        private var following: AVAudioRecorder?
+        private var lookout: Task<Void, Never>?
+        private var limit = 0
         /// Changes with every order, so a start that waited knows that it is outdated.
         private var order = 0
         /// A start has asked for the session and has no recorder yet.
         private var isStarting = false
-        private var ended: (@MainActor () -> Void)?
+        private var events: RecorderEvents?
         private var started = ContinuousClock.now
         /// Seconds. Nil while it records.
         private var recorded: Double?
@@ -122,9 +142,7 @@ public enum SystemVoice {
             AVNumberOfChannelsKey: 1,
         ]
 
-        func start(
-            into file: URL, limit: Int, ended: @escaping @MainActor () -> Void
-        ) async throws {
+        func start(into file: URL, limit: Int, events: RecorderEvents) async throws {
             cancel()
             let order = order
             let isAllowed = await AVAudioApplication.requestRecordPermission()
@@ -149,9 +167,51 @@ public enum SystemVoice {
                 close()
                 throw VoiceFailure.notAvailable
             }
-            self.ended = ended
+            (self.limit, self.events) = (limit, events)
             (started, recorded) = (.now, nil)
             breaks.watch { [weak self] in self?.stop() }
+            lookAhead()
+        }
+
+        private func lookAhead() {
+            lookout?.cancel()
+            lookout = Task { [weak self, limit] in
+                try? await Task.sleep(for: .seconds(Double(limit) - Self.notice))
+                guard !Task.isCancelled else { return }
+                AudioSession.allowHaptics()
+                try? await Task.sleep(for: .seconds(Self.notice - Self.lead))
+                guard !Task.isCancelled else { return }
+                await self?.prepareNext()
+            }
+        }
+
+        /// Without a next recorder this one ends at its limit, and says so.
+        private func prepareNext() async {
+            guard let current = recorder, let file = await events?.nextFile(),
+                recorder === current, recorded == nil, current.isRecording,
+                let next = try? AVAudioRecorder(url: file, settings: Self.settings)
+            else { return }
+            next.delegate = self
+            next.prepareToRecord()
+            let wait = max(0, Double(limit) - current.currentTime - Self.overlap)
+            guard
+                next.record(
+                    atTime: next.deviceCurrentTime + wait, forDuration: TimeInterval(limit))
+            else { return }
+            following = next
+        }
+
+        /// False when there is nothing to go on with.
+        private func moveOn() -> Bool {
+            guard recorded == nil, let next = following,
+                next.isRecording || next.record(forDuration: TimeInterval(limit))
+            else { return false }
+            let seconds = elapsed
+            (recorder, following) = (next, nil)
+            started = .now - .seconds(Self.overlap)
+            lookAhead()
+            events?.movedOn(seconds)
+            return true
         }
 
         private func stop() {
@@ -162,7 +222,7 @@ public enum SystemVoice {
 
         /// A recorder that has stopped by itself says zero.
         private var elapsed: Double {
-            min((ContinuousClock.now - started) / .seconds(1), Double(VoiceRecording.limit))
+            min((ContinuousClock.now - started) / .seconds(1), Double(limit))
         }
 
         func finish() -> Double {
@@ -180,7 +240,10 @@ public enum SystemVoice {
 
         private func close() {
             guard recorder != nil || isStarting else { return }
-            (recorder, ended, isStarting) = (nil, nil, false)
+            lookout?.cancel()
+            following?.stop()
+            (recorder, following, lookout) = (nil, nil, nil)
+            (events, isStarting) = (nil, false)
             breaks.end()
             AudioSession.release()
         }
@@ -191,9 +254,10 @@ public enum SystemVoice {
             let id = ObjectIdentifier(recorder)
             Task { @MainActor in
                 guard let current = self.recorder, ObjectIdentifier(current) == id else { return }
+                if flag, moveOn() { return }
                 // A length of zero is thrown away, like a slip of the finger.
                 recorded = flag ? recorded ?? elapsed : 0
-                ended?()
+                events?.ended()
             }
         }
     }

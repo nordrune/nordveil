@@ -103,7 +103,7 @@ private final class FakeVoice: VoiceRecorder, VoicePlayer {
     /// Off for a recorder that starts although it was cancelled meanwhile.
     var noticesCancel = true
     private var order = 0
-    var ended: (@MainActor () -> Void)?
+    var events: RecorderEvents?
     var paused: (@MainActor (Bool) -> Void)?
     var duration = 5.0
     var position = 0.0
@@ -111,16 +111,20 @@ private final class FakeVoice: VoiceRecorder, VoicePlayer {
 
     var tools: VoiceTools { VoiceTools(recorder: self, player: self) }
 
-    func start(
-        into file: URL, limit: Int, ended: @escaping @MainActor () -> Void
-    ) async throws {
+    func start(into file: URL, limit: Int, events: RecorderEvents) async throws {
         order += 1
         let order = order
         await permission?.pass()
         if noticesCancel, order != self.order { throw CancellationError() }
         if let refusal { throw refusal }
-        self.ended = ended
+        self.events = events
         log.append("record")
+    }
+    /// Records on into another file, like at the limit. False when there is none.
+    func moveOn(after seconds: Double = 300) async -> Bool {
+        guard await events?.nextFile() != nil else { return false }
+        events?.movedOn(seconds)
+        return true
     }
     func finish() -> Double {
         order += 1
@@ -269,9 +273,205 @@ private func opened(
     @Test func phoneCallKeepsWhatWasSaid() async {
         let model = await opened(backend, voice)
         await model.startRecording()
-        voice.ended?()
+        voice.events?.ended()
         #expect(await model.settle { model.attachment != nil })
-        #expect(voice.log == ["record", "finish"])
+        #expect(voice.log == ["record", "finish"] && model.alert == nil)
+    }
+}
+
+@MainActor
+@Suite struct LongRecordingTests {
+    private static let part = FakeBackend.Call.change("voice 300")
+    private static let discard = FakeBackend.Call.discard("voice_1.m4a")
+    let backend = FakeBackend()
+    private let voice = FakeVoice()
+
+    /// Two full parts, and a third one that is still being recorded.
+    private func inThirdPart(_ store: (any DraftStore)? = nil) async -> ShellModel {
+        await backend.set(conversations: [conversation(1), conversation(2)])
+        let model = ShellModel(backend: backend, voice: voice.tools, drafts: store)
+        await model.send(.phase(.active, at: .now))?.value
+        model.select("@1")
+        await model.startRecording()
+        #expect(await voice.moveOn())
+        #expect(await voice.moveOn())
+        #expect(model.recordingPart == 3 && model.recording != .starting)
+        #expect(await model.settle { model.voiceParts.allSatisfy { $0.file != nil } })
+        return model
+    }
+
+    private func count(_ call: FakeBackend.Call) async -> Int {
+        await backend.calls.filter { $0 == call }.count
+    }
+
+    private func sends() async -> [FakeBackend.Call] {
+        await backend.calls.filter { if case .send = $0 { true } else { false } }
+    }
+
+    @Test func partsWaitUntilTheyAreSentInOrder() async {
+        let model = await inThirdPart()
+        #expect(await sends().isEmpty && model.outgoing.isEmpty, "Nobody has asked for it")
+        await model.finishRecording()
+        #expect(model.voiceParts.map(\.seconds) == [300, 300])
+        #expect(model.attachment?.kind == .voice(seconds: 2) && model.alert == nil)
+        #expect(await sends().isEmpty)
+        model.replyTarget = message(4, "question")
+        #expect(await model.send("listen"))
+        #expect(
+            await sends() == [
+                .send("listen", "@1", 4), .send("", "@1", nil), .send("", "@1", nil),
+            ])
+        #expect(model.voiceParts.isEmpty && model.attachment == nil && model.outgoing.isEmpty)
+        #expect(await count(Self.discard) == 0)
+    }
+
+    @Test func sendWhileRecordingTakesAllParts() async {
+        let model = await inThirdPart()
+        let hold = await backend.hold(.send("", "@1", nil))
+        #expect(model.submit("") != nil && model.recording == nil)
+        #expect(
+            model.outgoing.map(\.attachment) == [
+                .voice(seconds: 300), .voice(seconds: 300), .voice(seconds: 2),
+            ])
+        await hold.reached()
+        hold.release()
+        await model.drainOutgoing()
+        #expect(await sends().count == 3)
+    }
+
+    @Test(arguments: [true, false])
+    func trashDeletesAllParts(whileRecording: Bool) async {
+        let model = await inThirdPart()
+        if whileRecording {
+            model.cancelRecording()
+        } else {
+            await model.finishRecording()
+            model.discardAttachment()
+        }
+        #expect(model.voiceParts.isEmpty && model.attachment == nil && model.recording == nil)
+        #expect(await model.settle { model.alert == nil })
+        for _ in 0..<200 where await count(Self.discard) < (whileRecording ? 2 : 3) {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(await count(Self.discard) == (whileRecording ? 2 : 3))
+    }
+
+    /// Stopped right after the limit, so there is nothing in the last part.
+    @Test(arguments: [true, false])
+    func emptyLastPartKeepsTheOthers(isSent: Bool) async {
+        let model = await inThirdPart()
+        voice.seconds = 0.1
+        if isSent {
+            #expect(await model.send(""))
+            await model.drainOutgoing()
+            #expect(await sends().count == 2)
+        } else {
+            await model.finishRecording()
+            #expect(model.voiceParts.count == 1 && model.attachment?.kind == .voice(seconds: 300))
+        }
+    }
+
+    /// The next file is there before the limit, and the user stops in between.
+    @Test func unusedNextFileIsDeleted() async {
+        let model = await opened(backend, voice)
+        await model.startRecording()
+        #expect(await voice.events?.nextFile() != nil && model.nextCapture != nil)
+        await model.finishRecording()
+        #expect(model.nextCapture == nil && model.voiceParts.isEmpty)
+        #expect(await backend.logged(removal))
+        #expect(await voice.events?.nextFile() == nil, "A late question gets no file")
+        #expect(model.nextCapture == nil)
+    }
+
+    @Test func lastPartEndsWithAWord() async {
+        let model = await opened(backend, voice)
+        await model.startRecording()
+        for _ in 1..<VoiceRecording.maximumParts { #expect(await voice.moveOn()) }
+        #expect(await !voice.moveOn(), "A forgotten recording ends")
+        voice.seconds = 300
+        voice.events?.ended()
+        #expect(await model.settle { model.attachment != nil })
+        #expect(model.alert?.title == "The recording has ended")
+        #expect(model.voiceParts.count == VoiceRecording.maximumParts - 1)
+        #expect(await sends().isEmpty)
+    }
+
+    @Test func failedPartIsReportedAndTheOthersStay() async {
+        let model = await opened(backend, voice)
+        await model.startRecording()
+        await backend.fail(Self.part, with: .fileTooLarge)
+        #expect(await voice.moveOn())
+        #expect(await model.settle { model.alert != nil && model.voiceParts.isEmpty })
+        await backend.fail(Self.part, with: nil)
+        #expect(await voice.moveOn())
+        await model.finishRecording()
+        #expect(await model.settle { model.voiceParts.first?.file != nil })
+        #expect(model.voiceParts.count == 1 && model.attachment != nil)
+    }
+
+    /// Leaving ends the microphone, and what was finished before that is a draft like any other.
+    @Test func finishedPartsOutliveLeavingTheApp() async {
+        let model = await inThirdPart()
+        model.send(.phase(.background, at: .now))
+        #expect(model.recording == nil && model.voiceParts.isEmpty && model.attachment == nil)
+        #expect(model.held["@1"]?.files.count == 2)
+        await model.send(.phase(.active, at: .now))?.value
+        #expect(model.voiceParts.count == 1 && model.attachment?.kind == .voice(seconds: 300))
+        #expect(await count(Self.discard) == 0)
+        #expect(await model.send(""))
+        #expect(await sends().count == 2)
+    }
+
+    @Test func callInTheAppKeepsWhatWasSaid() async {
+        let model = await inThirdPart()
+        model.makeRoomForCall()
+        #expect(model.recording == nil && voice.log.last == "finish", "Off before the call begins")
+        #expect(await model.settle { model.attachment != nil })
+        #expect(model.voiceParts.count == 2)
+        #expect(await sends().isEmpty)
+    }
+
+    @Test func forgottenDraftDeletesAllParts() async {
+        let model = await inThirdPart()
+        await model.finishRecording()
+        model.select("@2")
+        #expect(model.held["@1"]?.files.count == 3 && model.voiceParts.isEmpty)
+        model.forgetDraft(of: "@1")
+        for _ in 0..<200 where await count(Self.discard) < 3 {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(await count(Self.discard) == 3)
+    }
+
+    @Test func draftsOfOlderVersionsStillOpen() throws {
+        let old = Data(#"{"reply":4}"#.utf8)
+        #expect(try JSONDecoder().decode(HeldDraft.self, from: old) == HeldDraft(reply: 4))
+    }
+}
+
+@Suite struct RecordingClockTests {
+    private func clock(_ seconds: Double, part: Int = 1) -> RecordingClock {
+        let start = Date(timeIntervalSince1970: 1_000)
+        return RecordingClock(since: start, now: start.addingTimeInterval(seconds), part: part)
+    }
+
+    @Test(arguments: [
+        (0.0, RecordingClock.Stage.running, nil), (269.8, .running, nil),
+        (270, .closing, "Part 2 in 0:30"), (289.5, .closing, "Part 2 in 0:11"),
+        (290, .ending, "Part 2 in 0:10"), (300, .ending, "Part 2 in 0:00"),
+        (400, .ending, "Part 2 in 0:00"), (-5, .running, nil),
+    ])
+    func warnsInTheLastHalfMinute(
+        seconds: Double, stage: RecordingClock.Stage, notice: String?
+    ) {
+        #expect(clock(seconds).stage == stage && clock(seconds).notice == notice)
+    }
+
+    @Test func saysWhichPartItIs() {
+        #expect(clock(64).title == "1:04" && clock(3.999_999).title == "0:04")
+        #expect(clock(4, part: 2).title == "Part 2 · 0:04")
+        #expect(clock(276, part: 2).notice == "Part 3 in 0:24")
+        #expect(clock(276, part: VoiceRecording.maximumParts).notice == "0:24 left")
     }
 }
 

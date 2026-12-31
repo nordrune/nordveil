@@ -200,6 +200,11 @@ public final class ShellModel {
     /// What the user has sent and the core has not taken yet. See `ShellModel+Outgoing`.
     public internal(set) var outgoing: [OutgoingMessage] = []
     public internal(set) var recording: VoiceRecording?
+    /// What came before the piece that is being recorded, or that is the attachment. There is always
+    /// one of these two while this is not empty.
+    public internal(set) var voiceParts: [VoicePart] = [] {
+        didSet { draftsChanged() }
+    }
     public internal(set) var playback: VoicePlayback?
     /// How new messages are reported while the app is closed.
     public internal(set) var alerts: AlertOptions
@@ -253,6 +258,8 @@ public final class ShellModel {
 
     /// What the microphone writes. Nil until it does.
     @ObservationIgnored var capture: URL?
+    /// Where the recorder goes on at the limit. Nil until that is near.
+    @ObservationIgnored var nextCapture: URL?
     @ObservationIgnored var lastOutgoingID = 0
     /// The last delivery of each chat, which the next one waits for.
     @ObservationIgnored var deliveries: [Conversation.ID: Task<Void, Never>] = [:]
