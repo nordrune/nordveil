@@ -178,7 +178,7 @@
                 try replace(photos, with: movies)
                 movies.maxRecordedDuration = CMTime(
                     value: CMTimeValue(VideoRecording.limit), timescale: 1)
-                // The video is sent at 640x480, so more only makes the conversion slower.
+                // The video is sent in at most 720p, so more only makes the conversion slower.
                 if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
                 if hasSound, microphone == nil, let device = AVCaptureDevice.default(for: .audio),
                     let sound = try? AVCaptureDeviceInput(device: device),

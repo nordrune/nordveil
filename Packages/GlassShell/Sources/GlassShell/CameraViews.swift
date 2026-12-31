@@ -74,42 +74,6 @@
         }
     }
 
-    enum VideoReader {
-        private static let framePixels = CGSize(width: 1_200, height: 1_200)
-
-        /// Writes an MP4 of upstream's size without the place and the device it was made with.
-        static func convert(_ raw: URL, into file: URL) async throws -> VideoClip {
-            guard
-                let export = AVAssetExportSession(
-                    asset: local(raw), presetName: AVAssetExportPreset640x480)
-            else { throw ChatFailure.unreadableFile }
-            export.metadataItemFilter = .forSharing()
-            // The exporter writes only where nothing is. The folder keeps the file protected.
-            try FileManager.default.removeItem(at: file)
-            try await export.export(to: file, as: .mp4)
-            let video = local(file)
-            let generator = AVAssetImageGenerator(asset: video)
-            generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = framePixels
-            let frame = try await generator.image(at: .zero).image
-            let seconds = try await video.load(.duration).seconds
-            return VideoClip(
-                frame: try PhotoReader.encoded(frame, as: .jpeg),
-                // A movie can have no known end.
-                seconds: seconds.isFinite ? max(0, Int(seconds.rounded())) : 0)
-        }
-
-        /// A movie file can point to parts somewhere else, even on a server. Those are never read.
-        static func local(_ file: URL) -> AVURLAsset {
-            AVURLAsset(
-                url: file,
-                options: [
-                    AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll
-                        .rawValue
-                ])
-        }
-    }
-
     #if os(iOS)
         /// Takes one photo or video and closes at once. It waits in the composer, where it can be
         /// removed, so there is nothing to confirm here.
