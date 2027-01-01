@@ -24,7 +24,7 @@ endif
 .PHONY: help preflight release-gate test-preflight lint format test-bridge test-shell test-fast check core verify-pin gen build device ota testflight clean
 
 help:
-	@echo "make check         preflight, its tests, lint, and package tests (Linux and macOS)"
+	@echo "make check         preflight, its tests, lint, and package tests, plus the Simulator build on macOS"
 	@echo "make preflight     static guard: no custom crypto, layout tokens, project.yml, pin, branding"
 	@echo "make release-gate  preflight, and fail while identity placeholders remain"
 	@echo "make verify-pin    confirm the upstream tag still points at the pinned commit (network)"
@@ -61,6 +61,9 @@ test-fast:
 
 check:
 	$(MAKE) --no-print-directory -j5 preflight test-preflight lint test-bridge test-shell
+ifeq ($(OS),Darwin)
+	$(MAKE) --no-print-directory build
+endif
 
 core:
 	scripts/sync-upstream-core.sh build

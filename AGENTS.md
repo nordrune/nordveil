@@ -15,7 +15,7 @@ Nordveil: unofficial third-party AGPL-3.0 iOS client on the untouched upstream S
 
 ## Work
 
-- `make check` before every commit. It runs on Linux through Nix and on macOS.
+- Run `make check` once after a code batch or before shipping. Skip it for edits to only docs, copy, or comments. On Linux it runs package tests and lint through Nix. On macOS it also builds the SwiftUI app.
 - Linux tests `GlassCore` and `CoreBridge`. It only lints SwiftUI files, so a Mac must build UI changes.
 - Put decisions in `GlassCore` as plain values with tests, and keep views thin.
 - Lay out from `\.layoutMetrics`, never from size classes, device names, or screen bounds. Use `Space` and `Radius`.

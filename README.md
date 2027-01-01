@@ -27,7 +27,7 @@ Not built yet:
 On Linux or macOS (Linux uses Nix with flakes for Swift and `swift-format`):
 
 ```sh
-make check        # static guards, lint, and Swift package tests
+make check        # static guards, lint, and Swift package tests, plus the Simulator build on macOS
 make verify-pin   # confirm the upstream tag still points at the pinned commit
 ```
 
