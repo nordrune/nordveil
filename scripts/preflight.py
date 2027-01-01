@@ -68,6 +68,12 @@ EMBEDDED_IMAGE = re.compile(
     rf"[A-Za-z0-9+/=\\]{{{MAX_EMBEDDED_IMAGE},}}"
 )
 
+# Works on the Ruby 2.6 that macOS ships and on Ruby 3.
+RUBY_YAML_TO_JSON = (
+    "begin; puts JSON.generate(YAML.safe_load(File.read(ARGV[0])));"
+    " rescue Psych::Exception => e; abort e.message; end"
+)
+
 
 def strip_comments(text: str) -> str:
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
@@ -268,10 +274,13 @@ def check_holds_file(root: Path, pin: dict) -> list[str]:
 def load_yaml(path: Path) -> dict | None:
     try:
         import yaml
-
-        return yaml.safe_load(path.read_text())
     except ImportError:
         pass
+    else:
+        try:
+            return yaml.safe_load(path.read_text())
+        except yaml.YAMLError as error:
+            raise ValueError(str(error)) from error
     if shutil.which("yq"):
         for args in (["yq", "-o=json", ".", str(path)], ["yq", ".", str(path)]):
             result = subprocess.run(args, capture_output=True, text=True)
@@ -281,6 +290,15 @@ def load_yaml(path: Path) -> dict | None:
                 except json.JSONDecodeError:
                     continue
         raise ValueError(result.stderr.strip() or "yq could not read the file")
+    if shutil.which("ruby"):
+        result = subprocess.run(
+            ["ruby", "-EUTF-8", "-ryaml", "-rjson", "-e", RUBY_YAML_TO_JSON, str(path)],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0:
+            return json.loads(result.stdout)
+        raise ValueError(result.stderr.strip() or "ruby could not read the file")
     return None
 
 
@@ -453,7 +471,7 @@ def run(root: Path, release: bool = False) -> tuple[list[str], list[str]]:
         problems.append(f"project.yml: {error}")
     else:
         if spec is None or None in overlays.values():
-            warnings.append("project.yml: not parsed, install PyYAML or yq (XcodeGen still checks)")
+            problems.append("project.yml: not parsed, so not checked: install PyYAML or yq")
         else:
             problems += check_project(spec, root)
             for name, overlay in overlays.items():

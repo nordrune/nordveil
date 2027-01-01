@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+import contextlib
 import hashlib
 import json
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +14,18 @@ import preflight
 
 HEADER = f"// {preflight.SPDX}\n"
 VIEW = "Packages/GlassShell/Sources/GlassShell/View.swift"
+
+
+@contextlib.contextmanager
+def only_yaml_parser(name):
+    """Hides PyYAML, and every YAML command but `name`."""
+    which = shutil.which
+    hidden = {"yq", "ruby"} - {name}
+    with (
+        mock.patch.dict(sys.modules, {"yaml": None}),
+        mock.patch("preflight.shutil.which", lambda tool: None if tool in hidden else which(tool)),
+    ):
+        yield
 
 
 class SwiftRules(unittest.TestCase):
@@ -190,6 +205,26 @@ class RepoRules(unittest.TestCase):
             for case in (missing, vanished):
                 with case:
                     self.assertEqual(preflight.repo_files(root), [root / "a.sh"])
+
+    def test_missing_yaml_parsers_fail_instead_of_skipping_the_project_rules(self):
+        with only_yaml_parser(None):
+            problems, warnings = preflight.run(preflight.ROOT)
+        self.assertEqual(len([p for p in problems if p.startswith("project.yml: not parsed")]), 1)
+        self.assertEqual([w for w in warnings if "project.yml" in w], [])
+
+    def test_every_installed_yaml_command_reads_and_rejects_alike(self):
+        installed = [name for name in ("yq", "ruby") if shutil.which(name)]
+        if not installed:
+            self.skipTest("neither yq nor ruby is installed")
+        with tempfile.TemporaryDirectory() as directory:
+            good, bad = Path(directory, "good.yml"), Path(directory, "bad.yml")
+            good.write_text('a: ["é", 1]\nb: {c: true}\n', encoding="utf-8")
+            bad.write_text("a: [b\n")
+            for name in installed:
+                with self.subTest(name), only_yaml_parser(name):
+                    self.assertEqual(preflight.load_yaml(good), {"a": ["é", 1], "b": {"c": True}})
+                    with self.assertRaises(ValueError):
+                        preflight.load_yaml(bad)
 
     def test_display_name_never_uses_the_mark(self):
         config = preflight.DERIVED_IDENTITY | {
