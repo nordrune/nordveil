@@ -113,6 +113,64 @@ class SwiftRules(unittest.TestCase):
         self.assertTrue(preflight.check_swift("A.swift", "let a = 1"))
 
 
+class SleepRules(unittest.TestCase):
+    TEST = "Packages/GlassShell/Tests/GlassCoreTests/A.swift"
+
+    def test_a_blind_sleep_needs_a_reason(self):
+        for path, mark, call in (
+            (self.TEST, "//", "try? await Task.sleep(for: .milliseconds(1))"),
+            (self.TEST, "//", "try await Task<Never, Never>.sleep(nanoseconds: 1)"),
+            (self.TEST, "//", "try await ContinuousClock().sleep(for: .seconds(1))"),
+            (self.TEST, "//", "Thread.sleep(forTimeInterval: 1)"),
+            (self.TEST, "//", "for _ in 0..<5 { usleep(1000) }"),
+            ("scripts/a.py", "#", "time.sleep(1)"),
+            ("scripts/a.py", "#", "sleep(1)"),
+            ("scripts/a.sh", "#", "sleep 4"),
+            ("scripts/a.sh", "#", 'until ready; do sleep "$delay"; done'),
+            ("scripts/a.sh", "#", "time.sleep(1)"),
+            ("Makefile", "#", "\t@sleep 2"),
+        ):
+            with self.subTest(call, path=path):
+                for blind in (
+                    call,
+                    f"{call}  {mark} sleep-ok:",
+                    f"{mark} sleep-ok: another line\n\n{call}",
+                ):
+                    problems = preflight.check_sleeps(path, blind)
+                    self.assertEqual(len(problems), 1)
+                    line = blind.count("\n") + 1
+                    self.assertTrue(problems[0].startswith(f"{path}:{line}: blind sleep"))
+                for excused in (
+                    f"{call}  {mark} sleep-ok: bounded poll",
+                    f"{mark} sleep-ok: bounded poll\n{mark} with a limit\n{call}",
+                ):
+                    self.assertEqual(preflight.check_sleeps(path, excused), [])
+
+    def test_ignores_what_does_not_wait(self):
+        for path, code in (
+            (self.TEST, "func sleep(_ seconds: Double) async {}"),
+            (self.TEST, "await alarm.sleep(1)"),
+            (self.TEST, "/* Task.sleep(a)\n */ // Task.sleep(a)"),
+            (self.TEST, 'let a = "Task.sleep(a)"'),
+            (VIEW, "try await Task.sleep(for: .seconds(1))"),
+            ("scripts/a.py", "a = 'time.sleep(1)'  # time.sleep(1)"),
+            ("scripts/a.sh", "echo 'sleep 4'  # sleep 4"),
+            ("README.md", "sleep 4"),
+        ):
+            with self.subTest(code, path=path):
+                self.assertEqual(preflight.check_sleeps(path, code), [])
+
+    def test_the_repo_scan_reaches_tests_and_scripts(self):
+        root = Path(__file__).resolve().parent.parent
+        check = preflight.check_sleeps
+        with mock.patch(
+            "preflight.check_sleeps", lambda path, text: check(path, text.replace("sleep-ok", ""))
+        ):
+            problems = "\n".join(preflight.run(root)[0])
+        self.assertIn("scripts/mac-device.sh:", problems)
+        self.assertIn("Tests/GlassCoreTests/FakeBackend.swift:", problems)
+
+
 class RepoRules(unittest.TestCase):
     def test_placeholder_warns_until_release(self):
         config = preflight.DERIVED_IDENTITY | {

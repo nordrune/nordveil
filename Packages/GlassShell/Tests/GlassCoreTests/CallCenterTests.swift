@@ -8,6 +8,7 @@ import Testing
 private final class FakeEngine: CallEngine {
     private(set) var log: [String] = []
     private(set) var setups: [CallSetup] = []
+    private(set) var hasOpened = false
     var report: (@MainActor (CallEngineEvent) -> Void)?
     var problem: (any Error)?
     var hold: Hold?
@@ -23,6 +24,7 @@ private final class FakeEngine: CallEngine {
         log.append("prepare \(media.rawValue)\(usesSystem ? " system" : "")")
         self.report = report
         if let hold { await hold.pass() }
+        hasOpened = true
         if let problem { throw problem }
     }
     func makeOffer(_ id: UUID, setup: CallSetup) async throws -> CallSessionData {
@@ -102,6 +104,7 @@ private actor Alarm {
     }
     func ring(_ seconds: TimeInterval) async {
         for _ in 0..<5_000 where !waiting.contains(where: { $0.0 == seconds }) {
+            // sleep-ok: bounded poll for a timer that may never be armed
             try? await Task.sleep(for: .milliseconds(1))
         }
         waiting.filter { $0.0 == seconds }.forEach { $0.1.resume() }
@@ -133,6 +136,7 @@ private struct Stage {
     }
 
     func settle(_ condition: () -> Bool) async -> Bool {
+        // sleep-ok: bounded poll for a state that may never come
         for _ in 0..<5_000 where !condition() { try? await Task.sleep(for: .milliseconds(1)) }
         return condition()
     }
@@ -233,6 +237,7 @@ private struct Stage {
             backend: backend, engine: engine, system: system, ringer: system)
         await center.refresh()
         center.start(chat, media: .audio)
+        // sleep-ok: bounded poll for a call that may never end
         for _ in 0..<5_000 where center.isInCall { try? await Task.sleep(for: .milliseconds(1)) }
         #expect(center.active?.phase == .ended(.failed(ChatFailure.network.message)))
         #expect(engine.log == ["stop"])
@@ -247,7 +252,8 @@ private struct Stage {
         stage.center.hangUp()
         #expect(stage.engine.log == ["prepare video", "stop"])
         hold.release()
-        try? await Task.sleep(for: .milliseconds(20))
+        #expect(await stage.settle { stage.engine.hasOpened })
+        #expect(!stage.center.needsCore, "no command is on its way")
         #expect(await stage.backend.callCommands.isEmpty)
     }
 

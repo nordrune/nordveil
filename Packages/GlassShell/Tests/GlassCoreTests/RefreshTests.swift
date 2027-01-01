@@ -176,6 +176,7 @@ private final class Rig {
         let isReleased = Atomic(false)
         await withTaskGroup { group in
             group.addTask {
+                // sleep-ok: expire blocks its thread, so only time can show that it waited
                 try? await Task.sleep(for: .milliseconds(200))
                 isReleased.store(true, ordering: .sequentiallyConsistent)
                 hold.release()

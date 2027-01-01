@@ -352,6 +352,7 @@ private func opened(
         #expect(model.voiceParts.isEmpty && model.attachment == nil && model.recording == nil)
         #expect(await model.settle { model.alert == nil })
         for _ in 0..<200 where await count(Self.discard) < (whileRecording ? 2 : 3) {
+            // sleep-ok: bounded poll for a deletion that runs on its own
             try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(await count(Self.discard) == (whileRecording ? 2 : 3))
@@ -458,6 +459,7 @@ private func opened(
         #expect(model.held["@1"]?.files.count == 3 && model.voiceParts.isEmpty)
         model.forgetDraft(of: "@1")
         for _ in 0..<200 where await count(Self.discard) < 3 {
+            // sleep-ok: bounded poll for a deletion that runs on its own
             try? await Task.sleep(for: .milliseconds(1))
         }
         #expect(await count(Self.discard) == 3)

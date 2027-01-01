@@ -217,6 +217,7 @@ private struct Place {
     }
 
     private func isGone(_ folder: URL) async -> Bool {
+        // sleep-ok: bounded poll, the file system reports no deletion
         for _ in 0..<5_000 where exists(folder) { try? await Task.sleep(for: .milliseconds(1)) }
         return !exists(folder)
     }

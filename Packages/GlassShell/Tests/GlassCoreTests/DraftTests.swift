@@ -24,6 +24,7 @@ private final class FakeDrafts: DraftStore {
     var isEmpty: Bool { data.withLock { $0 == nil } }
 
     func settle(until condition: @Sendable (SavedDrafts?) -> Bool) async -> Bool {
+        // sleep-ok: bounded poll for a save that runs on its own
         for _ in 0..<5_000 where !condition(saved) { try? await Task.sleep(for: .milliseconds(1)) }
         return condition(saved)
     }

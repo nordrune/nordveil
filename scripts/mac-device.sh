@@ -54,6 +54,7 @@ print((json.load(open(sys.argv[1]))["result"].get("process") or {}).get("process
 ' "$tmp/launch.json")"
 [ -n "$pid" ] || die "the launch reported no process ID"
 
+# sleep-ok: the app has to survive its first 4 seconds
 sleep 4
 xcrun devicectl device info processes --device "$device" --json-output "$tmp/processes.json" >/dev/null
 python3 - "$tmp/processes.json" "$pid" <<'PY' || die "$app (PID $pid) stopped within 4 seconds"

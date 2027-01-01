@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
@@ -68,6 +69,18 @@ EMBEDDED_IMAGE = re.compile(
     rf"[A-Za-z0-9+/=\\]{{{MAX_EMBEDDED_IMAGE},}}"
 )
 
+SLEEP_OK = re.compile(r"(?://|#)\s*sleep-ok:\s*\S")
+SWIFT_SLEEP = re.compile(
+    r"\b(?:Task(?:\s*<[^>\n]*>)?|Thread|(?:Continuous|Suspending)Clock\s*\(\s*\))\s*\.\s*sleep\s*\("
+    r"|(?<![.\w])(?<!func )(?:u|nano)?sleep\s*\("
+)
+SWIFT_TEXT_OR_COMMENT = re.compile(
+    r'""".*?"""|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/', re.S
+)
+# Shell scripts here also run Python from a heredoc.
+SHELL_SLEEP = re.compile(r"(?<![\w./'\"$-])sleep[ \t]+[\d.\"$]|\btime\.sleep\s*\(")
+SHELL_COMMENT = re.compile(r"(?:^|(?<=\s))#[^\n]*", re.M)
+
 # Works on the Ruby 2.6 that macOS ships and on Ruby 3.
 RUBY_YAML_TO_JSON = (
     "begin; puts JSON.generate(YAML.safe_load(File.read(ARGV[0])));"
@@ -122,6 +135,49 @@ def check_swift(path: str, text: str) -> list[str]:
             if match := rule.search(code):
                 problems.append(f"{path}: {match.group(0).strip()}: {fix}")
     return problems
+
+
+def sleep_lines(path: str, text: str) -> set[int]:
+    """Lines that wait for time to pass, in tests and scripts."""
+    name = Path(path)
+    if name.suffix == ".py":
+        return {
+            node.lineno
+            for node in ast.walk(ast.parse(text))
+            if isinstance(node, ast.Call)
+            and "sleep" in (getattr(node.func, "attr", None), getattr(node.func, "id", None))
+        }
+    if name.suffix == ".swift" and "Tests" in name.parts:
+        code = SWIFT_TEXT_OR_COMMENT.sub(lambda match: "\n" * match.group().count("\n"), text)
+        rule = SWIFT_SLEEP
+    elif name.suffix == ".sh" or name.name == "Makefile":
+        code, rule = SHELL_COMMENT.sub("", text), SHELL_SLEEP
+    else:
+        return set()
+    return {code.count("\n", 0, match.start()) + 1 for match in rule.finditer(code)}
+
+
+def check_sleeps(path: str, text: str) -> list[str]:
+    """A wait needs `sleep-ok: <reason>` on its line or in the comment right above."""
+    if "sleep" not in text:
+        return []
+    lines = text.split("\n")
+
+    def is_excused(line: int) -> bool:
+        if SLEEP_OK.search(lines[line - 1]):
+            return True
+        above = line - 2
+        while above >= 0 and lines[above].lstrip().startswith(("//", "#")):
+            if SLEEP_OK.search(lines[above]):
+                return True
+            above -= 1
+        return False
+
+    return [
+        f"{path}:{line}: blind sleep: wait for a signal, or say why not with 'sleep-ok: <reason>'"
+        for line in sorted(sleep_lines(path, text))
+        if not is_excused(line)
+    ]
 
 
 def load_deny_list(root: Path) -> list[re.Pattern[str]]:
@@ -447,7 +503,9 @@ def run(root: Path, release: bool = False) -> tuple[list[str], list[str]]:
         relative = path.relative_to(root).as_posix()
         data = path.read_bytes()
         if b"\0" not in data:
-            problems += check_public(relative, data.decode(errors="replace"), deny)
+            text = data.decode(errors="replace")
+            problems += check_public(relative, text, deny)
+            problems += check_sleeps(relative, text)
         if path.suffix in CORE_SOURCE_SUFFIXES:
             problems.append(f"{relative}: core source, patches, and binaries stay out of this repo")
         elif path.suffix == ".swift":

@@ -109,6 +109,7 @@ actor FakeBackend: ChatBackend {
     /// Waits for a call that the model makes on its own. False when it never comes.
     func logged(_ call: Call) async -> Bool {
         for _ in 0..<5_000 where !calls.contains(call) {
+            // sleep-ok: bounded poll for a call that may never come
             try? await Task.sleep(for: .milliseconds(1))
         }
         return calls.contains(call)
